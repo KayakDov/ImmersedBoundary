@@ -21,7 +21,7 @@ module eigenbcgsolver_eigen_mod
                 leftIsNeumann, rightIsNeumann, topIsNeumann, &
                 bottomIsNeumann, frontIsNeumann, backIsNeumann, leftVal, &
                 rightVal, topVal, bottomVal, frontVal, backVal, &
-                isStaggered, thomas) &
+                isStaggered, thomas, helmholtzShift) &
                 result(SHT_rv) &
                 bind(C, name="EIG_eigen_initEigenDecomp_d")
             use iso_c_binding, only : C_BOOL, C_DOUBLE, C_SIZE_T
@@ -49,6 +49,7 @@ module eigenbcgsolver_eigen_mod
             real(C_DOUBLE), value, intent(IN) :: backVal
             logical(C_BOOL), value, intent(IN) :: isStaggered
             logical(C_BOOL), value, intent(IN) :: thomas
+            real(C_DOUBLE), value, intent(IN) :: helmholtzShift
             integer(C_SIZE_T) :: SHT_rv
         end function c_init_eigen_decomp_d
 
@@ -57,7 +58,7 @@ module eigenbcgsolver_eigen_mod
                 leftIsNeumann, rightIsNeumann, topIsNeumann, &
                 bottomIsNeumann, frontIsNeumann, backIsNeumann, leftVal, &
                 rightVal, topVal, bottomVal, frontVal, backVal, &
-                isStaggered, thomas) &
+                isStaggered, thomas, helmholtzShift) &
                 result(SHT_rv) &
                 bind(C, name="EIG_eigen_initEigenDecomp_s")
             use iso_c_binding, only : C_BOOL, C_FLOAT, C_SIZE_T
@@ -85,6 +86,7 @@ module eigenbcgsolver_eigen_mod
             real(C_FLOAT), value, intent(IN) :: backVal
             logical(C_BOOL), value, intent(IN) :: isStaggered
             logical(C_BOOL), value, intent(IN) :: thomas
+            real(C_FLOAT), value, intent(IN) :: helmholtzShift
             integer(C_SIZE_T) :: SHT_rv
         end function c_init_eigen_decomp_s
 
@@ -126,7 +128,8 @@ contains
             uniformDeltaX, uniformDeltaY, uniformDeltaZ, leftIsNeumann, &
             rightIsNeumann, topIsNeumann, bottomIsNeumann, &
             frontIsNeumann, backIsNeumann, leftVal, rightVal, topVal, &
-            bottomVal, frontVal, backVal, isStaggered, thomas) &
+            bottomVal, frontVal, backVal, isStaggered, thomas, &
+            helmholtzShift) &
             result(SHT_rv)
         use iso_c_binding, only : C_BOOL, C_DOUBLE, C_SIZE_T
         integer(C_SIZE_T), value, intent(IN) :: rows
@@ -152,6 +155,7 @@ contains
         real(C_DOUBLE), value, intent(IN) :: backVal
         logical, value, intent(IN) :: isStaggered
         logical, value, intent(IN) :: thomas
+        real(C_DOUBLE), value, intent(IN) :: helmholtzShift
         integer(C_SIZE_T) :: SHT_rv
         ! splicer begin namespace.eigen.function.init_eigen_decomp_d
         logical(C_BOOL) :: SHT_uniformDeltaX_cxx
@@ -182,7 +186,8 @@ contains
             SHT_rightIsNeumann_cxx, SHT_topIsNeumann_cxx, &
             SHT_bottomIsNeumann_cxx, SHT_frontIsNeumann_cxx, &
             SHT_backIsNeumann_cxx, leftVal, rightVal, topVal, bottomVal, &
-            frontVal, backVal, SHT_isStaggered_cxx, SHT_thomas_cxx)
+            frontVal, backVal, SHT_isStaggered_cxx, SHT_thomas_cxx, &
+            helmholtzShift)
         ! splicer end namespace.eigen.function.init_eigen_decomp_d
     end function init_eigen_decomp_d
 
@@ -190,7 +195,8 @@ contains
             uniformDeltaX, uniformDeltaY, uniformDeltaZ, leftIsNeumann, &
             rightIsNeumann, topIsNeumann, bottomIsNeumann, &
             frontIsNeumann, backIsNeumann, leftVal, rightVal, topVal, &
-            bottomVal, frontVal, backVal, isStaggered, thomas) &
+            bottomVal, frontVal, backVal, isStaggered, thomas, &
+            helmholtzShift) &
             result(SHT_rv)
         use iso_c_binding, only : C_BOOL, C_FLOAT, C_SIZE_T
         integer(C_SIZE_T), value, intent(IN) :: rows
@@ -216,6 +222,7 @@ contains
         real(C_FLOAT), value, intent(IN) :: backVal
         logical, value, intent(IN) :: isStaggered
         logical, value, intent(IN) :: thomas
+        real(C_FLOAT), value, intent(IN) :: helmholtzShift
         integer(C_SIZE_T) :: SHT_rv
         ! splicer begin namespace.eigen.function.init_eigen_decomp_s
         logical(C_BOOL) :: SHT_uniformDeltaX_cxx
@@ -246,7 +253,8 @@ contains
             SHT_rightIsNeumann_cxx, SHT_topIsNeumann_cxx, &
             SHT_bottomIsNeumann_cxx, SHT_frontIsNeumann_cxx, &
             SHT_backIsNeumann_cxx, leftVal, rightVal, topVal, bottomVal, &
-            frontVal, backVal, SHT_isStaggered_cxx, SHT_thomas_cxx)
+            frontVal, backVal, SHT_isStaggered_cxx, SHT_thomas_cxx, &
+            helmholtzShift)
         ! splicer end namespace.eigen.function.init_eigen_decomp_s
     end function init_eigen_decomp_s
 
