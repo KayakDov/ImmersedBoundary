@@ -15,31 +15,21 @@
          Use Operators
          Use Variables
          Use AlexCudaCompatibility, only : TemperatureHandle, VxHandle, VyHandle, VzHandle, &
-                 PressureHandle, GrPr
+                 PressureHandle, GrPr, &
+                 Temperature_pinned, Vx_pinned, Vy_pinned, Vz_pinned, Pressure_pinned
          Use eigenbcgsolver_eigen_mod, only : solve_eigen_decomp_d, synch_d
 
         Implicit Real(kind=8) (A-H,O-Z)
 
-        ! Small scaled-RHS scratch buffers: the CPU solvers absorbed the
-        ! GrPr/DGr operator scaling into their own dedicated coefficient
-        ! arrays (T_left/T_center/..., Vx_left/..., built once in
-        ! EVDLapTmpr/EVDLapVx/y/z); the GPU operator is built un-scaled
-        ! instead, so the RHS is scaled here to match (see
-        ! AlexCudaCompatibility.f90's Initialize_GPU_Solvers for the exact
-        ! shift/scale derivation). No index reordering -- these are plain
-        ! same-shape, same-order copies of FDRHP/RHSx/RHSy/RHSz.
-         ! GPU_SOL_T/Vx/Vy/Vz are still needed: TmpNew/VMxNew/VMyNew/VMzNew are
-         ! all ghost-padded (e.g. TmpNew is (0:Nx2,0:Ny2,0:Nz2) but the solve
-         ! region is (1:Nx1,1:Ny1,1:Nz1)), so passing a slice of them directly
-         ! to synch_d would be non-contiguous and force a hidden, non-pinned
-         ! compiler temporary. GPU_SOL_P is NOT needed: Dprs's declared shape
-         ! (1:Nx1,1:Ny1,1:Nz1) is an EXACT match to the pressure solve region,
-         ! so synch_d can write directly into Dprs with no staging buffer.
-         Real(kind=8), Allocatable, Save :: GPU_RHS_T(:,:,:), GPU_SOL_T(:,:,:)
-         Real(kind=8), Allocatable, Save :: GPU_RHS_Vx(:,:,:), GPU_RHS_Vy(:,:,:), GPU_RHS_Vz(:,:,:)
-         Real(kind=8), Allocatable, Save :: GPU_SOL_Vx(:,:,:), GPU_SOL_Vy(:,:,:), GPU_SOL_Vz(:,:,:)
-         Real(kind=8), Allocatable, Save :: GPU_RHS_P(:,:,:)
-         Logical, Save :: GPU_RHS_Allocated = .false.
+        ! No GPU_RHS_*/GPU_SOL_* scratch arrays anymore: each field's RHS is
+        ! written directly into its pinned buffer (Temperature_pinned etc.,
+        ! aliased once in AlexCudaCompatibility.f90's Initialize_GPU_Solvers)
+        ! instead of into a separate array that then got memcpy'd into the
+        ! library's own pinned buffer. Same for the solution on the way back
+        ! out -- read directly from the pinned pointer instead of from a
+        ! GPU_SOL_* array. The scale-factor computation (GrPr/DGr) and the
+        ! padded<->unpadded remap below are unchanged; only which array they
+        ! write into/read from has changed.
 
          ! Loop counters / per-array bounds for the explicit-loop rewrites
          ! below (see the comments at each site). Implicit typing would
@@ -49,20 +39,6 @@
 	 
           Ht = 2.D0 * Htime
 
-         If (.not. GPU_RHS_Allocated) Then
-             Allocate( GPU_RHS_T (1:Nx1,1:Ny1,1:Nz1) )
-             Allocate( GPU_SOL_T (1:Nx1,1:Ny1,1:Nz1) )
-             Allocate( GPU_RHS_Vx(1:Nx ,1:Ny1,1:Nz1) )
-             Allocate( GPU_SOL_Vx(1:Nx ,1:Ny1,1:Nz1) )
-             Allocate( GPU_RHS_Vy(1:Nx1,1:Ny ,1:Nz1) )
-             Allocate( GPU_SOL_Vy(1:Nx1,1:Ny ,1:Nz1) )
-             Allocate( GPU_RHS_Vz(1:Nx1,1:Ny1,1:Nz ) )
-             Allocate( GPU_SOL_Vz(1:Nx1,1:Ny1,1:Nz ) )
-             Allocate( GPU_RHS_P (1:Nx1,1:Ny1,1:Nz1) )
-             ! (no GPU_SOL_P -- Dprs itself is the contiguous destination)
-             GPU_RHS_Allocated = .true.
-         End If
-        
           dt_temp = Dble(Istat) 
           
 ! ########### Time step for temperature ##################
@@ -92,8 +68,8 @@
            ! Not synched here: TmpNew isn't needed until EVDbounds below,
            ! so Vy's and Potential's independent right-hand sides are built
            ! (and their own solves launched) while this one is still running.
-         GPU_RHS_T = FDRHP(1:Nx1,1:Ny1,1:Nz1) * GrPr
-         Call solve_eigen_decomp_d(TemperatureHandle, GPU_RHS_T)
+         Temperature_pinned = FDRHP(1:Nx1,1:Ny1,1:Nz1) * GrPr
+         Call solve_eigen_decomp_d(TemperatureHandle)
 
 ! ========= RHS/launch for Vy -- depends on neither Temperature nor =======
 ! ========= Potential (unlike Vx/Vz, never touched by EM_force),   ========
@@ -111,8 +87,8 @@
       ! Not synched here -- VMyNew isn't needed until the EVDbounds call
       ! after Vx/Vz below, by which point this has had the whole
       ! Temperature/Potential/Vx/Vz sequence to finish on the GPU.
-         GPU_RHS_Vy = RHSy(1:Nx1,1:Ny,1:Nz1) / DGr
-         Call solve_eigen_decomp_d(VyHandle, GPU_RHS_Vy)
+         Vy_pinned = RHSy(1:Nx1,1:Ny,1:Nz1) / DGr
+         Call solve_eigen_decomp_d(VyHandle)
 
 ! ========= RHS/launch for Potential -- only needs VMx/VMz from the =======
 ! ========= start of this step, so it's independent of Temperature  =======
@@ -147,17 +123,21 @@
 
 ! ########### Temperature is needed now: synch #############################
 
-         Call synch_d(TemperatureHandle, GPU_SOL_T)
-         ! Was: TmpNew(1:Nx1,1:Ny1,1:Nz1) = GPU_SOL_T -- TmpNew is
+         Call synch_d(TemperatureHandle)
+         ! Was: TmpNew(1:Nx1,1:Ny1,1:Nz1) = GPU_SOL_T, and before that,
+         ! TmpNew(...) = Temperature_pinned directly here -- TmpNew is
          ! ghost-padded (0:Nx2,0:Ny2,0:Nz2, see ConvMain_3D_Q2D.f90), so
          ! this slice isn't contiguous. Same fix as Get_Potential_Finish:
          ! explicit loop instead of whole-array syntax on a module array,
          ! plus free OMP parallelism. Bounds unchanged (still 1:Nx1,1:Ny1,1:Nz1).
+         ! This loop itself is still needed -- it's the padded<->unpadded
+         ! remap, not the redundant copy that was eliminated -- it now just
+         ! reads from Temperature_pinned instead of from GPU_SOL_T.
 !$OMP Parallel Do Private(i,j,k)
          Do i = 1, Nx1
            Do j = 1, Ny1
              Do k = 1, Nz1
-               TmpNew(i,j,k) = GPU_SOL_T(i,j,k)
+               TmpNew(i,j,k) = Temperature_pinned(i,j,k)
              End Do
            End Do
          End Do
@@ -195,47 +175,45 @@
       ! DGr-scaled Vx_left/Vx_center/Vx_right coefficients.
       ! Not synched here -- VMxNew isn't needed until the EVDbounds call
       ! below, after Vz is launched too.
-         GPU_RHS_Vx = RHSx(1:Nx,1:Ny1,1:Nz1) / DGr
-         Call solve_eigen_decomp_d(VxHandle, GPU_RHS_Vx)
+         Vx_pinned = RHSx(1:Nx,1:Ny1,1:Nz1) / DGr
+         Call solve_eigen_decomp_d(VxHandle)
 
 ! ++++++++++++++ [Calculate Lap(w)^-1]*RHSz ++++++++++++++++++++++++++
       
       ! GPU: was Call EVD_Thomas(..., 1.D0), same DGr scaling as Vx/Vy.
-         GPU_RHS_Vz = RHSz(1:Nx1,1:Ny1,1:Nz) / DGr
-         Call solve_eigen_decomp_d(VzHandle, GPU_RHS_Vz)
+         Vz_pinned = RHSz(1:Nx1,1:Ny1,1:Nz) / DGr
+         Call solve_eigen_decomp_d(VzHandle)
 
 ! ########### Vy, Vx, Vz are all needed now: synch each #####################
 
-         Call synch_d(VyHandle, GPU_SOL_Vy)
-         ! Was: VMyNew(1:Nx1,1:Ny,1:Nz1) = GPU_SOL_Vy -- same ghost-padding
-         ! non-contiguity as TmpNew above; same fix.
+         Call synch_d(VyHandle)
+         ! Padded<->unpadded remap, reading from Vy_pinned now instead of
+         ! GPU_SOL_Vy -- same ghost-padding non-contiguity as TmpNew above.
 !$OMP Parallel Do Private(i,j,k)
          Do i = 1, Nx1
            Do j = 1, Ny
              Do k = 1, Nz1
-               VMyNew(i,j,k) = GPU_SOL_Vy(i,j,k)
+               VMyNew(i,j,k) = Vy_pinned(i,j,k)
              End Do
            End Do
          End Do
 
-         Call synch_d(VxHandle, GPU_SOL_Vx)
-         ! Was: VMxNew(1:Nx,1:Ny1,1:Nz1) = GPU_SOL_Vx
+         Call synch_d(VxHandle)
 !$OMP Parallel Do Private(i,j,k)
          Do i = 1, Nx
            Do j = 1, Ny1
              Do k = 1, Nz1
-               VMxNew(i,j,k) = GPU_SOL_Vx(i,j,k)
+               VMxNew(i,j,k) = Vx_pinned(i,j,k)
              End Do
            End Do
          End Do
 
-         Call synch_d(VzHandle, GPU_SOL_Vz)
-         ! Was: VMzNew(1:Nx1,1:Ny1,1:Nz) = GPU_SOL_Vz
+         Call synch_d(VzHandle)
 !$OMP Parallel Do Private(i,j,k)
          Do i = 1, Nx1
            Do j = 1, Ny1
              Do k = 1, Nz
-               VMzNew(i,j,k) = GPU_SOL_Vz(i,j,k)
+               VMzNew(i,j,k) = Vz_pinned(i,j,k)
              End Do
            End Do
          End Do
@@ -270,13 +248,22 @@
        ! scaling needed), was Call EVDmethod(..., 1,1,1, beta=0).
        ! Nothing independent is left to overlap with at this point in the
        ! step, so synch immediately -- Dprs is needed by the very next line.
-         ! Dprs(1:Nx1,1:Ny1,1:Nz1) IS the array's whole declared extent (see
-         ! the Allocate in ConvMain_3D_Q2D.f90) -- contiguous, so synch_d can
-         ! write directly into it. No GPU_SOL_P needed (unlike Temperature/
-         ! Vx/Vy/Vz/Potential, whose destination arrays are ghost-padded).
-         GPU_RHS_P = FDRHP(1:Nx1,1:Ny1,1:Nz1)
-         Call solve_eigen_decomp_d(PressureHandle, GPU_RHS_P)
-         Call synch_d(PressureHandle, Dprs(1:Nx1,1:Ny1,1:Nz1))
+         ! NOTE on this field specifically: Dprs(1:Nx1,1:Ny1,1:Nz1) is the
+         ! array's whole declared extent (see the Allocate in
+         ! ConvMain_3D_Q2D.f90), so under the OLD design synch_d could write
+         ! the solution directly into Dprs with zero Fortran-side copy on
+         ! the way out -- Pressure was the one field that never needed a
+         ! GPU_SOL_P. Under this uniform pinned-pointer design, the solution
+         ! lands in Pressure_pinned instead, and the explicit copy below is
+         ! now needed to get it into Dprs. Net effect for Pressure
+         ! specifically: the redundant incoming copy this change removes
+         ! elsewhere is gone here too, but an outgoing copy that Pressure
+         ! previously didn't need has been added -- roughly a wash for this
+         ! one field, not a net reduction like the other five get.
+         Pressure_pinned = FDRHP(1:Nx1,1:Ny1,1:Nz1)
+         Call solve_eigen_decomp_d(PressureHandle)
+         Call synch_d(PressureHandle)
+         Dprs(1:Nx1,1:Ny1,1:Nz1) = Pressure_pinned
  !   Write (*,*) ' Dprs=', Sum(abs(Dprs))
 
 ! ++++++++++++ Calculate velocities ++++++++++++++++++++++++++++++
