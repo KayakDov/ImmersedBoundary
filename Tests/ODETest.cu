@@ -7,17 +7,24 @@
  */
 
 #include "deviceArrays/headers/Mat.h"
-#include "ODE/ODE.h"
 #include "ODE/PhasePortrait3d.h"
+#include <gtest/gtest.h>
+#include <cmath>
+#include "ODE/Lorenz.cuh"
+
+/**
+ * @file LyapunovTest.cu
+ * @brief Numerical validation test for largest Lyapunov exponent calculations using GTest.
+ */
+
+#include "deviceArrays/headers/Mat.h"
+#include "deviceArrays/headers/Vec.h"
+#include "deviceArrays/headers/handle.h"
+#include "ODE/Lorenz.cuh"
+#include "ODE/TimeSequence.h"
 
 #include <gtest/gtest.h>
-
-#include <algorithm>
 #include <cmath>
-#include <cstdlib>
-#include <vector>
-
-#include "ODE/Lorenz.cuh"
 
 
 /**
@@ -37,8 +44,50 @@ TEST(ODETrajectory, CreatesLorenzCurve) {
 
     PhasePortrait<double> portrait("Lorenz trajectory test");
 
-    portrait.draw(points, &equation, 0, h, {1, 1, 1}, handle, {1, 0, 0});
-    portrait.draw(points, &equation, 0, h, {1, 1.1, 1}, handle, {0, 1, 0});
+    portrait.draw(points, &equation, {1, 1, 1}, handle, {1, 0, 0});
+    portrait.draw(points, &equation, {1, 1.1, 1}, handle, {0, 1, 0});
 
     portrait.show();
+}
+
+
+/**
+ * @brief Verifies that largestLyapunovExponent computes the maximal exponent for the Lorenz system.
+ *
+ * Runs trajectory integration across multiple renormalization intervals and compares the resulting
+ * rate against the known chaotic attractor value of approximately 0.9056.
+ */
+TEST(ODELyapunov, ComputesLorenzLargestExponent) {
+    constexpr double h = 0.005;
+    constexpr size_t N = 3;
+
+    Handle handle;
+    Lorenz<double> equation(h, handle);
+
+    auto initialPoint = Vec<double>::create(N, handle);
+    double hostInitial[3] = {1.0, 1.0, 1.0};
+    initialPoint.set(hostInitial, handle);
+
+    auto buffer = Mat<double>::create(N, 3, handle);
+    auto singletons = Vec<double>::create(2, handle);
+
+    constexpr size_t numIntervals = 2500;
+    constexpr size_t stepsPerInterval = 20;
+    constexpr double epsilon = 1e-8;
+    constexpr double expectedLambda = 0.9056;
+    constexpr double tolerance = 0.08;
+
+    double estimatedLambda = equation.largestLyapunovExponent(
+        initialPoint,
+        buffer,
+        singletons,
+        numIntervals,
+        stepsPerInterval,
+        epsilon,
+        h
+    );
+
+    handle.synch();
+
+    EXPECT_NEAR(estimatedLambda, expectedLambda, tolerance);
 }
