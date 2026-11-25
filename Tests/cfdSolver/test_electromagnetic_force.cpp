@@ -35,21 +35,21 @@ double R() { return dist(rng); }
 /// on that fact holding.
 void CheckPotentialRightHandSide(int nx1, int ny1, int nz1, const cfdtest::Sp& sp, cfdtest::MismatchCollector& mismatches) {
     int nx = nx1 - 1, nz = nz1 - 1, ny2 = ny1 + 1, nz2 = nz1 + 1;
-    cfdtest::PaddedField vx(nx1, ny2, nz2), vz(nx1 + 1, ny2, nz1), rhsRef(nx, ny2, nz);
+    cfdtest::PaddedField vx(XYZ<int>(nx1, ny2, nz2)), vz(XYZ<int>(nx1 + 1, ny2, nz1)), rhsRef(XYZ<int>(nx, ny2, nz));
     vector<double> vxU((size_t)nx * ny1 * nz1), vzU((size_t)nx1 * ny1 * nz);
-    for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k) { double v = R(); vx.at(i, j, k) = v; vxU[cfdtest::Uidx(i, j, k, nx, ny1)] = v; }
-    for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) { double v = R(); vz.at(i, j, k) = v; vzU[cfdtest::Uidx(i, j, k, nx1, ny1)] = v; }
+    for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k) { double v = R(); vx.at(XYZ<int>(i, j, k)) = v; vxU[cfdtest::Uidx(XYZ<int>(i, j, k), nx, ny1)] = v; }
+    for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) { double v = R(); vz.at(XYZ<int>(i, j, k)) = v; vzU[cfdtest::Uidx(XYZ<int>(i, j, k), nx1, ny1)] = v; }
     cfdtest::FillVelGhostsZero(vx); cfdtest::FillVelGhostsZero(vz);
 
     for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) {
-        double dVxDz = (vx.at(i, j, k + 1) - vx.at(i, j, k)) / sp.hpz[k];
-        double dVzDx = (vz.at(i + 1, j, k) - vz.at(i, j, k)) / sp.hpx[i];
-        rhsRef.at(i, j, k) = dVzDx - dVxDz;
+        double dVxDz = (vx.at(XYZ<int>(i, j, k + 1)) - vx.at(XYZ<int>(i, j, k))) / sp.hpz[k];
+        double dVzDx = (vz.at(XYZ<int>(i + 1, j, k)) - vz.at(XYZ<int>(i, j, k))) / sp.hpx[i];
+        rhsRef.at(XYZ<int>(i, j, k)) = dVzDx - dVxDz;
     }
 
-    FieldView<double> vxv(vxU.data(), nx, ny1, nz1), vzv(vzU.data(), nx1, ny1, nz);
+    FieldView<double> vxv(vxU.data(), XYZ<int>(nx, ny1, nz1)), vzv(vzU.data(), XYZ<int>(nx1, ny1, nz));
     for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k)
-        mismatches.Check(rhsRef.at(i, j, k), ElectromagneticForce::potentialRightHandSide(i, j, k, vxv, vzv, sp.view()));
+        mismatches.Check(rhsRef.at(XYZ<int>(i, j, k)), ElectromagneticForce::potentialRightHandSide(XYZ<int>(i, j, k), vxv, vzv, sp.view()));
 }
 
 /// applyForceX's potential reads (i,j,k) and (i,j,k-1) cross potential's
@@ -59,28 +59,28 @@ void CheckPotentialRightHandSide(int nx1, int ny1, int nz1, const cfdtest::Sp& s
 void CheckApplyForceX(int nx1, int ny1, int nz1, BoundaryKind bx, BoundaryKind by, BoundaryKind bz,
                        const cfdtest::Sp& sp, cfdtest::MismatchCollector& mismatches) {
     int nx = nx1 - 1, nz = nz1 - 1, ny2 = ny1 + 1, nz2 = nz1 + 1;
-    cfdtest::PaddedField vx(nx1, ny2, nz2), potential(nx + 1, ny2, nz + 1), rhsRef(nx1, ny2, nz2);
+    cfdtest::PaddedField vx(XYZ<int>(nx1, ny2, nz2)), potential(XYZ<int>(nx + 1, ny2, nz + 1)), rhsRef(XYZ<int>(nx1, ny2, nz2));
     vector<double> vxU((size_t)nx * ny1 * nz1), potentialU((size_t)nx * ny1 * nz), rhsImpl((size_t)nx * ny1 * nz1);
-    AxisBoundaries bc{bx, by, bz};
+    WallBoundaries bc{bx, by, bz};
     double coefficient = 1.7;
 
-    for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k) { double v = R(); vx.at(i, j, k) = v; vxU[cfdtest::Uidx(i, j, k, nx, ny1)] = v; }
-    for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) { double v = R(); potential.at(i, j, k) = v; potentialU[cfdtest::Uidx(i, j, k, nx, ny1)] = v; }
-    for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k) { double v = R(); rhsRef.at(i, j, k) = v; rhsImpl[cfdtest::Uidx(i, j, k, nx, ny1)] = v; }
+    for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k) { double v = R(); vx.at(XYZ<int>(i, j, k)) = v; vxU[cfdtest::Uidx(XYZ<int>(i, j, k), nx, ny1)] = v; }
+    for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) { double v = R(); potential.at(XYZ<int>(i, j, k)) = v; potentialU[cfdtest::Uidx(XYZ<int>(i, j, k), nx, ny1)] = v; }
+    for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k) { double v = R(); rhsRef.at(XYZ<int>(i, j, k)) = v; rhsImpl[cfdtest::Uidx(XYZ<int>(i, j, k), nx, ny1)] = v; }
     cfdtest::FillVelGhostsZero(vx);
     cfdtest::FillTempGhosts(potential, bx, by, bz);
 
     for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k) {
-        double dPotentialDz = (potential.at(i, j, k) - potential.at(i, j, k - 1)) / sp.hz12[k - 1];
-        rhsRef.at(i, j, k) += coefficient * (dPotentialDz + vx.at(i, j, k));
+        double dPotentialDz = (potential.at(XYZ<int>(i, j, k)) - potential.at(XYZ<int>(i, j, k - 1))) / sp.hz12[k - 1];
+        rhsRef.at(XYZ<int>(i, j, k)) += coefficient * (dPotentialDz + vx.at(XYZ<int>(i, j, k)));
     }
 
-    FieldView<double> rhsv(rhsImpl.data(), nx, ny1, nz1), vxv(vxU.data(), nx, ny1, nz1), potv(potentialU.data(), nx, ny1, nz);
+    FieldView<double> rhsv(rhsImpl.data(), XYZ<int>(nx, ny1, nz1)), vxv(vxU.data(), XYZ<int>(nx, ny1, nz1)), potv(potentialU.data(), XYZ<int>(nx, ny1, nz));
     for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k)
-        ElectromagneticForce::applyForceX(i, j, k, rhsv, vxv, potv, bc, sp.view(), coefficient);
+        ElectromagneticForce::applyForceX(XYZ<int>(i, j, k), rhsv, vxv, potv, bc, sp.view(), coefficient);
 
     for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k)
-        mismatches.Check(rhsRef.at(i, j, k), rhsImpl[cfdtest::Uidx(i, j, k, nx, ny1)]);
+        mismatches.Check(rhsRef.at(XYZ<int>(i, j, k)), rhsImpl[cfdtest::Uidx(XYZ<int>(i, j, k), nx, ny1)]);
 }
 
 /// applyForceZ's potential reads (i,j,k) and (i-1,j,k) cross potential's
@@ -89,28 +89,28 @@ void CheckApplyForceX(int nx1, int ny1, int nz1, BoundaryKind bx, BoundaryKind b
 void CheckApplyForceZ(int nx1, int ny1, int nz1, BoundaryKind bx, BoundaryKind by, BoundaryKind bz,
                        const cfdtest::Sp& sp, cfdtest::MismatchCollector& mismatches) {
     int nx = nx1 - 1, nz = nz1 - 1, ny2 = ny1 + 1;
-    cfdtest::PaddedField vz(nx1 + 1, ny2, nz1), potential(nx + 1, ny2, nz + 1), rhsRef(nx1, ny2, nz1);
+    cfdtest::PaddedField vz(XYZ<int>(nx1 + 1, ny2, nz1)), potential(XYZ<int>(nx + 1, ny2, nz + 1)), rhsRef(XYZ<int>(nx1, ny2, nz1));
     vector<double> vzU((size_t)nx1 * ny1 * nz), potentialU((size_t)nx * ny1 * nz), rhsImpl((size_t)nx1 * ny1 * nz);
-    AxisBoundaries bc{bx, by, bz};
+    WallBoundaries bc{bx, by, bz};
     double coefficient = 1.7;
 
-    for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) { double v = R(); vz.at(i, j, k) = v; vzU[cfdtest::Uidx(i, j, k, nx1, ny1)] = v; }
-    for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) { double v = R(); potential.at(i, j, k) = v; potentialU[cfdtest::Uidx(i, j, k, nx, ny1)] = v; }
-    for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) { double v = R(); rhsRef.at(i, j, k) = v; rhsImpl[cfdtest::Uidx(i, j, k, nx1, ny1)] = v; }
+    for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) { double v = R(); vz.at(XYZ<int>(i, j, k)) = v; vzU[cfdtest::Uidx(XYZ<int>(i, j, k), nx1, ny1)] = v; }
+    for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) { double v = R(); potential.at(XYZ<int>(i, j, k)) = v; potentialU[cfdtest::Uidx(XYZ<int>(i, j, k), nx, ny1)] = v; }
+    for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) { double v = R(); rhsRef.at(XYZ<int>(i, j, k)) = v; rhsImpl[cfdtest::Uidx(XYZ<int>(i, j, k), nx1, ny1)] = v; }
     cfdtest::FillVelGhostsZero(vz);
     cfdtest::FillTempGhosts(potential, bx, by, bz);
 
     for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k) {
-        double dPotentialDx = (potential.at(i, j, k) - potential.at(i - 1, j, k)) / sp.hx12[i - 1];
-        rhsRef.at(i, j, k) -= coefficient * (dPotentialDx - vz.at(i, j, k));
+        double dPotentialDx = (potential.at(XYZ<int>(i, j, k)) - potential.at(XYZ<int>(i - 1, j, k))) / sp.hx12[i - 1];
+        rhsRef.at(XYZ<int>(i, j, k)) -= coefficient * (dPotentialDx - vz.at(XYZ<int>(i, j, k)));
     }
 
-    FieldView<double> rhsv(rhsImpl.data(), nx1, ny1, nz), vzv(vzU.data(), nx1, ny1, nz), potv(potentialU.data(), nx, ny1, nz);
+    FieldView<double> rhsv(rhsImpl.data(), XYZ<int>(nx1, ny1, nz)), vzv(vzU.data(), XYZ<int>(nx1, ny1, nz)), potv(potentialU.data(), XYZ<int>(nx, ny1, nz));
     for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k)
-        ElectromagneticForce::applyForceZ(i, j, k, rhsv, vzv, potv, bc, sp.view(), coefficient);
+        ElectromagneticForce::applyForceZ(XYZ<int>(i, j, k), rhsv, vzv, potv, bc, sp.view(), coefficient);
 
     for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k)
-        mismatches.Check(rhsRef.at(i, j, k), rhsImpl[cfdtest::Uidx(i, j, k, nx1, ny1)]);
+        mismatches.Check(rhsRef.at(XYZ<int>(i, j, k)), rhsImpl[cfdtest::Uidx(XYZ<int>(i, j, k), nx1, ny1)]);
 }
 
 /// @brief Checks subtractReferenceValue against a direct host subtraction of the same scalar from every cell.
@@ -121,9 +121,9 @@ void CheckSubtractReferenceValue(int nx1, int ny1, int nz1, cfdtest::MismatchCol
     double referenceValue = R();
 
     for (auto& v : potentialRef) v -= referenceValue;
-    FieldView<double> potv(potentialImpl.data(), nx1, ny1, nz1);
+    FieldView<double> potv(potentialImpl.data(), XYZ<int>(nx1, ny1, nz1));
     for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k)
-        ElectromagneticForce::subtractReferenceValue(i, j, k, potv, &referenceValue);
+        ElectromagneticForce::subtractReferenceValue(XYZ<int>(i, j, k), potv, &referenceValue);
 
     for (size_t idx = 0; idx < potentialRef.size(); ++idx) mismatches.Check(potentialRef[idx], potentialImpl[idx]);
 }

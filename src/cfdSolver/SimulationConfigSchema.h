@@ -1,0 +1,154 @@
+/**
+ * @file SimulationConfigSchema.h
+ * @ingroup cfd_solver
+ * @brief The table of every setting the JSON file can hold.
+ *
+ * Alex edits the JSON file and never the C++, so the file is the program's whole user interface. This
+ * table is its single source of truth. Each entry carries a setting's long name, the names earlier
+ * files gave it, the Fortran variable it replaces, its range, and its documentation. The loader,
+ * the error messages, `--explain`, `--list-settings`, the generated reference manual and the
+ * annotated example file all read this table, so none of them can drift from the others or from the
+ * defaults in SimulationConfig.
+ */
+
+#ifndef CFDSOLVER_SIMULATIONCONFIGSCHEMA_H
+#define CFDSOLVER_SIMULATIONCONFIGSCHEMA_H
+
+#include <functional>
+#include <optional>
+#include <set>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+#include "SimulationConfig.h"
+#include "third_party/json.hpp"
+
+namespace config_schema {
+
+/// @brief The kind of JSON value a setting holds.
+enum class ValueKind { WholeNumber, RealNumber, Switch, Text, RealNumberList, Choice };
+
+/// @brief One legal value of a setting that picks from a list.
+struct ChoiceOption {
+    std::string name;                        ///< The value as the documentation writes it.
+    std::vector<std::string> otherSpellings; ///< Spellings earlier files used; still accepted.
+    std::string meaning;                     ///< What choosing it does.
+};
+
+/// @brief The values a number may take.
+struct Range {
+    std::optional<double> lowest;   ///< Smallest allowed value, if bounded below.
+    bool lowestIsAllowed = true;    ///< Whether `lowest` itself is allowed.
+    std::optional<double> highest;  ///< Largest allowed value, if bounded above.
+    bool highestIsAllowed = true;   ///< Whether `highest` itself is allowed.
+
+    /// @return Whether `value` lies in the range.
+    bool contains(double value) const;
+
+    /// @return The range in words, such as "at least 2"; empty when unbounded.
+    std::string describe() const;
+};
+
+/// @brief One setting of the JSON file.
+struct Setting {
+    std::string section;                   ///< Dotted path of the section that holds it, such as "gpu.velocity_y".
+    std::string name;                      ///< Its long name.
+    std::vector<std::string> earlierNames; ///< Names earlier files gave it; still accepted.
+    ValueKind kind = ValueKind::Text;      ///< The JSON type it holds.
+    bool isRequired = false;               ///< Whether a file must give it.
+    bool mayBeNull = false;                ///< Whether `null` means "not set".
+    Range range;                           ///< Allowed values, for numbers.
+    std::vector<ChoiceOption> choices;     ///< Allowed values, for choices.
+    std::string fortranOrigin;             ///< The original's variable and where it sits; empty when the setting is new.
+    std::string summary;                   ///< One line saying what it does.
+    std::string details;                   ///< Paragraphs, separated by blank lines, with the full story.
+    std::string cost;                      ///< What it costs in time or memory; empty when it costs nothing.
+    nlohmann::json exampleValue;           ///< What the example file shows; the default unless the setting is required or the example is chosen.
+    std::string exampleReason;             ///< Why the example shows a value other than the default; empty when it shows the default.
+
+    /// @brief Stores a value the loader has already type-checked.
+    std::function<void(SimulationConfig&, const nlohmann::json&)> assign;
+
+    /// @brief Reads the setting back as JSON, by its canonical choice name for a choice.
+    std::function<nlohmann::json(const SimulationConfig&)> valueOf;
+
+    /// @return The setting's dotted path, such as "numerics.time_step_size".
+    std::string path() const { return section + "." + name; }
+};
+
+/// @brief One section of the JSON file: a named group of settings, possibly holding subsections.
+struct SectionInfo {
+    std::string path;                       ///< Dotted path, such as "gpu.velocity_y".
+    std::vector<std::string> earlierPaths;  ///< Paths earlier files used; still accepted.
+    std::string title;                      ///< Heading.
+    std::string description;                ///< What the section is for.
+};
+
+/// @return Every setting, in the order the documentation presents them.
+const std::vector<Setting>& allSettings();
+
+/// @return Every section, parents before their subsections, in the order the documentation presents them.
+const std::vector<SectionInfo>& allSections();
+
+/// @return The section with this dotted path or one of its earlier paths, or nullptr.
+const SectionInfo* findSection(const std::string& path);
+
+/// @return The setting that `key` names in `section` (either may be an earlier name), or nullptr.
+const Setting* findSetting(const std::string& section, const std::string& key);
+
+/**
+ * @param wanted What the person typed.
+ * @param candidates Names that exist.
+ * @return Up to three candidates that look like `wanted`, best first; empty if none does.
+ */
+std::vector<std::string> closestNames(const std::string& wanted, const std::vector<std::string>& candidates);
+
+/// @brief A configuration and what the file said to produce it.
+struct LoadedConfig {
+    SimulationConfig config;                  ///< The configuration, defaults filled in.
+    std::set<std::string> settingsGivenByFile; ///< Dotted path of each setting the file gave, in its long name.
+};
+
+/**
+ * @brief Reads, checks and applies a configuration.
+ *
+ * Comments (// and block) are allowed in the text. Every problem is collected and reported together.
+ * @param text The JSON.
+ * @param source What to call the text in error messages, such as a file name.
+ * @return The configuration.
+ * @throws std::runtime_error listing every problem if the text is malformed, has an unknown or misspelt
+ *         setting, a value of the wrong type or outside its range, or lacks a required setting.
+ */
+LoadedConfig loadConfig(const std::string& text, const std::string& source);
+
+/// @return Every problem the cross-setting rules find in `config`, one sentence each.
+std::vector<std::string> crossCheck(const SimulationConfig& config);
+
+/// @return The setting's full documentation, for `--explain`.
+std::string renderSettingHelp(const Setting& setting);
+
+/// @return Every setting by section with its summary, for `--list-settings`.
+std::string renderSettingList();
+
+/// @return Every setting whose name, earlier name, Fortran variable or summary contains `word`, in full.
+std::string renderSearch(const std::string& word);
+
+/// @return An example file that sets every setting, commented line by line; the file loader reads it.
+std::string renderExampleConfig();
+
+/// @return The reference manual, in Markdown.
+std::string renderReferenceMarkdown();
+
+/**
+ * @param loaded A configuration and the settings the file gave.
+ * @return Every setting with its effective value and whether the file or the default supplied it.
+ */
+std::string renderResolvedSettings(const LoadedConfig& loaded);
+
+/// @return `text` wrapped to `width` columns, each line starting with `indent`; blank lines separate paragraphs.
+std::string wrapText(const std::string& text, size_t width, const std::string& indent);
+
+} // namespace config_schema
+
+#endif //CFDSOLVER_SIMULATIONCONFIGSCHEMA_H

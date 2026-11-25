@@ -2,7 +2,7 @@
  * @file test_nusselt_kernel_launch.cu
  * @brief GoogleTest verification of the actual CUDA kernel launches
  * (nusseltKernel, nusseltMiddleKernel) in Diagnostics.cuh, reproducing
- * their real production launch geometry -- LaunchConfig3D's fixed 8x8x8
+ * their real production launch geometry -- threadPerCell's fixed 8x8x8
  * thread blocks, including the degenerate-extent case -- rather than
  * calling their per-cell static methods directly on the host.
  *
@@ -10,7 +10,7 @@
  * Diagnostics::nusseltMiddleCell() compute the right formula; that part of
  * the code was never wrong. The bug fixed in Diagnostics.cuh this session
  * (see nusseltKernel's and nusseltMiddleKernel's own @bug doc comments)
- * lived entirely in the kernel wrapper's thread-guard logic: LaunchConfig3D
+ * lived entirely in the kernel wrapper's thread-guard logic: threadPerCell
  * always launches 8 threads per block on every axis, even an axis whose
  * true extent is 1, so a kernel that doesn't gate on that axis's
  * threadIdx double- (or 8x-, or 64x-) counts every cell. A host-only call
@@ -43,13 +43,12 @@
 namespace {
 
 /**
- * @brief The exact launch geometry LaunchConfig3D (CfdSimulation.cu, an
- * anonymous-namespace type not reachable from a separate test file) uses:
+ * @brief The launch geometry threadPerCell (KernelLaunch.h) uses:
  * 8 threads per block on every axis, block count ceil-divided by 8, and
  * one Real's worth of dynamic shared memory per thread in the block for
  * blockSumInto's reduction buffer -- reproduced here against the
  * documented contract (Diagnostics.cuh's own blockSumInto doc comment),
- * not by including CfdSimulation.cu's private implementation detail.
+ * not by including KernelLaunch.h.
  */
 struct KernelLaunchGeometry {
     dim3 blocks, threads;
@@ -78,7 +77,7 @@ double R() { return dist(rng); }
  * kernel launch under test).
  *
  * The non-multiple-of-8 sizes are deliberate -- they force
- * LaunchConfig3D's fixed 8-thread blocks to include threads past the real
+ * threadPerCell's fixed 8-thread blocks to include threads past the real
  * extent on every axis, which is exactly the condition the fixed bug
  * depended on.
  */
@@ -90,7 +89,7 @@ protected:
     double* hx12D = nullptr; double* hy12D = nullptr; double* hz12D = nullptr;
     double* hpxD = nullptr; double* hpyD = nullptr; double* hpzD = nullptr;
     double* resultDevice = nullptr;
-    AxisBoundaries bc{BoundaryKind::Dirichlet, BoundaryKind::Neumann, BoundaryKind::Neumann};
+    WallBoundaries bc{BoundaryKind::Dirichlet, BoundaryKind::Neumann, BoundaryKind::Neumann};
 
     void SetUp() override {
         hx12.resize(20); hy12.resize(20); hz12.resize(20);
@@ -119,11 +118,11 @@ protected:
     }
 
     Spacing<double> hostSpacing() const {
-        return Spacing<double>{hx12.data(), hy12.data(), hz12.data(), hpx.data(), hpy.data(), hpz.data()};
+        return Spacing<double>{{hx12.data(), hy12.data(), hz12.data()}, {hpx.data(), hpy.data(), hpz.data()}};
     }
 
     Spacing<double> deviceSpacing() const {
-        return Spacing<double>{hx12D, hy12D, hz12D, hpxD, hpyD, hpzD};
+        return Spacing<double>{{hx12D, hy12D, hz12D}, {hpxD, hpyD, hpzD}};
     }
 
     /// Zeroes the device accumulator; blockSumInto's atomicAdd requires
@@ -147,19 +146,19 @@ protected:
 
 /**
  * @test Reproduces nusseltKernel's real production launch -- always
- * LaunchConfig3D(1, ny1, nz1), a degenerate x extent -- and checks its
+ * threadPerCell(1, ny1, nz1), a degenerate x extent -- and checks its
  * result against Diagnostics::nusseltCell() summed directly on the host
  * (already proven correct by test_diagnostics.cpp). Before this session's
  * fix, this comparison failed by exactly 8x.
  */
 TEST_F(NusseltKernelLaunchTest, MatchesHostSummedNusseltCell) {
-    FieldView<double> temperatureHostView(temperatureHost.data(), nx1, ny1, nz1);
+    FieldView<double> temperatureHostView(temperatureHost.data(), XYZ<int>(nx1, ny1, nz1));
     double referenceSum = 0.0;
     for (int j = 1; j <= ny1; ++j)
         for (int k = 1; k <= nz1; ++k)
             referenceSum += Diagnostics::nusseltCell(j, k, temperatureHostView, bc, hostSpacing());
 
-    FieldView<double> temperatureDeviceView(temperatureDevice, nx1, ny1, nz1);
+    FieldView<double> temperatureDeviceView(temperatureDevice, XYZ<int>(nx1, ny1, nz1));
     KernelLaunchGeometry geometry = KernelLaunchGeometry::For<double>(1, ny1, nz1);
     ZeroResult();
     nusseltKernel<double><<<geometry.blocks, geometry.threads, geometry.sharedBytes>>>(
@@ -176,7 +175,7 @@ TEST_F(NusseltKernelLaunchTest, MatchesHostSummedNusseltCell) {
 
 /**
  * @test Reproduces nusseltMiddleKernel's real production launch --
- * LaunchConfig3D(nz1, 1, 1), degenerate on BOTH y and z -- against
+ * threadPerCell(nz1, 1, 1), degenerate on BOTH y and z -- against
  * Diagnostics::nusseltMiddleCell() summed on the host. Before this
  * session's fix, this comparison failed by exactly 64x.
  */
@@ -184,12 +183,12 @@ TEST_F(NusseltKernelLaunchTest, MiddleMatchesHostSummedNusseltMiddleCell) {
     int ny2 = ny1 + 1;
     int midplaneY = ny2 / 2;
 
-    FieldView<double> temperatureHostView(temperatureHost.data(), nx1, ny1, nz1);
+    FieldView<double> temperatureHostView(temperatureHost.data(), XYZ<int>(nx1, ny1, nz1));
     double referenceSum = 0.0;
     for (int k = 1; k <= nz1; ++k)
         referenceSum += Diagnostics::nusseltMiddleCell(k, midplaneY, temperatureHostView, bc, hostSpacing());
 
-    FieldView<double> temperatureDeviceView(temperatureDevice, nx1, ny1, nz1);
+    FieldView<double> temperatureDeviceView(temperatureDevice, XYZ<int>(nx1, ny1, nz1));
     KernelLaunchGeometry geometry = KernelLaunchGeometry::For<double>(nz1, 1, 1);
     ZeroResult();
     nusseltMiddleKernel<double><<<geometry.blocks, geometry.threads, geometry.sharedBytes>>>(

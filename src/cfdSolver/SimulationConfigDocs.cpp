@@ -1,0 +1,314 @@
+/**
+ * @file SimulationConfigDocs.cpp
+ * @ingroup cfd_solver
+ * @brief Turns the table of settings into help text, an annotated example file and a reference manual.
+ */
+
+#include <algorithm>
+#include <cctype>
+#include <sstream>
+
+#include "SimulationConfigSchema.h"
+
+namespace config_schema {
+
+using nlohmann::json;
+
+namespace {
+
+/// @return `text` in lower case.
+std::string lowered(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    return text;
+}
+
+/// @return `text` without trailing spaces.
+std::string withoutTrailingSpaces(std::string text) {
+    while (!text.empty() && text.back() == ' ') text.pop_back();
+    return text;
+}
+
+/// @return The kind of value the setting takes, in words, with its range or choices.
+std::string typeDescription(const Setting& setting) {
+    std::string text;
+    switch (setting.kind) {
+        case ValueKind::WholeNumber: text = "whole number"; break;
+        case ValueKind::RealNumber: text = "number"; break;
+        case ValueKind::Switch: text = "true or false"; break;
+        case ValueKind::Text: text = "text in quotes"; break;
+        case ValueKind::RealNumberList: text = "list of numbers"; break;
+        case ValueKind::Choice: {
+            text = "one of ";
+            for (size_t i = 0; i < setting.choices.size(); ++i) text += (i ? ", \"" : "\"") + setting.choices[i].name + "\"";
+            break;
+        }
+    }
+    const std::string range = setting.range.describe();
+    if (!range.empty()) text += ", " + range;
+    if (setting.mayBeNull) text += ", or null for \"not set\"";
+    return text;
+}
+
+/// @return A value as the documentation writes it: the JSON, or a note for null.
+std::string describeValue(const json& value) {
+    return value.is_null() ? "null (not set)" : value.dump();
+}
+
+/// @return The default of the setting, or a note that there is none.
+std::string defaultDescription(const Setting& setting) {
+    if (setting.isRequired) return "none: the file must give it";
+    return describeValue(setting.valueOf(SimulationConfig{}));
+}
+
+/// @return The setting's names in the order "current, earlier...".
+std::string earlierNamesText(const Setting& setting) {
+    std::string names;
+    for (const std::string& earlier : setting.earlierNames) names += (names.empty() ? "" : ", ") + earlier;
+    return names;
+}
+
+/// @return The meaning of each choice, one per line, each line starting with `indent`.
+std::string choiceLines(const Setting& setting, const std::string& indent) {
+    std::string text;
+    for (const ChoiceOption& option : setting.choices) {
+        text += indent + "\"" + option.name + "\"";
+        if (!option.otherSpellings.empty()) {
+            text += " (also";
+            for (const std::string& other : option.otherSpellings) text += " \"" + other + "\"";
+            text += ")";
+        }
+        text += ": " + option.meaning + "\n";
+    }
+    return text;
+}
+
+/// @brief The sections as a tree, for the example file.
+struct Node {
+    std::string name;                     ///< The last part of the path.
+    const SectionInfo* info = nullptr;    ///< The section, once known.
+    std::vector<const Setting*> settings; ///< Settings held directly.
+    std::vector<Node> children;           ///< Subsections.
+};
+
+/// @return The child of `parent` called `name`, created if absent.
+Node& childNamed(Node& parent, const std::string& name) {
+    for (Node& child : parent.children)
+        if (child.name == name) return child;
+    parent.children.push_back(Node{name, nullptr, {}, {}});
+    return parent.children.back();
+}
+
+/// @return The tree of sections with their settings.
+Node buildTree() {
+    Node root;
+    for (const SectionInfo& section : allSections()) {
+        Node* node = &root;
+        std::istringstream parts(section.path);
+        std::string part;
+        while (std::getline(parts, part, '.')) node = &childNamed(*node, part);
+        node->info = &section;
+        for (const Setting& setting : allSettings())
+            if (setting.section == section.path) node->settings.push_back(&setting);
+    }
+    return root;
+}
+
+/// @brief Writes a node of the example file, and the nodes below it.
+void printNode(const Node& node, size_t depth, std::ostringstream& out) {
+    const std::string pad(depth * 2 + 2, ' ');
+    const std::string comment = pad + "// ";
+    std::vector<std::string> items;
+    for (const Setting* setting : node.settings) {
+        std::ostringstream item;
+        item << "\n";
+        item << wrapText(setting->summary, 100, comment);
+        if (setting->isRequired) item << comment << "REQUIRED.\n";
+        if (!setting->fortranOrigin.empty()) item << wrapText("Fortran: " + setting->fortranOrigin, 100, comment);
+        if (!setting->range.describe().empty() || setting->kind == ValueKind::Choice) {
+            item << comment << "Allowed: " << typeDescription(*setting) << ".\n";
+            if (setting->kind == ValueKind::Choice) item << choiceLines(*setting, comment + "  ");
+        }
+        const json defaultValue = setting->valueOf(SimulationConfig{});
+        if (!setting->isRequired && setting->exampleValue != defaultValue)
+            item << wrapText("The default is " + describeValue(defaultValue) + ", but this file shows " + describeValue(setting->exampleValue) + ". " +
+                                 setting->exampleReason, 100, comment);
+        item << pad << "\"" << setting->name << "\": " << setting->exampleValue.dump();
+        items.push_back(item.str());
+    }
+    for (const Node& child : node.children) {
+        std::ostringstream item;
+        item << "\n";
+        if (child.info) {
+            item << comment << "---- " << child.info->title << " ----\n";
+            item << wrapText(child.info->description, 100, comment);
+        }
+        item << pad << "\"" << child.name << "\": {";
+        std::ostringstream inner;
+        printNode(child, depth + 1, inner);
+        item << inner.str() << pad << "}";
+        items.push_back(item.str());
+    }
+    for (size_t i = 0; i < items.size(); ++i) out << items[i] << (i + 1 < items.size() ? "," : "") << "\n";
+}
+
+} // namespace
+
+std::string wrapText(const std::string& text, size_t width, const std::string& indent) {
+    std::ostringstream out;
+    const std::string& all = text;
+    std::string paragraph;
+    size_t start = 0;
+    bool firstParagraph = true;
+    while (start <= all.size()) {
+        size_t end = all.find("\n\n", start);
+        paragraph = all.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        start = end == std::string::npos ? all.size() + 1 : end + 2;
+        std::istringstream words(paragraph);
+        std::string word, line;
+        std::ostringstream block;
+        while (words >> word) {
+            if (!line.empty() && indent.size() + line.size() + 1 + word.size() > width) {
+                block << withoutTrailingSpaces(indent + line) << "\n";
+                line.clear();
+            }
+            line += (line.empty() ? "" : " ") + word;
+        }
+        if (!line.empty()) block << withoutTrailingSpaces(indent + line) << "\n";
+        if (block.str().empty()) continue;
+        if (!firstParagraph) out << withoutTrailingSpaces(indent) << "\n";
+        out << block.str();
+        firstParagraph = false;
+    }
+    return out.str();
+}
+
+std::string renderSettingHelp(const Setting& setting) {
+    std::ostringstream out;
+    out << setting.path() << "\n";
+    out << "    Type:        " << typeDescription(setting) << "\n";
+    out << "    Default:     " << defaultDescription(setting) << "\n";
+    if (!setting.earlierNames.empty()) out << "    Also called: " << earlierNamesText(setting) << " (same section)\n";
+    if (!setting.fortranOrigin.empty()) out << wrapText("Fortran: " + setting.fortranOrigin, 100, "    ");
+    out << "\n" << wrapText(setting.summary, 100, "    ");
+    if (setting.kind == ValueKind::Choice) out << "\n" << choiceLines(setting, "      ");
+    if (!setting.details.empty()) out << "\n" << wrapText(setting.details, 100, "    ");
+    if (!setting.cost.empty()) out << "\n" << wrapText("Cost: " + setting.cost, 100, "    ");
+    return out.str();
+}
+
+std::string renderSettingList() {
+    std::ostringstream out;
+    for (const SectionInfo& section : allSections()) {
+        std::vector<const Setting*> inSection;
+        for (const Setting& setting : allSettings())
+            if (setting.section == section.path) inSection.push_back(&setting);
+        out << "\n[" << section.path << "]  " << section.title << "\n";
+        if (inSection.empty()) out << wrapText(section.description, 100, "  ");
+        for (const Setting* setting : inSection) {
+            out << "  " << setting->name << (setting->isRequired ? "   (required)" : "") << "\n";
+            out << wrapText(setting->summary, 100, "      ");
+        }
+    }
+    out << "\nRun `cfdSolver --explain <word>` for the full documentation of every setting whose name, earlier name, Fortran variable or summary contains the word.\n";
+    return out.str();
+}
+
+std::string renderSearch(const std::string& word) {
+    const std::string wanted = lowered(word);
+    std::ostringstream out;
+    size_t matches = 0;
+    for (const Setting& setting : allSettings()) {
+        std::string haystack = lowered(setting.path() + " " + earlierNamesText(setting) + " " + setting.fortranOrigin + " " + setting.summary);
+        if (haystack.find(wanted) == std::string::npos) continue;
+        if (matches++) out << "\n";
+        out << renderSettingHelp(setting);
+    }
+    if (matches) return out.str();
+    std::vector<std::string> names;
+    for (const Setting& setting : allSettings()) {
+        names.push_back(setting.name);
+        for (const std::string& earlier : setting.earlierNames) names.push_back(earlier);
+    }
+    std::string text = "No setting mentions \"" + word + "\".";
+    const std::vector<std::string> close = closestNames(word, names);
+    if (!close.empty()) {
+        text += " Closest names:";
+        for (const std::string& name : close) text += " " + name;
+        text += ".";
+    }
+    return text + "\nRun `cfdSolver --list-settings` to see them all.\n";
+}
+
+std::string renderExampleConfig() {
+    std::ostringstream out;
+    out << "// An example configuration for cfdSolver, with every setting written out.\n"
+        << "//\n"
+        << "// Lines that begin with // are comments, and the program ignores them. So does any entry whose name begins with\n"
+        << "// an underscore, which is a place for notes to yourself. Every setting shown has its default value, or for the\n"
+        << "// required settings a typical value. Delete any setting you do not want to change, except the required ones.\n"
+        << "// Run `cfdSolver --check-config <file>` to check a file without running it, and\n"
+        << "// `cfdSolver --explain <word>` for the full documentation of any setting.\n"
+        << "{";
+    Node root = buildTree();
+    std::ostringstream body;
+    printNode(root, 0, body);
+    out << body.str() << "}\n";
+    return out.str();
+}
+
+std::string renderReferenceMarkdown() {
+    std::ostringstream out;
+    out << "# cfdSolver configuration reference\n\n"
+        << "This file is generated from the table of settings inside the program (`cfdSolver --reference-manual`), so it always\n"
+        << "matches the program. Every setting of a run lives in one JSON file. The names are long on purpose: each says what the\n"
+        << "setting does. Names that earlier versions used still work and are listed under each setting, together with the\n"
+        << "variable of Alex's Fortran program that the setting replaces.\n\n"
+        << "- Lines beginning with `//` in the file are comments. So is any entry whose name begins with an underscore.\n"
+        << "- A setting you leave out takes the default listed here. Settings marked required have no default.\n"
+        << "- A misspelt name, a value of the wrong type or outside its range, or a missing required setting stops the program\n"
+        << "  before it starts, with every problem listed together.\n"
+        << "- `cfdSolver --check-config <file>` checks a file without running it. `cfdSolver --explain <word>` prints the\n"
+        << "  documentation of every setting that mentions the word. `cfdSolver --example-config` prints a complete example file.\n\n"
+        << "## Contents\n\n";
+    for (const SectionInfo& section : allSections())
+        out << "- [" << section.title << "](#section-" << section.path << ") (`" << section.path << "`)\n";
+    for (const SectionInfo& section : allSections()) {
+        std::vector<const Setting*> inSection;
+        for (const Setting& setting : allSettings())
+            if (setting.section == section.path) inSection.push_back(&setting);
+        out << "\n<a id=\"section-" << section.path << "\"></a>\n## " << section.title << " (`" << section.path << "`)\n\n" << section.description << "\n";
+        for (const Setting* setting : inSection) {
+            out << "\n### `" << setting->path() << "`\n\n";
+            out << "**" << setting->summary << "**\n\n";
+            out << "- Type: " << typeDescription(*setting) << "\n";
+            out << "- Default: " << (setting->isRequired ? "none, required" : "`" + defaultDescription(*setting) + "`") << "\n";
+            if (!setting->earlierNames.empty()) out << "- Earlier names, still accepted: `" << earlierNamesText(*setting) << "`\n";
+            if (!setting->fortranOrigin.empty()) out << "- Fortran: " << setting->fortranOrigin << "\n";
+            if (!setting->cost.empty()) out << "- Cost: " << setting->cost << "\n";
+            if (setting->kind == ValueKind::Choice) {
+                out << "- Choices:\n";
+                out << choiceLines(*setting, "  - ");
+            }
+            if (!setting->details.empty()) out << "\n" << setting->details << "\n";
+        }
+    }
+    return out.str();
+}
+
+std::string renderResolvedSettings(const LoadedConfig& loaded) {
+    std::ostringstream out;
+    for (const SectionInfo& section : allSections()) {
+        bool header = false;
+        for (const Setting& setting : allSettings()) {
+            if (setting.section != section.path) continue;
+            if (!header) out << "\n[" << section.path << "]\n";
+            header = true;
+            const json value = setting.valueOf(loaded.config);
+            const bool fromFile = loaded.settingsGivenByFile.count(setting.path()) != 0;
+            out << "  " << setting.name << " = " << (value.is_null() ? "null" : value.dump()) << "   (" << (fromFile ? "from the file" : "default") << ")\n";
+        }
+    }
+    return out.str();
+}
+
+} // namespace config_schema

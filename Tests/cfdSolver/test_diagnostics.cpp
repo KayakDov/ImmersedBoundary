@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include "physics/Diagnostics.cuh"
 #include "CfdTestHelpers.h"
+#include <cmath>
 #include <functional>
 #include <random>
 #include <vector>
@@ -42,7 +43,7 @@ protected:
     }
 
     Spacing<double> spacing() const {
-        return Spacing<double>{hx12.data(), hy12.data(), hz12.data(), hpx.data(), hpy.data(), hpz.data()};
+        return Spacing<double>{{hx12.data(), hy12.data(), hz12.data()}, {hpx.data(), hpy.data(), hpz.data()}};
     }
 };
 
@@ -62,10 +63,10 @@ TEST_F(DiagnosticsTest, KineticEnergyMatchesEkinemFormula) {
         referenceSum += 0.125 * (sx * sx + sy * sy + sz * sz) * hx12[i - 1] * hy12[j - 1] * hz12[k - 1];
     }
 
-    FieldView<double> vx(vxData.data(), nx, ny1, nz1), vy(vyData.data(), nx1, ny, nz1), vz(vzData.data(), nx1, ny1, nz);
+    FieldView<double> vx(vxData.data(), XYZ<int>(nx, ny1, nz1)), vy(vyData.data(), XYZ<int>(nx1, ny, nz1)), vz(vzData.data(), XYZ<int>(nx1, ny1, nz));
     double implSum = 0.0;
     for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k)
-        implSum += Diagnostics::kineticEnergyCell(i, j, k, vx, vy, vz, spacing());
+        implSum += Diagnostics::kineticEnergyCell(XYZ<int>(i, j, k), XYZ<FieldView<double>>(vx, vy, vz), spacing());
 
     EXPECT_TRUE(cfdtest::IsClose(referenceSum, implSum)) << "reference=" << referenceSum << " actual=" << implSum;
 }
@@ -73,11 +74,11 @@ TEST_F(DiagnosticsTest, KineticEnergyMatchesEkinemFormula) {
 TEST_F(DiagnosticsTest, NusseltMatchesFormulaAndFinalCombination) {
     std::vector<double> tmprData((size_t)nx1 * ny1 * nz1);
     for (auto& v : tmprData) v = R();
-    FieldView<double> tmpr(tmprData.data(), nx1, ny1, nz1);
-    AxisBoundaries bc{BoundaryKind::Dirichlet, BoundaryKind::Neumann, BoundaryKind::Neumann};
+    FieldView<double> tmpr(tmprData.data(), XYZ<int>(nx1, ny1, nz1));
+    WallBoundaries bc{BoundaryKind::Dirichlet, BoundaryKind::Neumann, BoundaryKind::Neumann};
 
     std::function<double(int, int, int)> tempAt = [&](int i, int j, int k) -> double {
-        BoundaryKind kinds[3] = {bc.x, bc.y, bc.z};
+        BoundaryKind kinds[3] = {bc.low.x, bc.low.y, bc.low.z};
         int idxs[3] = {i, j, k};
         int lo[3] = {1, 1, 1}, hi[3] = {nx1, ny1, nz1};
         for (int ax = 0; ax < 3; ++ax) {
@@ -117,11 +118,11 @@ TEST_F(DiagnosticsTest, NusseltMatchesFormulaAndFinalCombination) {
 TEST_F(DiagnosticsTest, NusseltMiddleMatchesFormulaAndFinalCombination) {
     std::vector<double> tmprData((size_t)nx1 * ny1 * nz1);
     for (auto& v : tmprData) v = R();
-    FieldView<double> tmpr(tmprData.data(), nx1, ny1, nz1);
-    AxisBoundaries bc{BoundaryKind::Dirichlet, BoundaryKind::Neumann, BoundaryKind::Neumann};
+    FieldView<double> tmpr(tmprData.data(), XYZ<int>(nx1, ny1, nz1));
+    WallBoundaries bc{BoundaryKind::Dirichlet, BoundaryKind::Neumann, BoundaryKind::Neumann};
 
     std::function<double(int, int, int)> tempAt = [&](int i, int j, int k) -> double {
-        BoundaryKind kinds[3] = {bc.x, bc.y, bc.z};
+        BoundaryKind kinds[3] = {bc.low.x, bc.low.y, bc.low.z};
         int idxs[3] = {i, j, k};
         int lo[3] = {1, 1, 1}, hi[3] = {nx1, ny1, nz1};
         for (int ax = 0; ax < 3; ++ax) {
@@ -161,7 +162,7 @@ TEST_F(DiagnosticsTest, MaxRelativeDifferenceMatchesDist2DFormula) {
     std::vector<double> aData((size_t)nx1 * ny1 * nz1), bData((size_t)nx1 * ny1 * nz1);
     for (auto& v : aData) v = R() * 2.0;
     for (auto& v : bData) v = R() * 0.05;
-    FieldView<double> a(aData.data(), nx1, ny1, nz1), b(bData.data(), nx1, ny1, nz1);
+    FieldView<double> a(aData.data(), XYZ<int>(nx1, ny1, nz1)), b(bData.data(), XYZ<int>(nx1, ny1, nz1));
 
     double referenceMax = 0.0;
     for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k) {
@@ -173,7 +174,37 @@ TEST_F(DiagnosticsTest, MaxRelativeDifferenceMatchesDist2DFormula) {
 
     double implMax = 0.0;
     for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k)
-        implMax = std::max(implMax, Diagnostics::relativeDifferenceCell(i, j, k, a, b));
+        implMax = std::max(implMax, Diagnostics::relativeDifferenceCell(XYZ<int>(i, j, k), a, b));
 
     EXPECT_TRUE(cfdtest::IsClose(referenceMax, implMax)) << "reference=" << referenceMax << " actual=" << implMax;
+}
+
+TEST_F(DiagnosticsTest, AbsoluteValueIsNeverNegativeZero) {
+    std::vector<double> data = {-0.0, 0.0, -2.5, 3.5, std::nan("")};
+    FieldView<double> field(data.data(), XYZ<int>(5, 1, 1));
+    for (int i = 1; i <= 5; ++i) {
+        const double value = Diagnostics::absoluteValueCell(XYZ<int>(i, 1, 1), field);
+        EXPECT_FALSE(std::signbit(value)) << "cell " << i;
+        if (!std::isnan(data[i - 1])) EXPECT_EQ(value, std::fabs(data[i - 1])) << "cell " << i;
+        else EXPECT_TRUE(std::isnan(value));
+    }
+}
+
+TEST_F(DiagnosticsTest, RelativeDifferenceIsNeverNegativeZero) {
+    std::vector<double> aData = {-0.0, 0.0, -0.0}, bData = {0.0, -0.0, -0.0};
+    FieldView<double> a(aData.data(), XYZ<int>(3, 1, 1)), b(bData.data(), XYZ<int>(3, 1, 1));
+    for (int i = 1; i <= 3; ++i) {
+        const double value = Diagnostics::relativeDifferenceCell(XYZ<int>(i, 1, 1), a, b);
+        EXPECT_EQ(value, 0.0) << "cell " << i;
+        EXPECT_FALSE(std::signbit(value)) << "cell " << i;
+    }
+}
+
+TEST_F(DiagnosticsTest, SinglePrecisionResidualCellsAreNeverNegativeZero) {
+    std::vector<float> aData = {-0.0f, -3.0f}, bData = {0.0f, 0.5f};
+    FieldView<float> a(aData.data(), XYZ<int>(2, 1, 1)), b(bData.data(), XYZ<int>(2, 1, 1));
+    const float zero = Diagnostics::relativeDifferenceCell(XYZ<int>(1, 1, 1), a, b);
+    EXPECT_FALSE(std::signbit(zero));
+    EXPECT_FLOAT_EQ(Diagnostics::relativeDifferenceCell(XYZ<int>(2, 1, 1), a, b), 7.0f);
+    EXPECT_FALSE(std::signbit(Diagnostics::absoluteValueCell(XYZ<int>(1, 1, 1), a)));
 }

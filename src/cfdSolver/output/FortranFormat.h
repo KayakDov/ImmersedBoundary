@@ -1,0 +1,81 @@
+/**
+ * @file FortranFormat.h
+ * @ingroup cfd_solver
+ * @brief Fortran's edit descriptors, so that text the original prints can be reproduced character for character.
+ */
+
+#ifndef CFDSOLVER_FORTRANFORMAT_H
+#define CFDSOLVER_FORTRANFORMAT_H
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+namespace fortran_format {
+
+/// @return `text` padded with spaces on the left to `width` characters, or `width` asterisks if it does not fit, as Fortran prints an overflowing field.
+inline std::string rightJustified(const std::string& text, int width) {
+    if ((int)text.size() > width) return std::string((size_t)width, '*');
+    return std::string((size_t)width - text.size(), ' ') + text;
+}
+
+/// @return A blank field of `width` characters; Fortran's `wX`.
+inline std::string blanks(int width) { return std::string((size_t)width, ' '); }
+
+/// @return `value` as Fortran's Iw edit descriptor writes it.
+inline std::string integer(long value, int width) { return rightJustified(std::to_string(value), width); }
+
+/**
+ * @brief `value` as Fortran's Fw.d edit descriptor writes it.
+ *
+ * The decimal point is always written, so a value with no decimals ends in the point (`1000.`). The leading zero of a value below 1 is
+ * dropped only when the field is too narrow to hold it.
+ * @param value The number.
+ * @param width Field width w.
+ * @param digits Decimals d.
+ * @return The field, `width` characters, or `width` asterisks if the number does not fit.
+ */
+inline std::string fixed(double value, int width, int digits) {
+    char buffer[512];
+    std::snprintf(buffer, sizeof buffer, "%.*f", digits, value);
+    std::string text = buffer;
+    if (digits == 0) text += '.';
+    if (text.size() == (size_t)width + 1 && text[0] == '0') text.erase(0, 1);
+    if (text.size() == (size_t)width + 1 && text.compare(0, 2, "-0") == 0) text.erase(1, 1);
+    return rightJustified(text, width);
+}
+
+/**
+ * @brief `value` as Fortran's Gw.d edit descriptor writes it, in gfortran's convention.
+ *
+ * A value whose magnitude, rounded to `digits` significant digits, lies in [0.1, 10^digits) is written as Fw'.d' with the
+ * decimals left over after its integer digits, followed by four blanks that stand where an exponent would. Any other value,
+ * and the value 0 in a field too narrow for it, is written as Ew.d: 0.dddd followed by E and a signed exponent.
+ * Zero is written as F with digits - 1 decimals.
+ * @param value The number.
+ * @param width Field width w.
+ * @param digits Significant digits d.
+ * @return The field, exactly `width` characters.
+ */
+inline std::string general(double value, int width, int digits) {
+    if (std::isnan(value)) return rightJustified("NaN", width);
+    if (std::isinf(value)) return rightJustified(value < 0 ? "-Infinity" : "Infinity", width);
+    if (value == 0.0) return fixed(0.0, width - 4, digits - 1) + blanks(4);
+    char buffer[512];
+    std::snprintf(buffer, sizeof buffer, "%.*e", digits - 1, value);
+    const std::string scientific = buffer;
+    const size_t exponentMark = scientific.find('e');
+    const int exponent = std::stoi(scientific.substr(exponentMark + 1)) + 1;
+    if (exponent >= 0 && exponent <= digits) return fixed(value, width - 4, digits - exponent) + blanks(4);
+    std::string mantissa;
+    for (size_t i = 0; i < exponentMark; ++i)
+        if (scientific[i] >= '0' && scientific[i] <= '9') mantissa += scientific[i];
+    const std::string sign = value < 0 ? "-" : "";
+    const std::string exponentText = (exponent < 0 ? "-" : "+") + std::string(std::abs(exponent) < 10 ? "0" : "") + std::to_string(std::abs(exponent));
+    std::string text = sign + "0." + mantissa + (std::abs(exponent) > 99 ? "" : "E") + exponentText;
+    return rightJustified(text, width);
+}
+
+} // namespace fortran_format
+
+#endif //CFDSOLVER_FORTRANFORMAT_H

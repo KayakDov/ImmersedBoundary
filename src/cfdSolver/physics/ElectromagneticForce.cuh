@@ -1,11 +1,9 @@
 /**
  * @file ElectromagneticForce.cuh
  * @ingroup cfd_solver
- * @brief ElectromagneticForce: the electric-potential solve and the
- * resulting Lorentz-force contribution to the velocity right-hand sides.
+ * @brief The electric potential's source term and the Lorentz force it produces.
  *
- * Direct port of EM_forcing.f90 (Get_Potential_Launch, Get_Potential_
- * Finish, EM_force).
+ * Port of the potential and force blocks of time_step_Q2D.f90, for a magnetic field along y.
  */
 
 #ifndef CFDSOLVER_ELECTROMAGNETICFORCE_CUH
@@ -16,160 +14,89 @@
 
 /**
  * @ingroup cfd_solver
- * @brief The electric-potential curl right-hand side, Lorentz force, and
- * the reference subtraction applied after the potential solve.
+ * @brief Per-cell electromagnetic terms.
  */
 class ElectromagneticForce {
 public:
     /**
-     * @brief The potential equation's right-hand side at one cell: the curl
-     * of the previous-timestep velocity field. Port of Get_Potential_
-     * Launch's inner loop.
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx].
-     * @param j 1-based y index in [1, Ny1].
-     * @param k 1-based z index in [1, Nz].
-     * @param velocityX Current VMx.
-     * @param velocityZ Current VMz.
+     * @brief Source of the potential equation at potential cell (x, y, z): dVz/dx - dVx/dz.
+     * @param cell The cell, 1-based (x, y, z).
+     * @param velocityX Velocity along x.
+     * @param velocityZ Velocity along z.
      * @param spacing Mesh spacing.
-     * @return This cell's right-hand-side value.
+     * @return The source term.
      */
     template<typename Real>
     __host__ __device__ __forceinline__
-    static Real potentialRightHandSide(int i, int j, int k, const FieldView<Real>& velocityX, const FieldView<Real>& velocityZ, const Spacing<Real>& spacing) {
-        Real dVxDz = (BoundaryConditions::readVelocity(velocityX, i, j, k + 1) - BoundaryConditions::readVelocity(velocityX, i, j, k)) / spacing.hpz[k];
-        Real dVzDx = (BoundaryConditions::readVelocity(velocityZ, i + 1, j, k) - BoundaryConditions::readVelocity(velocityZ, i, j, k)) / spacing.hpx[i];
+    static Real potentialRightHandSide(const XYZ<int>& cell, const FieldView<Real>& velocityX, const FieldView<Real>& velocityZ, const Spacing<Real>& spacing) {
+        const Real dVxDz = (BoundaryConditions::readVelocity(velocityX, shiftedCell(cell, 0, 0, 1)) - BoundaryConditions::readVelocity(velocityX, cell)) / spacing.centreGap.z[cell.z];
+        const Real dVzDx = (BoundaryConditions::readVelocity(velocityZ, shiftedCell(cell, 1, 0, 0)) - BoundaryConditions::readVelocity(velocityZ, cell)) / spacing.centreGap.x[cell.x];
         return dVzDx - dVxDz;
     }
 
-    /**
-     * @brief Subtracts a fixed reference value from every cell, fixing
-     * the pure-Poisson solve's gauge freedom. Port of Get_Potential_
-     * Finish's `Potential = Potential - Potential(1,1,1)` step.
-     *
-     * The reference value is supplied as a separate pointer rather than
-     * read from `potential.at(1,1,1)` directly: every thread in the
-     * launched kernel runs this concurrently, and potential(1,1,1) is
-     * itself one of the cells being mutated, so reading it from the same
-     * buffer every thread is writing to is a race -- some threads could
-     * see it before it is zeroed, others after. The caller (CfdSimulation)
-     * copies potential(1,1,1) into its own single-element scratch buffer,
-     * device-to-device, before launching the kernel that calls this --
-     * see CfdSimulation.cu's finishPotentialSolve().
-     *
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index.
-     * @param j 1-based y index.
-     * @param k 1-based z index.
-     * @param potential The solved potential field, mutated in place.
-     * @param referenceValue Pointer to potential's pre-copied (1,1,1)
-     * value, in a buffer distinct from `potential` itself.
-     */
+    /// @brief potential -= *referenceValue, fixing the potential's free constant.
     template<typename Real>
     __host__ __device__ __forceinline__
-    static void subtractReferenceValue(int i, int j, int k, FieldView<Real>& potential, const Real* referenceValue) {
-        potential.at(i, j, k) -= *referenceValue;
+    static void subtractReferenceValue(const XYZ<int>& cell, FieldView<Real>& potential, const Real* referenceValue) {
+        potential.at(cell) -= *referenceValue;
     }
 
     /**
-     * @brief The Lorentz force's x contribution at one cell, added to
-     * RHSx. Port of EM_force's first loop.
-     *
-     * Potential, velocity, and RHS views all use physical (x,y,z)
-     * coordinates. GpuSolverSetup maps these axes to the solver's roles;
-     * that mapping does not change FieldView indexing or boundary order.
-     * Matches RHSx += Coef * (DFi_dz + VMx) in EM_forcing.f90.
-     *
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx].
-     * @param j 1-based y index in [1, Ny1].
-     * @param k 1-based z index in [1, Nz1].
-     * @param rhsX RHSx, mutated in place.
-     * @param velocityX Current VMx.
-     * @param potential The solved potential after reference subtraction.
-     * @param potentialBc Potential's per-axis boundary condition, in
-     * physical (x,y,z) order -- same as every caller has always passed.
+     * @brief Adds the Lorentz force to the x-momentum right-hand side: rhsX += coefficient * (dPhi/dz + Vx).
+     * @param cell The cell, 1-based (x, y, z).
+     * @param rhsX The x-momentum right-hand side, updated in place.
+     * @param velocityX Velocity along x.
+     * @param potential Electric potential.
+     * @param potentialBc Potential boundary kinds.
      * @param spacing Mesh spacing.
-     * @param coefficient DGr * (Hartmann * widthRatio)^2.
+     * @param coefficient Electromagnetic coefficient.
      */
     template<typename Real>
     __host__ __device__ __forceinline__
-    static void applyForceX(int i, int j, int k, FieldView<Real>& rhsX, const FieldView<Real>& velocityX,
-                             const FieldView<Real>& potential, AxisBoundaries potentialBc,
+    static void applyForceX(const XYZ<int>& cell, FieldView<Real>& rhsX, const FieldView<Real>& velocityX,
+                             const FieldView<Real>& potential, WallBoundaries potentialBc,
                              const Spacing<Real>& spacing, Real coefficient) {
-        Real dPotentialDz = (BoundaryConditions::readTemperature(potential, i, j, k, potentialBc)
-                            - BoundaryConditions::readTemperature(potential, i, j, k - 1, potentialBc)) / spacing.hz12[k - 1];
-        rhsX.at(i, j, k) += coefficient * (dPotentialDz + BoundaryConditions::readVelocity(velocityX, i, j, k));
+        const Real dPotentialDz = (BoundaryConditions::readScalar(potential, cell, potentialBc)
+                                  - BoundaryConditions::readScalar(potential, shiftedCell(cell, 0, 0, -1), potentialBc)) / spacing.cellWidth.z[cell.z - 1];
+        rhsX.at(cell) += coefficient * (dPotentialDz + BoundaryConditions::readVelocity(velocityX, cell));
     }
 
     /**
-     * @brief The Lorentz force's z contribution at one cell, subtracted
-     * from RHSz. Port of EM_force's second loop.
-     *
-     * All accesses and boundary flags use physical (x,y,z) order.
-     * Matches RHSz -= Coef * (DFi_dx - VMz) in EM_forcing.f90.
-     *
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx1].
-     * @param j 1-based y index in [1, Ny1].
-     * @param k 1-based z index in [1, Nz].
-     * @param rhsZ RHSz, mutated in place.
-     * @param velocityZ Current VMz.
-     * @param potential The solved potential after reference subtraction.
-     * @param potentialBc Potential's per-axis boundary condition, in
-     * physical (x,y,z) order -- same as every caller has always passed.
+     * @brief Adds the Lorentz force to the z-momentum right-hand side: rhsZ -= coefficient * (dPhi/dx - Vz).
+     * @param cell The cell, 1-based (x, y, z).
+     * @param rhsZ The z-momentum right-hand side, updated in place.
+     * @param velocityZ Velocity along z.
+     * @param potential Electric potential.
+     * @param potentialBc Potential boundary kinds.
      * @param spacing Mesh spacing.
-     * @param coefficient DGr * (Hartmann * widthRatio)^2.
+     * @param coefficient Electromagnetic coefficient.
      */
     template<typename Real>
     __host__ __device__ __forceinline__
-    static void applyForceZ(int i, int j, int k, FieldView<Real>& rhsZ, const FieldView<Real>& velocityZ,
-                             const FieldView<Real>& potential, AxisBoundaries potentialBc,
+    static void applyForceZ(const XYZ<int>& cell, FieldView<Real>& rhsZ, const FieldView<Real>& velocityZ,
+                             const FieldView<Real>& potential, WallBoundaries potentialBc,
                              const Spacing<Real>& spacing, Real coefficient) {
-        Real dPotentialDx = (BoundaryConditions::readTemperature(potential, i, j, k, potentialBc)
-                            - BoundaryConditions::readTemperature(potential, i - 1, j, k, potentialBc)) / spacing.hx12[i - 1];
-        rhsZ.at(i, j, k) -= coefficient * (dPotentialDx - BoundaryConditions::readVelocity(velocityZ, i, j, k));
+        const Real dPotentialDx = (BoundaryConditions::readScalar(potential, cell, potentialBc)
+                                  - BoundaryConditions::readScalar(potential, shiftedCell(cell, -1, 0, 0), potentialBc)) / spacing.cellWidth.x[cell.x - 1];
+        rhsZ.at(cell) -= coefficient * (dPotentialDx - BoundaryConditions::readVelocity(velocityZ, cell));
     }
 };
 
 #ifdef __CUDACC__
 
-/// @copydoc ElectromagneticForce::potentialRightHandSide
+/// @brief Writes ElectromagneticForce::potentialRightHandSide into every cell of `rhs`.
 template<typename Real>
 __global__ void potentialRightHandSideKernel(FieldView<Real> rhs, FieldView<Real> velocityX, FieldView<Real> velocityZ, Spacing<Real> spacing) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > rhs.nx() || j > rhs.ny() || k > rhs.nz()) return;
-    rhs.at(i, j, k) = ElectromagneticForce::potentialRightHandSide(i, j, k, velocityX, velocityZ, spacing);
+    const XYZ<int> cell = threadGridIndex();
+    if (rhs.contains(cell))
+        rhs.at(cell) = ElectromagneticForce::potentialRightHandSide(cell, velocityX, velocityZ, spacing);
 }
 
-/// @copydoc ElectromagneticForce::subtractReferenceValue
+/// @brief Applies ElectromagneticForce::subtractReferenceValue to every cell of `potential`.
 template<typename Real>
 __global__ void subtractReferenceValueKernel(FieldView<Real> potential, const Real* referenceValue) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > potential.nx() || j > potential.ny() || k > potential.nz()) return;
-    ElectromagneticForce::subtractReferenceValue(i, j, k, potential, referenceValue);
-}
-
-/// @copydoc ElectromagneticForce::applyForceX
-template<typename Real>
-__global__ void applyForceXKernel(FieldView<Real> rhsX, FieldView<Real> velocityX, FieldView<Real> potential,
-                                   AxisBoundaries potentialBc, Spacing<Real> spacing, Real coefficient) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > rhsX.nx() || j > rhsX.ny() || k > rhsX.nz()) return;
-    ElectromagneticForce::applyForceX(i, j, k, rhsX, velocityX, potential, potentialBc, spacing, coefficient);
-}
-
-/// @copydoc ElectromagneticForce::applyForceZ
-template<typename Real>
-__global__ void applyForceZKernel(FieldView<Real> rhsZ, FieldView<Real> velocityZ, FieldView<Real> potential,
-                                   AxisBoundaries potentialBc, Spacing<Real> spacing, Real coefficient) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > rhsZ.nx() || j > rhsZ.ny() || k > rhsZ.nz()) return;
-    ElectromagneticForce::applyForceZ(i, j, k, rhsZ, velocityZ, potential, potentialBc, spacing, coefficient);
+    const XYZ<int> cell = threadGridIndex();
+    if (potential.contains(cell)) ElectromagneticForce::subtractReferenceValue(cell, potential, referenceValue);
 }
 
 #endif //__CUDACC__

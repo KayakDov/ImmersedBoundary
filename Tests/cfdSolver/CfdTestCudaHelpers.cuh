@@ -35,7 +35,7 @@ inline std::vector<double> FromDevice(double* devicePtr, size_t count) {
     return hostData;
 }
 
-/// @brief LaunchConfig3D's real geometry for a non-reduction, full-volume
+/// @brief threadPerCell's real geometry for a non-reduction, full-volume
 /// kernel: 8 threads per block on every axis, block count ceil-divided by
 /// 8. No shared memory -- for a kernel with a shared-memory reduction
 /// buffer to size (e.g. nusseltKernel), see test_nusselt_kernel_launch.cu's

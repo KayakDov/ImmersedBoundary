@@ -1,422 +1,285 @@
 /**
  * @file Operators.cuh
  * @ingroup cfd_solver
- * @brief Finite-difference operator kernels: FiniteDifferenceOperators.
+ * @brief Finite-volume advection, gradient, divergence and buoyancy on the staggered grid.
  *
- * Direct port of vgradf_3D.f90, gradp_3D.f90, and divvel_3D_alloc.f90. Each
- * operator's per-cell math is a static, host+device-callable method,
- * callable identically from a host test harness (g++) or from its
- * accompanying `__global__` kernel (nvcc) -- the code tested on the host is
- * byte-for-byte the code that runs on the GPU, not a separate
- * reimplementation that could silently drift. See test_operators_host.cpp
- * for the harness that exercises these methods directly, and
- * verify_padding_equivalence.cpp for the proof that the boundary
- * substitution they use is exact.
- *
- * Every formula is a line-by-line transcription of its Fortran source;
- * variable names (A1..A7, px/py/pz) are kept identical to its origin to
- * ease cross-checking.
+ * Port of VgrTmp, VgrdVx, VgrdVy, VgrdVz, GradPx, GradPy, GradPz and FdDiv from modfv_3D_Q2D.f90.
+ * Every function computes one cell and keeps the original's order of arithmetic.
  */
 
 #ifndef CFDSOLVER_OPERATORS_CUH
 #define CFDSOLVER_OPERATORS_CUH
 
 #include "../fields/BoundaryConditions.cuh"
-#include "ThreadIndex.cuh"
 
 /**
  * @ingroup cfd_solver
- * @brief Mesh spacing arrays, device-resident, built once at startup by
- * Mesh and passed by value into every kernel that needs grid spacing.
+ * @brief Mesh spacing arrays, as kernels read them.
  * @tparam Real Floating-point type.
  */
 template<typename Real>
 struct Spacing {
-    const Real* hx12; ///< Cell-to-cell spacing on x, index 0..Nx.
-    const Real* hy12; ///< Cell-to-cell spacing on y, index 0..Ny.
-    const Real* hz12; ///< Cell-to-cell spacing on z, index 0..Nz.
-    const Real* hpx;  ///< Node-to-node spacing on x, index 0..Nx+1.
-    const Real* hpy;  ///< Node-to-node spacing on y, index 0..Ny+1.
-    const Real* hpz;  ///< Node-to-node spacing on z, index 0..Nz+1.
+    XYZ<const Real*> cellWidth; ///< Per axis, the cell widths, index 0..N for N intervals; the original's Hx12, Hy12, Hz12.
+    XYZ<const Real*> centreGap; ///< Per axis, the distances between neighbouring cell centres, index 0..N+1; the original's Hpx, Hpy, Hpz.
 };
 
 /**
  * @ingroup cfd_solver
- * @brief Finite-difference operators on the staggered MAC grid.
+ * @brief Weights of a seven-point stencil: the cell and its two neighbours on each axis.
+ *
+ * In declaration order these are the original's A1 to A7.
+ * @tparam Real Floating-point type.
+ */
+template<typename Real>
+struct StencilWeights {
+    Real lowY;   ///< Weight of cell (i, j-1, k).
+    Real lowX;   ///< Weight of cell (i-1, j, k).
+    Real centre; ///< Weight of cell (i, j, k).
+    Real highY;  ///< Weight of cell (i, j+1, k).
+    Real highX;  ///< Weight of cell (i+1, j, k).
+    Real lowZ;   ///< Weight of cell (i, j, k-1).
+    Real highZ;  ///< Weight of cell (i, j, k+1).
+};
+
+/**
+ * @ingroup cfd_solver
+ * @brief Per-cell finite-volume operators.
  */
 class FiniteDifferenceOperators {
 public:
     /**
-     * @brief Temperature advection term, one cell. Port of vgradf_3D.f90's
-     * VgrTmp.
-     *
-     * The buoyancy reference field (Teta) is passed as a direct,
-     * 0-indexed lookup table over x alone, not as a FieldView read through
-     * readTemperature(): Teta is set once, directly, as `1 -
-     * X12(i)/aspectRatio` across its ENTIRE x extent including both
-     * boundary positions (ConvMain_3D_Q2D.f90's init loop runs i=0..Nx2,
-     * and EVDbounds never touches Teta at all) -- it does not share
-     * Temperature's Dirichlet/Neumann boundary treatment, and resolving
-     * it that way would give the wrong value at the x boundaries whenever
-     * that does not coincidentally match the linear profile's true
-     * extension. Teta does not vary with y or z, so no such table is
-     * needed on those axes.
-     *
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx1].
-     * @param j 1-based y index in [1, Ny1].
-     * @param k 1-based z index in [1, Nz1].
-     * @param temperature Current temperature field.
-     * @param buoyancyByX Teta's value at every x position, 0-indexed,
-     * covering index 0 through nx1+1 inclusive (size nx1+2).
-     * @param velocityX Current VMx.
-     * @param velocityY Current VMy.
-     * @param velocityZ Current VMz.
+     * @brief Advection of the total temperature (deviation plus conduction profile) at one cell.
+     * @param cell The cell, 1-based (x, y, z).
+     * @param temperature Temperature deviation.
+     * @param conductionProfile Conduction profile by x index, 0..Nx+2.
+     * @param velocity The velocity components (x, y, z).
      * @param spacing Mesh spacing.
-     * @param bc Temperature's boundary condition.
-     * @return The advection term's contribution to this cell's RHS.
+     * @param bc Temperature boundary kinds.
+     * @return The advection term.
      */
     template<typename Real>
     __host__ __device__ __forceinline__
-    static Real temperatureAdvection(int i, int j, int k,
-                                      const FieldView<Real>& temperature, const Real* buoyancyByX,
-                                      const FieldView<Real>& velocityX, const FieldView<Real>& velocityY, const FieldView<Real>& velocityZ,
-                                      const Spacing<Real>& spacing, AxisBoundaries bc) {
-        Real px = Real(0.5) / spacing.hx12[i-1];
-        Real py = Real(0.5) / spacing.hy12[j-1];
-        Real pz = Real(0.5) / spacing.hz12[k-1];
+    static Real temperatureAdvection(const XYZ<int>& cell,
+                                      const FieldView<Real>& temperature, const Real* conductionProfile,
+                                      const XYZ<FieldView<Real>>& velocity,
+                                      const Spacing<Real>& spacing, WallBoundaries bc) {
+        const Real perX = Real(0.5) / spacing.cellWidth.x[cell.x-1];
+        const Real perY = Real(0.5) / spacing.cellWidth.y[cell.y-1];
+        const Real perZ = Real(0.5) / spacing.cellWidth.z[cell.z-1];
 
-        Real a1 = -BoundaryConditions::readVelocity(velocityY, i, j-1, k) * py;
-        Real a4 =  BoundaryConditions::readVelocity(velocityY, i, j,   k) * py;
-        Real a2 = -BoundaryConditions::readVelocity(velocityX, i-1, j, k) * px;
-        Real a5 =  BoundaryConditions::readVelocity(velocityX, i,   j, k) * px;
-        Real a6 = -BoundaryConditions::readVelocity(velocityZ, i, j, k-1) * pz;
-        Real a7 =  BoundaryConditions::readVelocity(velocityZ, i, j, k)   * pz;
-        Real a3 = -(a1 + a2 + a4 + a5 + a6 + a7);
+        StencilWeights<Real> flux;
+        flux.lowY  = -BoundaryConditions::readVelocity(velocity.y, shiftedCell(cell, 0, -1, 0)) * perY;
+        flux.highY =  BoundaryConditions::readVelocity(velocity.y, cell) * perY;
+        flux.lowX  = -BoundaryConditions::readVelocity(velocity.x, shiftedCell(cell, -1, 0, 0)) * perX;
+        flux.highX =  BoundaryConditions::readVelocity(velocity.x, cell) * perX;
+        flux.lowZ  = -BoundaryConditions::readVelocity(velocity.z, shiftedCell(cell, 0, 0, -1)) * perZ;
+        flux.highZ =  BoundaryConditions::readVelocity(velocity.z, cell)   * perZ;
+        flux.centre = -(flux.lowY + flux.lowX + flux.highY + flux.highX + flux.lowZ + flux.highZ);
 
-        return a1 * total(temperature, buoyancyByX, i, j-1, k, bc)
-             + a2 * total(temperature, buoyancyByX, i-1, j, k, bc)
-             + a3 * total(temperature, buoyancyByX, i, j, k, bc)
-             + a4 * total(temperature, buoyancyByX, i, j+1, k, bc)
-             + a5 * total(temperature, buoyancyByX, i+1, j, k, bc)
-             + a6 * total(temperature, buoyancyByX, i, j, k-1, bc)
-             + a7 * total(temperature, buoyancyByX, i, j, k+1, bc);
+        return flux.lowY   * total(temperature, conductionProfile, shiftedCell(cell, 0, -1, 0), bc)
+             + flux.lowX   * total(temperature, conductionProfile, shiftedCell(cell, -1, 0, 0), bc)
+             + flux.centre * total(temperature, conductionProfile, cell, bc)
+             + flux.highY  * total(temperature, conductionProfile, shiftedCell(cell, 0, 1, 0), bc)
+             + flux.highX  * total(temperature, conductionProfile, shiftedCell(cell, 1, 0, 0), bc)
+             + flux.lowZ   * total(temperature, conductionProfile, shiftedCell(cell, 0, 0, -1), bc)
+             + flux.highZ  * total(temperature, conductionProfile, shiftedCell(cell, 0, 0, 1), bc);
     }
 
     /**
-     * @brief x-velocity self-advection, one cell. Port of vgradf_3D.f90's
-     * VgrdVx.
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx].
-     * @param j 1-based y index in [1, Ny1].
-     * @param k 1-based z index in [1, Nz1].
-     * @param velocityX Current VMx.
-     * @param velocityY Current VMy.
-     * @param velocityZ Current VMz.
+     * @brief Advection of the x velocity at one of its cells.
+     *
+     * The cell spans the temperature cells i and i+1; `back` and `front` weigh those two halves.
+     * @param cell The cell, 1-based (x, y, z).
+     * @param velocity The velocity components (x, y, z).
      * @param spacing Mesh spacing.
-     * @return The self-advection term's contribution to this cell's RHS.
+     * @return The advection term.
      */
     template<typename Real>
     __host__ __device__ __forceinline__
-    static Real velocityXAdvection(int i, int j, int k,
-                                    const FieldView<Real>& velocityX, const FieldView<Real>& velocityY, const FieldView<Real>& velocityZ,
+    static Real velocityXAdvection(const XYZ<int>& cell,
+                                    const XYZ<FieldView<Real>>& velocity,
                                     const Spacing<Real>& spacing) {
-        Real px = Real(0.25) / spacing.hpx[i];
-        Real py = px / spacing.hy12[j-1], py1 = spacing.hx12[i-1]*py, py2 = spacing.hx12[i]*py;
-        Real pz = px / spacing.hz12[k-1], pz1 = spacing.hx12[i-1]*pz, pz2 = spacing.hx12[i]*pz;
+        const Real perX = Real(0.25) / spacing.centreGap.x[cell.x];
+        const Real perY = perX / spacing.cellWidth.y[cell.y-1], backY = spacing.cellWidth.x[cell.x-1]*perY, frontY = spacing.cellWidth.x[cell.x]*perY;
+        const Real perZ = perX / spacing.cellWidth.z[cell.z-1], backZ = spacing.cellWidth.x[cell.x-1]*perZ, frontZ = spacing.cellWidth.x[cell.x]*perZ;
 
-        Real a1 = -py2*BoundaryConditions::readVelocity(velocityY,i+1,j-1,k) - py1*BoundaryConditions::readVelocity(velocityY,i,j-1,k);
-        Real a4 =  py2*BoundaryConditions::readVelocity(velocityY,i+1,j,k)   + py1*BoundaryConditions::readVelocity(velocityY,i,j,k);
-        Real a6 = -pz2*BoundaryConditions::readVelocity(velocityZ,i+1,j,k-1) - pz1*BoundaryConditions::readVelocity(velocityZ,i,j,k-1);
-        Real a7 =  pz2*BoundaryConditions::readVelocity(velocityZ,i+1,j,k)   + pz1*BoundaryConditions::readVelocity(velocityZ,i,j,k);
-        Real a2 = -BoundaryConditions::readVelocity(velocityX,i-1,j,k)*px;
-        Real a5 =  BoundaryConditions::readVelocity(velocityX,i+1,j,k)*px;
-        Real a3 = -(a1+a4+a6+a7);
+        StencilWeights<Real> flux;
+        flux.lowY  = -frontY*BoundaryConditions::readVelocity(velocity.y, shiftedCell(cell, 1, -1, 0)) - backY*BoundaryConditions::readVelocity(velocity.y, shiftedCell(cell, 0, -1, 0));
+        flux.highY =  frontY*BoundaryConditions::readVelocity(velocity.y, shiftedCell(cell, 1, 0, 0))   + backY*BoundaryConditions::readVelocity(velocity.y, cell);
+        flux.lowZ  = -frontZ*BoundaryConditions::readVelocity(velocity.z, shiftedCell(cell, 1, 0, -1)) - backZ*BoundaryConditions::readVelocity(velocity.z, shiftedCell(cell, 0, 0, -1));
+        flux.highZ =  frontZ*BoundaryConditions::readVelocity(velocity.z, shiftedCell(cell, 1, 0, 0))   + backZ*BoundaryConditions::readVelocity(velocity.z, cell);
+        flux.lowX  = -BoundaryConditions::readVelocity(velocity.x, shiftedCell(cell, -1, 0, 0))*perX;
+        flux.highX =  BoundaryConditions::readVelocity(velocity.x, shiftedCell(cell, 1, 0, 0))*perX;
+        flux.centre = -(flux.lowY+flux.highY+flux.lowZ+flux.highZ);
 
-        return a1*BoundaryConditions::readVelocity(velocityX,i,j-1,k) + a2*BoundaryConditions::readVelocity(velocityX,i-1,j,k)
-             + a3*BoundaryConditions::readVelocity(velocityX,i,j,k)
-             + a4*BoundaryConditions::readVelocity(velocityX,i,j+1,k) + a5*BoundaryConditions::readVelocity(velocityX,i+1,j,k)
-             + a6*BoundaryConditions::readVelocity(velocityX,i,j,k-1) + a7*BoundaryConditions::readVelocity(velocityX,i,j,k+1);
+        return weightedVelocity(flux, velocity.x, cell);
     }
 
     /**
-     * @brief y-velocity self-advection, one cell. Port of vgradf_3D.f90's
-     * VgrdVy.
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx1].
-     * @param j 1-based y index in [1, Ny].
-     * @param k 1-based z index in [1, Nz1].
-     * @param velocityX Current VMx.
-     * @param velocityY Current VMy.
-     * @param velocityZ Current VMz.
+     * @brief Advection of the y velocity at one of its cells.
+     *
+     * The cell spans the temperature cells j and j+1; `back` and `front` weigh those two halves.
+     * @param cell The cell, 1-based (x, y, z).
+     * @param velocity The velocity components (x, y, z).
      * @param spacing Mesh spacing.
-     * @return The self-advection term's contribution to this cell's RHS.
+     * @return The advection term.
      */
     template<typename Real>
     __host__ __device__ __forceinline__
-    static Real velocityYAdvection(int i, int j, int k,
-                                    const FieldView<Real>& velocityX, const FieldView<Real>& velocityY, const FieldView<Real>& velocityZ,
+    static Real velocityYAdvection(const XYZ<int>& cell,
+                                    const XYZ<FieldView<Real>>& velocity,
                                     const Spacing<Real>& spacing) {
-        Real py = Real(0.25) / spacing.hpy[j];
-        Real px = py / spacing.hx12[i-1], px1 = spacing.hy12[j-1]*px, px2 = spacing.hy12[j]*px;
-        Real pz = py / spacing.hz12[k-1], pz1 = spacing.hy12[j-1]*pz, pz2 = spacing.hy12[j]*pz;
+        const Real perY = Real(0.25) / spacing.centreGap.y[cell.y];
+        const Real perX = perY / spacing.cellWidth.x[cell.x-1], backX = spacing.cellWidth.y[cell.y-1]*perX, frontX = spacing.cellWidth.y[cell.y]*perX;
+        const Real perZ = perY / spacing.cellWidth.z[cell.z-1], backZ = spacing.cellWidth.y[cell.y-1]*perZ, frontZ = spacing.cellWidth.y[cell.y]*perZ;
 
-        Real a1 = -BoundaryConditions::readVelocity(velocityY,i,j-1,k)*py;
-        Real a4 =  BoundaryConditions::readVelocity(velocityY,i,j+1,k)*py;
-        Real a2 = -px2*BoundaryConditions::readVelocity(velocityX,i-1,j+1,k) - px1*BoundaryConditions::readVelocity(velocityX,i-1,j,k);
-        Real a5 =  px2*BoundaryConditions::readVelocity(velocityX,i,j+1,k)   + px1*BoundaryConditions::readVelocity(velocityX,i,j,k);
-        Real a6 = -pz2*BoundaryConditions::readVelocity(velocityZ,i,j+1,k-1) - pz1*BoundaryConditions::readVelocity(velocityZ,i,j,k-1);
-        Real a7 =  pz2*BoundaryConditions::readVelocity(velocityZ,i,j+1,k)   + pz1*BoundaryConditions::readVelocity(velocityZ,i,j,k);
-        Real a3 = -(a2+a5+a6+a7);
+        StencilWeights<Real> flux;
+        flux.lowY  = -BoundaryConditions::readVelocity(velocity.y, shiftedCell(cell, 0, -1, 0))*perY;
+        flux.highY =  BoundaryConditions::readVelocity(velocity.y, shiftedCell(cell, 0, 1, 0))*perY;
+        flux.lowX  = -frontX*BoundaryConditions::readVelocity(velocity.x, shiftedCell(cell, -1, 1, 0)) - backX*BoundaryConditions::readVelocity(velocity.x, shiftedCell(cell, -1, 0, 0));
+        flux.highX =  frontX*BoundaryConditions::readVelocity(velocity.x, shiftedCell(cell, 0, 1, 0))   + backX*BoundaryConditions::readVelocity(velocity.x, cell);
+        flux.lowZ  = -frontZ*BoundaryConditions::readVelocity(velocity.z, shiftedCell(cell, 0, 1, -1)) - backZ*BoundaryConditions::readVelocity(velocity.z, shiftedCell(cell, 0, 0, -1));
+        flux.highZ =  frontZ*BoundaryConditions::readVelocity(velocity.z, shiftedCell(cell, 0, 1, 0))   + backZ*BoundaryConditions::readVelocity(velocity.z, cell);
+        flux.centre = -(flux.lowX+flux.highX+flux.lowZ+flux.highZ);
 
-        return a1*BoundaryConditions::readVelocity(velocityY,i,j-1,k) + a2*BoundaryConditions::readVelocity(velocityY,i-1,j,k)
-             + a3*BoundaryConditions::readVelocity(velocityY,i,j,k)
-             + a4*BoundaryConditions::readVelocity(velocityY,i,j+1,k) + a5*BoundaryConditions::readVelocity(velocityY,i+1,j,k)
-             + a6*BoundaryConditions::readVelocity(velocityY,i,j,k-1) + a7*BoundaryConditions::readVelocity(velocityY,i,j,k+1);
+        return weightedVelocity(flux, velocity.y, cell);
     }
 
     /**
-     * @brief z-velocity self-advection, one cell. Port of vgradf_3D.f90's
-     * VgrdVz.
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx1].
-     * @param j 1-based y index in [1, Ny1].
-     * @param k 1-based z index in [1, Nz].
-     * @param velocityX Current VMx.
-     * @param velocityY Current VMy.
-     * @param velocityZ Current VMz.
+     * @brief Advection of the z velocity at one of its cells.
+     *
+     * The cell spans the temperature cells k and k+1; `back` and `front` weigh those two halves.
+     * @param cell The cell, 1-based (x, y, z).
+     * @param velocity The velocity components (x, y, z).
      * @param spacing Mesh spacing.
-     * @return The self-advection term's contribution to this cell's RHS.
+     * @return The advection term.
      */
     template<typename Real>
     __host__ __device__ __forceinline__
-    static Real velocityZAdvection(int i, int j, int k,
-                                    const FieldView<Real>& velocityX, const FieldView<Real>& velocityY, const FieldView<Real>& velocityZ,
+    static Real velocityZAdvection(const XYZ<int>& cell,
+                                    const XYZ<FieldView<Real>>& velocity,
                                     const Spacing<Real>& spacing) {
-        Real pz = Real(0.25) / spacing.hpz[k];
-        Real px = pz / spacing.hx12[i-1], px1 = spacing.hz12[k-1]*px, px2 = spacing.hz12[k]*px;
-        Real py = pz / spacing.hy12[j-1], py1 = spacing.hz12[k-1]*py, py2 = spacing.hz12[k]*py;
+        const Real perZ = Real(0.25) / spacing.centreGap.z[cell.z];
+        const Real perX = perZ / spacing.cellWidth.x[cell.x-1], backX = spacing.cellWidth.z[cell.z-1]*perX, frontX = spacing.cellWidth.z[cell.z]*perX;
+        const Real perY = perZ / spacing.cellWidth.y[cell.y-1], backY = spacing.cellWidth.z[cell.z-1]*perY, frontY = spacing.cellWidth.z[cell.z]*perY;
 
-        Real a6 = -BoundaryConditions::readVelocity(velocityZ,i,j,k-1)*pz;
-        Real a7 =  BoundaryConditions::readVelocity(velocityZ,i,j,k+1)*pz;
-        Real a2 = -px2*BoundaryConditions::readVelocity(velocityX,i-1,j,k+1) - px1*BoundaryConditions::readVelocity(velocityX,i-1,j,k);
-        Real a5 =  px2*BoundaryConditions::readVelocity(velocityX,i,j,k+1)   + px1*BoundaryConditions::readVelocity(velocityX,i,j,k);
-        Real a1 = -py2*BoundaryConditions::readVelocity(velocityY,i,j-1,k+1) - py1*BoundaryConditions::readVelocity(velocityY,i,j-1,k);
-        Real a4 =  py2*BoundaryConditions::readVelocity(velocityY,i,j,k+1)   + py1*BoundaryConditions::readVelocity(velocityY,i,j,k);
-        Real a3 = -(a2+a5+a1+a4);
+        StencilWeights<Real> flux;
+        flux.lowZ  = -BoundaryConditions::readVelocity(velocity.z, shiftedCell(cell, 0, 0, -1))*perZ;
+        flux.highZ =  BoundaryConditions::readVelocity(velocity.z, shiftedCell(cell, 0, 0, 1))*perZ;
+        flux.lowX  = -frontX*BoundaryConditions::readVelocity(velocity.x, shiftedCell(cell, -1, 0, 1)) - backX*BoundaryConditions::readVelocity(velocity.x, shiftedCell(cell, -1, 0, 0));
+        flux.highX =  frontX*BoundaryConditions::readVelocity(velocity.x, shiftedCell(cell, 0, 0, 1))   + backX*BoundaryConditions::readVelocity(velocity.x, cell);
+        flux.lowY  = -frontY*BoundaryConditions::readVelocity(velocity.y, shiftedCell(cell, 0, -1, 1)) - backY*BoundaryConditions::readVelocity(velocity.y, shiftedCell(cell, 0, -1, 0));
+        flux.highY =  frontY*BoundaryConditions::readVelocity(velocity.y, shiftedCell(cell, 0, 0, 1))   + backY*BoundaryConditions::readVelocity(velocity.y, cell);
+        flux.centre = -(flux.lowX+flux.highX+flux.lowY+flux.highY);
 
-        return a1*BoundaryConditions::readVelocity(velocityZ,i,j-1,k) + a2*BoundaryConditions::readVelocity(velocityZ,i-1,j,k)
-             + a3*BoundaryConditions::readVelocity(velocityZ,i,j,k)
-             + a4*BoundaryConditions::readVelocity(velocityZ,i,j+1,k) + a5*BoundaryConditions::readVelocity(velocityZ,i+1,j,k)
-             + a6*BoundaryConditions::readVelocity(velocityZ,i,j,k-1) + a7*BoundaryConditions::readVelocity(velocityZ,i,j,k+1);
+        return weightedVelocity(flux, velocity.z, cell);
     }
 
     /**
-     * @brief The buoyancy force's contribution to one cell of RHSz. Port
-     * of time_step_Q2D.f90's `RHSz = RHSz - 0.5*Bu_Gr*(TmpNew(i,j,k)+
-     * TmpNew(i,j,k+1)) - 0.5*Bu_Gr*(Teta(i,j,k)+Teta(i,j,k+1))`.
-     *
-     * Teta's two terms simplify to `2*buoyancyByX[i]` (Teta does not vary
-     * with j or k -- see temperatureAdvection's comment), folded into the
-     * single buGr*buoyancyByX[i] term below. k+1 is always within
-     * newTemperature's real z range for every (i,j,k) this is called at
-     * (Vz's own k loop tops out at Nz, one less than Temperature's own
-     * Nz1), so this needs no boundary-conditional read.
-     *
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx1].
-     * @param j 1-based y index in [1, Ny1].
-     * @param k 1-based z index in [1, Nz].
-     * @param rhsZ RHSz, mutated in place.
-     * @param newTemperature The just-solved Temperature field (TmpNew).
-     * @param buoyancyByX Teta's x-indexed lookup table.
-     * @param buGr Bu_Gr = Gr * DGr^2.
-     */
-    template<typename Real>
-    __host__ __device__ __forceinline__
-    static void buoyancyForceZ(int i, int j, int k, FieldView<Real>& rhsZ, const FieldView<Real>& newTemperature,
-                                const Real* buoyancyByX, Real buGr) {
-        Real temperatureSum = newTemperature.at(i, j, k) + newTemperature.at(i, j, k + 1);
-        rhsZ.at(i, j, k) -= Real(0.5) * buGr * temperatureSum + buGr * buoyancyByX[i];
-    }
-
-    /**
-     * @brief Pressure gradient, x component, one cell. Port of
-     * gradp_3D.f90's GradPx.
-     *
-     * Prs/Dprs were never ghost-padded in the original Fortran (allocated
-     * exactly to their real extent), so this needs no boundary
-     * substitution: every read is already within range by construction.
-     *
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx].
-     * @param j 1-based y index in [1, Ny1].
-     * @param k 1-based z index in [1, Nz1].
-     * @param pressure The pressure (or pressure-correction) field.
+     * @brief Advection of the velocity component along one axis, at one of its cells.
+     * @param axis 0 for x, 1 for y, 2 for z.
+     * @param cell The cell, 1-based (x, y, z).
+     * @param velocity Velocity components (x, y, z).
      * @param spacing Mesh spacing.
-     * @return The x component of the pressure gradient at this cell.
+     * @return The advection term.
      */
     template<typename Real>
     __host__ __device__ __forceinline__
-    static Real pressureGradientX(int i, int j, int k, const FieldView<Real>& pressure, const Spacing<Real>& spacing) {
-        return (pressure.at(i+1,j,k) - pressure.at(i,j,k)) / spacing.hpx[i];
+    static Real velocityAdvection(size_t axis, const XYZ<int>& cell, const XYZ<FieldView<Real>>& velocity, const Spacing<Real>& spacing) {
+        if (axis == 0) return velocityXAdvection(cell, velocity, spacing);
+        if (axis == 1) return velocityYAdvection(cell, velocity, spacing);
+        return velocityZAdvection(cell, velocity, spacing);
     }
 
     /**
-     * @brief Pressure gradient, y component, one cell. Port of
-     * gradp_3D.f90's GradPy.
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx1].
-     * @param j 1-based y index in [1, Ny].
-     * @param k 1-based z index in [1, Nz1].
-     * @param pressure The pressure (or pressure-correction) field.
-     * @param spacing Mesh spacing.
-     * @return The y component of the pressure gradient at this cell.
+     * @brief Subtracts the buoyancy force from the z-momentum right-hand side at one cell.
+     * @param cell The cell, 1-based (x, y, z).
+     * @param rhsZ The z-momentum right-hand side, updated in place.
+     * @param newTemperature Temperature deviation just solved for this step.
+     * @param conductionProfile Conduction profile by x index.
+     * @param coefficient Buoyancy coefficient.
      */
     template<typename Real>
     __host__ __device__ __forceinline__
-    static Real pressureGradientY(int i, int j, int k, const FieldView<Real>& pressure, const Spacing<Real>& spacing) {
-        return (pressure.at(i,j+1,k) - pressure.at(i,j,k)) / spacing.hpy[j];
+    static void buoyancyForceZ(const XYZ<int>& cell, FieldView<Real>& rhsZ, const FieldView<Real>& newTemperature,
+                                const Real* conductionProfile, Real coefficient) {
+        const Real temperatureSum = newTemperature.at(cell) + newTemperature.at(shiftedCell(cell, 0, 0, 1));
+        rhsZ.at(cell) -= Real(0.5) * coefficient * temperatureSum + coefficient * conductionProfile[cell.x];
+    }
+
+    /// @brief x derivative of a cell-centred field at x-velocity cell (i, j, k).
+    template<typename Real>
+    __host__ __device__ __forceinline__
+    static Real pressureGradientX(const XYZ<int>& cell, const FieldView<Real>& pressure, const Spacing<Real>& spacing) {
+        return (pressure.at(shiftedCell(cell, 1, 0, 0)) - pressure.at(cell)) / spacing.centreGap.x[cell.x];
+    }
+
+    /// @brief y derivative of a cell-centred field at y-velocity cell (i, j, k).
+    template<typename Real>
+    __host__ __device__ __forceinline__
+    static Real pressureGradientY(const XYZ<int>& cell, const FieldView<Real>& pressure, const Spacing<Real>& spacing) {
+        return (pressure.at(shiftedCell(cell, 0, 1, 0)) - pressure.at(cell)) / spacing.centreGap.y[cell.y];
+    }
+
+    /// @brief z derivative of a cell-centred field at z-velocity cell (i, j, k).
+    template<typename Real>
+    __host__ __device__ __forceinline__
+    static Real pressureGradientZ(const XYZ<int>& cell, const FieldView<Real>& pressure, const Spacing<Real>& spacing) {
+        return (pressure.at(shiftedCell(cell, 0, 0, 1)) - pressure.at(cell)) / spacing.centreGap.z[cell.z];
     }
 
     /**
-     * @brief Pressure gradient, z component, one cell. Port of
-     * gradp_3D.f90's GradPz.
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx1].
-     * @param j 1-based y index in [1, Ny1].
-     * @param k 1-based z index in [1, Nz].
-     * @param pressure The pressure (or pressure-correction) field.
+     * @brief Derivative of a cell-centred field along one axis, at that axis's velocity cell.
+     * @param axis 0 for x, 1 for y, 2 for z.
+     * @param cell The cell, 1-based (x, y, z).
+     * @param pressure The cell-centred field.
      * @param spacing Mesh spacing.
-     * @return The z component of the pressure gradient at this cell.
+     * @return The derivative.
      */
     template<typename Real>
     __host__ __device__ __forceinline__
-    static Real pressureGradientZ(int i, int j, int k, const FieldView<Real>& pressure, const Spacing<Real>& spacing) {
-        return (pressure.at(i,j,k+1) - pressure.at(i,j,k)) / spacing.hpz[k];
+    static Real pressureGradient(size_t axis, const XYZ<int>& cell, const FieldView<Real>& pressure, const Spacing<Real>& spacing) {
+        if (axis == 0) return pressureGradientX(cell, pressure, spacing);
+        if (axis == 1) return pressureGradientY(cell, pressure, spacing);
+        return pressureGradientZ(cell, pressure, spacing);
     }
 
     /**
-     * @brief Velocity divergence, one cell. Port of
-     * divvel_3D_alloc.f90's FDdiv.
-     * @tparam Real Floating-point type.
-     * @param i 1-based x index in [1, Nx1].
-     * @param j 1-based y index in [1, Ny1].
-     * @param k 1-based z index in [1, Nz1].
-     * @param velocityXNew Updated VMxNew.
-     * @param velocityYNew Updated VMyNew.
-     * @param velocityZNew Updated VMzNew.
+     * @brief Divergence of the velocity at one cell-centred cell.
+     * @param cell The cell, 1-based (x, y, z).
+     * @param velocityNew.x Velocity along x.
+     * @param velocityNew.y Velocity along y.
+     * @param velocityNew.z Velocity along z.
      * @param spacing Mesh spacing.
-     * @return The divergence at this cell.
+     * @return The divergence.
      */
     template<typename Real>
     __host__ __device__ __forceinline__
-    static Real divergence(int i, int j, int k,
-                            const FieldView<Real>& velocityXNew, const FieldView<Real>& velocityYNew, const FieldView<Real>& velocityZNew,
+    static Real divergence(const XYZ<int>& cell,
+                            const XYZ<FieldView<Real>>& velocityNew,
                             const Spacing<Real>& spacing) {
-        return (BoundaryConditions::readVelocity(velocityXNew,i,j,k) - BoundaryConditions::readVelocity(velocityXNew,i-1,j,k)) / spacing.hx12[i-1]
-             + (BoundaryConditions::readVelocity(velocityYNew,i,j,k) - BoundaryConditions::readVelocity(velocityYNew,i,j-1,k)) / spacing.hy12[j-1]
-             + (BoundaryConditions::readVelocity(velocityZNew,i,j,k) - BoundaryConditions::readVelocity(velocityZNew,i,j,k-1)) / spacing.hz12[k-1];
+        return (BoundaryConditions::readVelocity(velocityNew.x, cell) - BoundaryConditions::readVelocity(velocityNew.x, shiftedCell(cell, -1, 0, 0))) / spacing.cellWidth.x[cell.x-1]
+             + (BoundaryConditions::readVelocity(velocityNew.y, cell) - BoundaryConditions::readVelocity(velocityNew.y, shiftedCell(cell, 0, -1, 0))) / spacing.cellWidth.y[cell.y-1]
+             + (BoundaryConditions::readVelocity(velocityNew.z, cell) - BoundaryConditions::readVelocity(velocityNew.z, shiftedCell(cell, 0, 0, -1))) / spacing.cellWidth.z[cell.z-1];
     }
 
 private:
+    /// @brief Temperature deviation plus conduction profile, with the wall rules applied.
     template<typename Real>
     __host__ __device__ __forceinline__
-    static Real total(const FieldView<Real>& temperature, const Real* buoyancyByX, int i, int j, int k, AxisBoundaries bc) {
-        return BoundaryConditions::readTemperature(temperature, i, j, k, bc) + buoyancyByX[i];
+    static Real total(const FieldView<Real>& temperature, const Real* conductionProfile, const XYZ<int>& cell, WallBoundaries bc) {
+        return BoundaryConditions::readScalar(temperature, cell, bc) + conductionProfile[cell.x];
+    }
+
+    /// @brief Sum over the stencil of a velocity component times its weight.
+    template<typename Real>
+    __host__ __device__ __forceinline__
+    static Real weightedVelocity(const StencilWeights<Real>& weight, const FieldView<Real>& velocity, const XYZ<int>& cell) {
+        return weight.lowY*BoundaryConditions::readVelocity(velocity, shiftedCell(cell, 0, -1, 0)) + weight.lowX*BoundaryConditions::readVelocity(velocity, shiftedCell(cell, -1, 0, 0))
+             + weight.centre*BoundaryConditions::readVelocity(velocity, cell)
+             + weight.highY*BoundaryConditions::readVelocity(velocity, shiftedCell(cell, 0, 1, 0)) + weight.highX*BoundaryConditions::readVelocity(velocity, shiftedCell(cell, 1, 0, 0))
+             + weight.lowZ*BoundaryConditions::readVelocity(velocity, shiftedCell(cell, 0, 0, -1)) + weight.highZ*BoundaryConditions::readVelocity(velocity, shiftedCell(cell, 0, 0, 1));
     }
 };
-
-#ifdef __CUDACC__
-
-/**
- * @ingroup cfd_solver
- * @brief Launches FiniteDifferenceOperators::temperatureAdvection over the
- * whole grid, accumulating into rhs.
- * @tparam Real Floating-point type.
- */
-template<typename Real>
-__global__ void temperatureAdvectionKernel(FieldView<Real> rhs, FieldView<Real> temperature, const Real* buoyancyByX,
-                                            FieldView<Real> velocityX, FieldView<Real> velocityY, FieldView<Real> velocityZ,
-                                            Spacing<Real> spacing, AxisBoundaries bc) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > rhs.nx() || j > rhs.ny() || k > rhs.nz()) return;
-    rhs.at(i,j,k) += FiniteDifferenceOperators::temperatureAdvection(i, j, k, temperature, buoyancyByX, velocityX, velocityY, velocityZ, spacing, bc);
-}
-
-/// @copydoc FiniteDifferenceOperators::buoyancyForceZ
-template<typename Real>
-__global__ void buoyancyForceZKernel(FieldView<Real> rhsZ, FieldView<Real> newTemperature, const Real* buoyancyByX, Real buGr) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > rhsZ.nx() || j > rhsZ.ny() || k > rhsZ.nz()) return;
-    FiniteDifferenceOperators::buoyancyForceZ(i, j, k, rhsZ, newTemperature, buoyancyByX, buGr);
-}
-
-/// @copydoc temperatureAdvectionKernel
-template<typename Real>
-__global__ void velocityXAdvectionKernel(FieldView<Real> rhs, FieldView<Real> velocityX, FieldView<Real> velocityY, FieldView<Real> velocityZ, Spacing<Real> spacing) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > velocityX.nx() || j > velocityX.ny() || k > velocityX.nz()) return;
-    rhs.at(i,j,k) += FiniteDifferenceOperators::velocityXAdvection(i, j, k, velocityX, velocityY, velocityZ, spacing);
-}
-
-/// @copydoc temperatureAdvectionKernel
-template<typename Real>
-__global__ void velocityYAdvectionKernel(FieldView<Real> rhs, FieldView<Real> velocityX, FieldView<Real> velocityY, FieldView<Real> velocityZ, Spacing<Real> spacing) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > velocityY.nx() || j > velocityY.ny() || k > velocityY.nz()) return;
-    rhs.at(i,j,k) += FiniteDifferenceOperators::velocityYAdvection(i, j, k, velocityX, velocityY, velocityZ, spacing);
-}
-
-/// @copydoc temperatureAdvectionKernel
-template<typename Real>
-__global__ void velocityZAdvectionKernel(FieldView<Real> rhs, FieldView<Real> velocityX, FieldView<Real> velocityY, FieldView<Real> velocityZ, Spacing<Real> spacing) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > velocityZ.nx() || j > velocityZ.ny() || k > velocityZ.nz()) return;
-    rhs.at(i,j,k) += FiniteDifferenceOperators::velocityZAdvection(i, j, k, velocityX, velocityY, velocityZ, spacing);
-}
-
-/// @copydoc temperatureAdvectionKernel
-template<typename Real>
-__global__ void pressureGradientXKernel(FieldView<Real> result, FieldView<Real> pressure, Spacing<Real> spacing) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > result.nx() || j > result.ny() || k > result.nz()) return;
-    result.at(i,j,k) = FiniteDifferenceOperators::pressureGradientX(i, j, k, pressure, spacing);
-}
-
-/// @copydoc temperatureAdvectionKernel
-template<typename Real>
-__global__ void pressureGradientYKernel(FieldView<Real> result, FieldView<Real> pressure, Spacing<Real> spacing) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > result.nx() || j > result.ny() || k > result.nz()) return;
-    result.at(i,j,k) = FiniteDifferenceOperators::pressureGradientY(i, j, k, pressure, spacing);
-}
-
-/// @copydoc temperatureAdvectionKernel
-template<typename Real>
-__global__ void pressureGradientZKernel(FieldView<Real> result, FieldView<Real> pressure, Spacing<Real> spacing) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > result.nx() || j > result.ny() || k > result.nz()) return;
-    result.at(i,j,k) = FiniteDifferenceOperators::pressureGradientZ(i, j, k, pressure, spacing);
-}
-
-/// @copydoc temperatureAdvectionKernel
-template<typename Real>
-__global__ void divergenceKernel(FieldView<Real> rhs, FieldView<Real> velocityXNew, FieldView<Real> velocityYNew, FieldView<Real> velocityZNew, Spacing<Real> spacing) {
-    XYZ<int> idx = threadGridIndex();
-    int i = idx.x, j = idx.y, k = idx.z;
-    if (i > rhs.nx() || j > rhs.ny() || k > rhs.nz()) return;
-    rhs.at(i,j,k) = FiniteDifferenceOperators::divergence(i, j, k, velocityXNew, velocityYNew, velocityZNew, spacing);
-}
-
-#endif //__CUDACC__
 
 #endif //CFDSOLVER_OPERATORS_CUH

@@ -1,51 +1,31 @@
 /**
  * @file GpuSolverSetup.h
  * @ingroup cfd_solver
- * @brief GpuSolvers: builds all six field solvers from a SimulationConfig
- * and Mesh.
- *
- * Direct, fully GPU-resident replacement for AlexCudaCompatibility.f90's
- * Initialize_GPU_Solvers. Deliberately does not use EigenDecompForFortran
- * -- see SolvedField.h's class comment for why.
+ * @brief Builds the flow's fields and their solvers.
  */
 
 #ifndef CFDSOLVER_GPUSOLVERSETUP_H
 #define CFDSOLVER_GPUSOLVERSETUP_H
 
-#include "../fields/SolvedField.h"
+#include "../fields/FlowFields.h"
+#include "../physics/Coefficients.h"
 #include "Mesh.h"
 
 /**
  * @ingroup cfd_solver
- * @brief The six eigendecomposition-solved fields for one simulation, as
- * plain movable values -- CfdSimulation distributes each one into its own
- * ownership (four into TimeDependentField wrappers, two kept directly),
- * so this is intentionally a plain data holder with no accessors of its
- * own, not a class that would compete with CfdSimulation for ownership.
- * @tparam Real Floating-point type.
- */
-template<typename Real>
-struct BuiltSolvers {
-    SolvedField<Real> temperature, vx, vy, vz, pressure, potential;
-};
-
-/**
- * @ingroup cfd_solver
- * @brief Builds all six field solvers from a SimulationConfig and Mesh.
- * @tparam Real Floating-point type.
+ * @brief Allocates every field of a run and builds its eigendecomposition solver.
  */
 class GpuSolverBuilder {
 public:
     /**
-     * @brief Builds all six solvers.
-     * @tparam Real Floating-point type.
-     * @param config The simulation configuration.
-     * @param mesh The already-generated mesh (its host spacing arrays are
-     * read once, here, to construct each solver's boundary configuration).
-     * @return The constructed solvers.
+     * @brief Builds all fields, zero-filled, each with a solver for its own equation.
+     * @param config Grid size, boundary kinds and each field's GPU and algorithm.
+     * @param coefficients Supplies the Helmholtz shifts.
+     * @param mesh Supplies the spacing each operator is built from.
+     * @return The fields.
      */
     template<typename Real>
-    static BuiltSolvers<Real> build(const SimulationConfig& config, const Mesh<Real>& mesh);
+    static FlowFields<Real> build(const SimulationConfig& config, const Coefficients<Real>& coefficients, const Mesh<Real>& mesh);
 };
 
 #endif //CFDSOLVER_GPUSOLVERSETUP_H

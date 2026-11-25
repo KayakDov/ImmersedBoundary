@@ -1,0 +1,146 @@
+# Editing the cfdSolver JSON file: a guide for Alex
+
+Everything the original asked you to change in its Fortran source, or to type into Conv.dat, is now a setting in one
+JSON file. You never need to touch the C++ or CUDA. This guide says how to work with the file, where each line of
+Conv.dat and each of the original's switches went, and what a setting does when your file does not mention it.
+`CONFIG_REFERENCE.md` documents every setting in full, and `example_config.json` is a complete file with every setting
+written out and explained line by line. `README_Alex_CFD_ENGINE.md` says how to build and run the program.
+
+**A setting your file leaves out does what your original program does.** Where Conv.dat holds the number, the default is
+the number in the Conv.dat that ships with the original. Where the original decides by its source, the default is what
+the source does: a feature the source has commented out, or never uses, is off, and one it runs without being asked is
+on. The settings that have no default are the ones every Conv.dat must give: the grid, the six physical numbers, the time
+to advance, and the boundary conditions of the temperature and the electric potential. The defaults are checked line by
+line against the original's source by a test, and its table of what each setting replaces, with the file and line of the
+original, is the test file `Tests/cfdSolver/test_alex_defaults.cpp`.
+
+Both `CONFIG_REFERENCE.md` and `example_config.json` are written by the program from its own table of settings, and a
+test fails if either one falls behind the program, so what they say is what the program does. This guide and the README
+name settings in `code` style, and a test checks that every name written that way exists.
+
+## Working with the file
+
+1. Make a file to start from: `cfdSolver --example-config > my_run.json`.
+2. Edit the values. A setting you delete takes its default, except the required ones, which have none: the grid, the
+   six physical numbers, the time to advance, and the boundary conditions of the temperature and the electric potential.
+3. Check it without running anything: `cfdSolver --check-config my_run.json`. It lists every mistake in one go, with
+   the closest valid name for a misspelling, and otherwise prints every setting with its value and whether the file or
+   the default supplied it.
+4. Run it: `cfdSolver my_run.json`.
+
+To find a setting, `cfdSolver --explain EpsCnv` prints the documentation of every setting whose name, summary or
+Fortran origin mentions `EpsCnv`. Any word works: a Fortran variable (`Iprint`), a file (`Cpu.dat`) or a subject
+(`restart`). `cfdSolver --list-settings` prints one line per setting.
+
+In the file, a line that begins with `//` is a comment, and so is any entry whose name begins with an underscore, which
+is a place for notes to yourself. The names are long on purpose. The names that earlier versions used still work.
+
+## Where each line of Conv.dat went
+
+The original read these lines of Conv.dat, in this order. Each is now a setting. The last column says what the setting
+does when your file leaves it out; a line that Conv.dat must always give has no default, so the file must give it, and
+`cfdSolver --example-config` shows the number that the Conv.dat shipped with the original holds.
+
+| Conv.dat | In the JSON | When the file leaves it out |
+|---|---|---|
+| `AspRa` | `physics.aspect_ratio` | Required. The shipped Conv.dat has 1.0. |
+| `WidRa` | `physics.width_ratio` | Required. The shipped Conv.dat has 1.0. |
+| `Gr` | `physics.grashof` | Required. The shipped Conv.dat has 1.85185185D+07. |
+| `Bi` | `physics.biot` | Required. The shipped Conv.dat has 0.0. The original reads and prints it and nothing uses it, and neither does this program. |
+| `Prandtl` | `physics.prandtl` | Required. The shipped Conv.dat has 0.054. |
+| `Hartmann` | `physics.hartmann` | Required. The shipped Conv.dat has 1000. |
+| `Nx`, `Ny`, `Nz` | `grid.grid_length_x`, `grid.grid_length_y`, `grid.grid_length_z` | Required. The shipped Conv.dat has 100 for each. |
+| `Eps` | `numerics.eps_value_not_used_by_the_solver` | 1e-7, the shipped value. The original reads and prints it and nothing uses it, and neither does this program. |
+| `EpsCnv` | `numerics.stop_early_when_largest_residual_is_below` | 1e-6, the shipped value. |
+| `ItMax` | `numerics.maximum_number_of_time_steps` | 9000, the shipped value, which ends nothing unless `numerics.stop_run_when_maximum_number_of_time_steps_is_reached` is on. See the next table. |
+| `Htime` | `numerics.time_step_size` | 1e-4, the shipped value. |
+| `Time` | `numerics.delta_t` | Required. The shipped Conv.dat has 0.1. |
+| `Iprint` | `numerics.print_every_n_steps` and `restart.write_checkpoint_every_this_many_time_steps` | 1000 for both, the shipped value. The original uses the one number for both jobs; here they are two settings. |
+| `Iprint`, when negative | `restart.resume_from_this_restart_file`, the path of the file | Null: a fresh start, which is what a positive `Iprint` does. |
+| `Icheck` | `diagnostics.print_conservation_checks_to_terminal` | False, which is the shipped `Icheck` of 1. The switch is on where `Icheck` is 0, the other way round. |
+| `Iexcl` | `diagnostics.equation_selection_iexcl_not_used_by_the_solver` | "full", the shipped 0. The original reads and prints it and nothing uses it, and neither does this program. |
+| `Istat` | `temperature.solve_as_stationary_without_time_derivative` | False, which is the shipped `Istat` of 1. The switch is on where `Istat` is 0, the other way round. |
+| `EVD_BCx`, `EVD_BCy`, `EVD_BCz` | `temperature.boundary_x1`, `temperature.boundary_x2`, `temperature.boundary_y1`, `temperature.boundary_y2`, `temperature.boundary_z1`, `temperature.boundary_z2` | Required. "dirichlet" is the original's 0 and "neumann" its 1. The original has one value per axis; here each of the axis's two walls has its own, so give both walls the original's value. The shipped Conv.dat has 0, 1 and 1. |
+| `EVD_Pot_X`, `EVD_Pot_Y`, `EVD_Pot_Z` | `electric_potential.boundary_x1`, `electric_potential.boundary_x2`, `electric_potential.boundary_y1`, `electric_potential.boundary_y2`, `electric_potential.boundary_z1`, `electric_potential.boundary_z2` | Required. The shipped Conv.dat has 1, 1 and 1, which is "neumann" on every wall. |
+| `Ncpus` | Nothing | The original used it to share the work among CPU threads. The work is on the GPUs now, and the `gpu` section says which one holds each field. |
+| `I_Fourier` | `time_averaging.accumulate_time_averages_and_fourier_modes` | False, which is the shipped `I_Fourier` of 1. The switch is on where `I_Fourier` is 0, the other way round. |
+| `N_Fourier` and `Omega(1)` to `Omega(N_Fourier)` | `time_averaging.fourier_angular_frequencies`, a list whose length is `N_Fourier` | The one frequency 1.17114: the shipped `N_Fourier` is 1, so the original reads its first Omega line, and its second line, 3.32, is never read. |
+
+## Where the original's other switches went
+
+The rest of what the original does is decided by its source, and a line that you had to comment or uncomment, or a number
+that you had to change in the source and recompile, is now a setting. The default is what the original does. A feature
+whose lines the original has commented out is off, and a feature that it runs without being asked is on, so your file
+needs a line only where you want something different.
+
+| In the original | In the JSON | Default |
+|---|---|---|
+| `DGr = DGr / Hartmann`, commented out | `physics.divide_gravitational_scale_by_hartmann_number` | Off |
+| The sine law for the mesh in MeshStretch.f90, commented out | `mesh.apply_sine_distortion_before_tanh_clustering`, with `mesh.sine_distortion_amplitude_along_x`, `mesh.sine_distortion_amplitude_along_y` and `mesh.sine_distortion_amplitude_along_z` | Off, with the source's amplitude of 0.12 on each axis |
+| The tanh clustering of grid lines, and the strength fixed in the source | `mesh.apply_tanh_clustering_towards_walls`, `mesh.tanh_clustering_strength_for_all_axes`, and one strength per axis that overrides it | On, with the source's strength of 10 on every axis |
+| The stopping test `max(RNSx, RNSy, RNSz, RTmpr) < EpsCnv`, and the variant with RDP in a comment | `numerics.stop_early_when_largest_residual_is_below` (0 never stops early), `numerics.include_pressure_correction_residual_in_stop_test` | The test as written, without RDP |
+| The time loop, which ends only at the end time or when the residuals fall below `EpsCnv`. `ItMax` is read and printed, and the loop never looks at it | `numerics.maximum_number_of_time_steps` holds the number, and `numerics.stop_run_when_maximum_number_of_time_steps_is_reached` makes it a limit | Off: no step limit, as in the original. Earlier versions of this program ended a run at `max_iterations` steps; a file that relied on that must now turn the switch on |
+| The constants in `Init` that every fresh run starts from | `initial_conditions.initial_temperature_deviation_everywhere`, `initial_conditions.initial_x_velocity_everywhere`, `initial_conditions.initial_y_velocity_everywhere`, `initial_conditions.initial_z_velocity_everywhere`, `initial_conditions.initial_pressure_everywhere` | The source's: 10e-6 for the x velocity and 1e-6 for the others |
+| The cell where History.dat samples the flow: `i_x_write`, `j_y_write` and `k_z_write` | `history_probe.x_position_of_probe`, `history_probe.y_position_of_probe`, `history_probe.z_position_of_probe` | x = 0.05 and the middle cell along y and z, as in the source |
+| `Nwrite`, and the commented guard around the Serie.dat and History.dat lines | `output.write_serie_dat_and_history_dat`, `output.write_serie_dat_and_history_dat_every_this_many_time_steps` | On, every step |
+| The `Initial: Nu=` line that the original prints before the first step | `output.print_initial_nusselt_and_kinetic_energy` | On |
+| `PrMesh`, the mesh tables that the original writes to Conv.out | `output.print_mesh_tables_to_conv_out` | On |
+| Cpu.dat, which the original opens and never writes to, and the line `Time integration lasted` that it prints | `output.write_wall_clock_seconds_to_cpu_dat` | Off, so Cpu.dat stays empty as the original leaves it. The line is always printed |
+| Conv.ddd, which `Outp` rewrites every `Iprint` steps and at the end | `restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint` | On. It costs about 78 MB of disk writing per checkpoint on a 100 x 100 x 100 grid |
+| The commented `Write (4)` lines that make SteadyState.ddd | `output.write_steady_state_ddd_at_end_of_run` | Off |
+| Pres_av.dat, which the original opens and fills only through a commented line | `output.write_pres_av_dat_pressure_average` | Off |
+| The three commented lines in `Average_flow` that add the conduction profile | `output.add_conduction_profile_to_y_averaged_temperature` | Off |
+| The commented `Call Point_Write` lines that make Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat | `output.write_tecplot_field_snapshots_at_end_of_run` | Off |
+| The `Check` routine, which runs at every step when `Icheck` is 0 | `diagnostics.conservation_check_every_this_many_time_steps` | 1, every step |
+| The commented `Tstart = 0.d0` after the restart is read | `restart.reset_clock_to_zero_after_reading` | Off |
+| The program Mesh_Intrp.f90, which you ran by hand | `restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs` | Off |
+| `Conv.out`, which each run of the original replaces. Serie.dat, History.dat and Cpu.dat are the files that it appends to | `output.append_to_an_existing_conv_out_instead_of_replacing_it` | Off: each run starts a new Conv.out, as in the original. Serie.dat and History.dat always append, as in the original |
+| The files the original wrote into the folder it ran in | `output.output_directory` | The folder the program is run from |
+
+The original has nothing like a few of the settings, and the reference says "None" under each: the GPU that holds
+each field, the format of the restart file, and the output folder as a setting.
+
+## Continuing a run, and starting from a coarser one
+
+A run ends by writing `checkpoint.cfdc` into `output.output_directory`. It holds the flow at both time levels, the
+pressure and the clock. To continue, give `restart.resume_from_this_restart_file` the path of that file and set
+`numerics.delta_t` to the time you want to add. The clock continues from where the file
+left it, unless `restart.reset_clock_to_zero_after_reading` is on.
+
+Your Fortran solver's `Conv.ddd` works the same way, in both directions:
+
+- `restart.resume_from_this_restart_file` can name a `Conv.ddd` written by the original. The program finds out by itself
+  which kind of file it was given; `restart.restart_file_format` can force one.
+- Unless `restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint` is turned off, the program writes a
+  `Conv.ddd` next to each checkpoint, as the original does, and the original can read it. The checkpoint holds the same
+  flow, so turn the setting off if you only want `checkpoint.cfdc`. A Fortran record cannot hold an array of more than
+  2 GiB, so on a grid of about 640 intervals along each axis or more the program refuses to start with the setting on,
+  and says so before the run begins.
+
+To resume on a different grid, as Mesh_Intrp.f90 did, set the three `grid.grid_length_*` settings to
+the new grid, point `restart.resume_from_this_restart_file` at the old file, and turn on
+`restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs`. The flow is interpolated onto the new grid.
+As Mesh_Intrp leaves the file it writes, the old time level then equals the current one and the clock starts at 0. The
+interpolation assumes that the run that wrote the file used the same cavity ratios and mesh settings as this one.
+Without that switch, a restart file for another grid is refused, with a message that names both grids.
+
+## Using several GPUs, and the Thomas algorithm
+
+The `gpu` section says which GPU holds and solves each field: `gpu.temperature`, `gpu.velocity_x`, `gpu.velocity_y`,
+`gpu.velocity_z`, `gpu.pressure` and `gpu.electric_potential`. Each has `gpu_index_that_holds_and_solves_this_field`,
+numbered as `nvidia-smi` numbers the GPUs, and `use_thomas_algorithm_instead_of_eigendecomposition_along_y`. Run
+`cfdSolver --explain thomas` for what the second one trades.
+
+The original solves the temperature and the three velocities with its Thomas routine, `EVD_Thomas`, and the pressure and
+the electric potential with its eigendecomposition routine, `EVDmethod`; the commented lines beside them are the other
+choice. The defaults are the same: the Thomas algorithm for the temperature and the three velocities, and the
+eigendecomposition for the pressure and the potential. The original ran on the CPU, so the GPU numbers have no
+original: by default the temperature, the x velocity and the pressure are on GPU 0 and the other three fields on GPU 1,
+and a machine with one GPU needs all six set to 0, as `example_config.json` does.
+
+## What is not in the program
+
+- Quasi-two-dimensional runs (Nz = 1). The program solves genuinely three-dimensional problems only; each of the three
+  grid settings must be at least 2.
+- The listing Eigenvalues.dat, which the original's EVD_lap_Fi_3D.f90 has in a comment as a debugging aid.
+- The number of CPUs, `Ncpus`, which has no meaning on a GPU.

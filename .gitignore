@@ -17,7 +17,6 @@ code/src/latex/
 *.so
 *.mod
 *.zip
-*.pdf
 
 # CMake generated files
 CMakeFiles/
@@ -32,3 +31,4 @@ build.ninja
 *.run
 perf_singlegpu.data
 *.collapsed
+.idea/

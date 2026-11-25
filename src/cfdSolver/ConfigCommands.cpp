@@ -1,0 +1,74 @@
+/**
+ * @file ConfigCommands.cpp
+ * @ingroup cfd_solver
+ * @brief The command-line requests that concern the configuration file and nothing else.
+ */
+
+#include "ConfigCommands.h"
+
+#include <cstdio>
+#include <cstring>
+#include <exception>
+#include <stdexcept>
+
+#include "SimulationConfigSchema.h"
+
+namespace config_schema {
+
+std::string usageText() {
+    return "Usage:\n"
+           "  cfdSolver <config.json>                  Runs the simulation the file describes.\n"
+           "  cfdSolver --check-config <config.json>   Checks the file and prints every setting's effective value; runs nothing.\n"
+           "  cfdSolver --explain <word>               Documents every setting whose name, Fortran variable or summary contains the word.\n"
+           "  cfdSolver --list-settings                Lists every setting with a one-line summary.\n"
+           "  cfdSolver --example-config               Prints a complete, commented example file.\n"
+           "  cfdSolver --reference-manual             Prints the reference manual of every setting, in Markdown.\n"
+           "  cfdSolver --help                         Prints this list.\n";
+}
+
+int runConfigCommand(int argc, char** argv) {
+    if (argc < 2 || std::strncmp(argv[1], "--", 2) != 0) return -1;
+    const std::string command = argv[1];
+    if (command == "--help") {
+        std::fputs(usageText().c_str(), stdout);
+        return 0;
+    }
+    if (command == "--list-settings" && argc == 2) {
+        std::fputs(renderSettingList().c_str(), stdout);
+        return 0;
+    }
+    if (command == "--example-config" && argc == 2) {
+        std::fputs(renderExampleConfig().c_str(), stdout);
+        return 0;
+    }
+    if (command == "--reference-manual" && argc == 2) {
+        std::fputs(renderReferenceMarkdown().c_str(), stdout);
+        return 0;
+    }
+    if (command == "--explain" && argc == 3) {
+        std::fputs(renderSearch(argv[2]).c_str(), stdout);
+        return 0;
+    }
+    if (command == "--check-config" && argc == 3) {
+        try {
+            const std::string path = argv[2];
+            std::FILE* file = std::fopen(path.c_str(), "rb");
+            if (!file) throw std::runtime_error("Could not open config file: " + path);
+            std::string text;
+            char buffer[4096];
+            size_t count;
+            while ((count = std::fread(buffer, 1, sizeof buffer, file)) > 0) text.append(buffer, count);
+            std::fclose(file);
+            const LoadedConfig loaded = loadConfig(text, path);
+            std::printf("%s is a valid configuration. Every setting, with where its value came from:\n%s", path.c_str(), renderResolvedSettings(loaded).c_str());
+            return 0;
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "Config error: %s\n", error.what());
+            return 1;
+        }
+    }
+    std::fprintf(stderr, "Unrecognized or incomplete request \"%s\".\n%s", command.c_str(), usageText().c_str());
+    return 1;
+}
+
+} // namespace config_schema

@@ -1,8 +1,7 @@
 /**
  * @file TimeDependentField.h
  * @ingroup cfd_solver
- * @brief TimeDependentField: the Old/Current/New triad shared by
- * Temperature and each velocity component.
+ * @brief A solved field that keeps the two time levels the second-order scheme needs.
  */
 
 #ifndef CFDSOLVER_TIMEDEPENDENTFIELD_H
@@ -12,96 +11,63 @@
 
 /**
  * @ingroup cfd_solver
- * @brief A field with three simultaneously-live time levels: the value one
- * step back (old), the value at the start of the current step (current),
- * and the value the current step's solve produces (new, held directly in
- * a SolvedField's own buffer).
+ * @brief A solved field with its current and old time levels, held in two buffers that trade places.
  *
- * Port of the VMxOld/VMx/VMxNew (and TmpOld/Tmpr/TmpNew) triads in
- * modfv_3D_Q2D.f90's Variables module, and of the fused Old<-Current,
- * Current<-New copy loop at the end of time_step_Q2D.f90.
- *
- * Deliberately uses explicit device-to-device copies in shiftTimeLevel()
- * rather than a pointer-rotation scheme: a rotation would avoid the
- * copies entirely, but adds bookkeeping (which buffer currently plays
- * which role) that is easy to get subtly wrong and hard to verify without
- * a CUDA toolchain to compile and run against. A device-to-device memcpy
- * never crosses the PCIe bus either way, so the simpler design was chosen
- * deliberately, not by oversight -- see this project's own record of
- * exactly this kind of indexing mistake being worth avoiding when it
- * cannot be compiled and checked.
- *
+ * Between steps, currentView() is the latest level and oldView() the one before it. Within a
+ * step the solve overwrites the old level with the new one, which view() then shows, and
+ * advance() makes that the current level. No level is ever copied.
  * @tparam Real Floating-point type.
  */
 template<typename Real>
-class TimeDependentField {
+class TimeDependentField : public SolvedField<Real> {
 public:
     /**
-     * @brief Constructs a TimeDependentField.
-     * @param old The value one timestep back.
-     * @param current The value at the start of the current timestep.
-     * @param solved Owns the current timestep's solve, whose buffer holds
-     * the new value once solved and synched.
+     * @param solved The field's solver, with the buffer that starts as the old level.
+     * @param current The buffer that starts as the current level, on the same GPU.
      */
-    TimeDependentField(GpuField<Real> old, GpuField<Real> current, SolvedField<Real> solved)
-        : old_(std::move(old)), current_(std::move(current)), solved_(std::move(solved)) {}
+    TimeDependentField(SolvedField<Real> solved, GpuField<Real> current)
+        : SolvedField<Real>(std::move(solved)), current_(std::move(current)) {}
 
-    /// @return The value one timestep back.
-    FieldView<Real> oldView() const { return old_.view(); }
-
-    /// @return The value at the start of the current timestep.
+    /// @return The level the step starts from. No kernel writes it during a step.
     FieldView<Real> currentView() const { return current_.view(); }
 
-    /// @return The solver for this field's current-timestep right-hand
-    /// side; its view() is the right-hand-side build target before
-    /// solve(), and the new value after solve() and synch().
-    SolvedField<Real>& solved() { return solved_; }
+    /// @return The level before the current one; valid until this step's solve() is launched.
+    FieldView<Real> oldView() const { return this->view(); }
 
-    /**
-     * @brief Advances this field by one timestep: old becomes the value
-     * current held, and current becomes the value the solve just produced.
-     *
-     * Must be called only after solved().solve() and solved().synch()
-     * have both completed for this timestep.
-     * @param hand Handle to perform the copies on.
-     */
-    void shiftTimeLevel(Handle& hand);
+    /// @brief Ends the step: the solved level becomes current and the former current level becomes old.
+    void advance() { std::swap(current_, this->solution_); }
 
-    /**
-     * @brief Downloads the old-timestep value to host, for checkpointing.
-     * @param hand Handle to perform the transfer on.
-     * @return Host data in FieldView-compatible layout.
-     */
-    std::vector<Real> downloadOld(Handle& hand) const { return old_.downloadTo(hand); }
+    /// @return The current level's cells.
+    HostField<Real> downloadCurrent() const { return current_.download(this->handle()); }
 
-    /**
-     * @brief Downloads the current-timestep value to host, for
-     * checkpointing.
-     * @param hand Handle to perform the transfer on.
-     * @return Host data in FieldView-compatible layout.
-     */
-    std::vector<Real> downloadCurrent(Handle& hand) const { return current_.downloadTo(hand); }
+    /// @return The old level's cells; call between steps only.
+    HostField<Real> downloadOld() const { return this->download(); }
 
-    /**
-     * @brief Uploads a checkpointed old-timestep value, overwriting the
-     * current one.
-     * @param hostData Host data in FieldView-compatible layout.
-     * @param hand Handle to perform the transfer on.
-     */
-    void uploadOld(const std::vector<Real>& hostData, Handle& hand) { old_.uploadFrom(hostData, hand); }
+    /// @return One cell of the current level.
+    Real readCurrent(const XYZ<int>& cell) const { return current_.read(cell, this->handle()); }
 
-    /**
-     * @brief Uploads a checkpointed current-timestep value, overwriting
-     * the current one.
-     * @param hostData Host data in FieldView-compatible layout.
-     * @param hand Handle to perform the transfer on.
-     */
-    void uploadCurrent(const std::vector<Real>& hostData, Handle& hand) { current_.uploadFrom(hostData, hand); }
+    /// @brief Launches a copy of one cell of the current level into a device scalar on this field's GPU, without waiting.
+    void copyCurrentCell(const XYZ<int>& cell, Singleton<Real> destination) const {
+        current_.copyCell(cell, destination, this->handle());
+    }
+
+    /// @brief Launches a fill of both levels, without waiting; call between steps only.
+    void fillLevels(Real value) {
+        current_.fill(value, this->handle());
+        this->solution_.fill(value, this->handle());
+    }
+
+    /// @brief Sets both levels from host values and waits; call between steps only.
+    void uploadLevels(const std::vector<Real>& current, const std::vector<Real>& old) {
+        current_.upload(current, this->handle());
+        this->solution_.upload(old, this->handle());
+    }
+
+    /// @brief Launches a copy over the current level, without waiting; call between steps only.
+    void replaceCurrent(const GpuField<Real>& source) { current_.copyFrom(source, this->handle()); }
 
 private:
-    GpuField<Real> old_;
     GpuField<Real> current_;
-    SolvedField<Real> solved_;
 };
 
 #endif //CFDSOLVER_TIMEDEPENDENTFIELD_H

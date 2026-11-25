@@ -1,197 +1,168 @@
 /**
  * @file AverageFlow.cu
  * @ingroup cfd_solver
- * @brief Implements AverageFlow::run().
- *
- * Pure host arithmetic and file I/O -- no device code, no kernel
- * launches. Compile-verified, linked, and run directly by
- * test_average_flow.cpp (3/3 passing) and as part of the combined
- * host-only suite; also checked by hand against modfv_3D_Q2D.f90's
- * Average_flow/PsiInt/Nusselt_2D/Ekinem_2D and Point_Write_2D, line by
- * line, including every array's exact index range.
+ * @brief Implementation of AverageFlow.
  */
 
 #include "AverageFlow.h"
+
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <stdexcept>
+
+#include "../output/Files.h"
 
 namespace {
 
 /**
- * @brief A 2D host array indexed exactly like Fortran's own
- * `Real(kind=8) :: Arr(0:ni,0:nk)` declarations -- constructed with the
- * two *maximum* indices, not sizes, so every loop bound below is copied
- * from the original source with no translation.
+ * @brief A plane of values indexed (i, k) from 0 to the given last indices, zero at first.
+ *
+ * The last indices, not the counts, are given so that loop bounds read as in the original.
  */
 template<typename Real>
-class Array2D {
+class Plane {
 public:
-    Array2D(int ni, int nk) : nk_(nk), data_((size_t)(ni + 1) * (size_t)(nk + 1), Real(0)) {}
+    Plane(int lastI, int lastK) : lastI_(lastI), lastK_(lastK), values_((size_t)(lastI + 1) * (size_t)(lastK + 1), Real(0)) {}
 
-    Real& operator()(int i, int k) { return data_[(size_t)i * (size_t)(nk_ + 1) + (size_t)k]; }
-    Real operator()(int i, int k) const { return data_[(size_t)i * (size_t)(nk_ + 1) + (size_t)k]; }
+    Real& operator()(int i, int k) { return values_[(size_t)i * (size_t)(lastK_ + 1) + (size_t)k]; }
+    Real operator()(int i, int k) const { return values_[(size_t)i * (size_t)(lastK_ + 1) + (size_t)k]; }
+
+    int lastI() const { return lastI_; }
+    int lastK() const { return lastK_; }
+    const std::vector<Real>& values() const { return values_; }
 
 private:
-    int nk_;
-    std::vector<Real> data_;
+    int lastI_, lastK_;
+    std::vector<Real> values_;
 };
 
 /**
- * @brief Direct port of Point_Write_2D: writes one 2D field as a TECPLOT
- * point-format file.
- *
- * Fortran's exact E12.5 mantissa convention (leading zero before the
- * decimal point: 0.d1d2d3d4d5E+-ee) isn't reproduced -- this file is read
- * by TECPLOT for visualization, never re-read by this program or
- * cross-checked byte-for-byte against Fortran's own output, so the
- * ordinary C scientific-notation convention (d1.d2d3d4d5E+-ee, equally
- * valid TECPLOT input) is used instead. Same reasoning as this project's
- * Conv.out header, which is a parameter echo rather than a byte-replica of
- * a header whose exact source wasn't available.
+ * @brief Averages fields along y, weighted by the cell widths.
  */
 template<typename Real>
-void writeTecplot2D(const std::string& path, const Array2D<Real>& field,
-                     const std::vector<Real>& r, const std::vector<Real>& z,
-                     int nr, int nz, const char* name) {
-    std::FILE* out = std::fopen(path.c_str(), "w");
-    if (!out)
-        throw std::runtime_error("AverageFlow: could not open " + path + " for writing");
+struct YAverage {
+    const std::vector<Real>& cellWidths; ///< Cell widths along y.
+    int cells;                           ///< Cells along y; cells 1 to `cells` are averaged.
+    Real widthRatio;                     ///< The cavity's extent along y.
 
-    std::fprintf(out, " VARIABLES = \"R\",\"Z\",\"%s\"\n", name);
-    std::fprintf(out, "ZONE F=POINT, I=%4d, J=%4d\n", nr + 1, nz + 1);
-
-    for (int k = 0; k <= nz; ++k) {
-        for (int i = 0; i <= nr; ++i) {
-            std::fprintf(out, "%12.5E %12.5E %12.5E\n", (double)r[i], (double)z[k], (double)field(i, k));
-        }
+    /**
+     * @param lastI Last x index of the result.
+     * @param lastK Last z index of the result.
+     * @param read Returns a field's value at a cell index (x, y, z), walls included.
+     * @return The average at every (i, k) from 0 to the last indices.
+     */
+    template<typename Read>
+    Plane<Real> operator()(int lastI, int lastK, Read&& read) const {
+        Plane<Real> average(lastI, lastK);
+        for (int i = 0; i <= lastI; ++i)
+            for (int k = 0; k <= lastK; ++k) average(i, k) = along(i, k, read) / widthRatio;
+        return average;
     }
 
-    std::fclose(out);
+private:
+    template<typename Read>
+    Real along(int i, int k, Read&& read) const {
+        Real sum = Real(0);
+        for (int j = 1; j <= cells; ++j) sum += read(XYZ<int>(i, j, k)) * cellWidths[j - 1];
+        return sum;
+    }
+};
+
+/// @brief The velocity along x, the velocity along z and the temperature, each averaged along y.
+template<typename Real>
+struct AveragedFlow {
+    Plane<Real> vx, vz, temperature;
+};
+
+/// @brief Adds the conduction profile, which depends on x alone, to every (i, k) of a plane; the original's commented `Tr = Tr + Teta`.
+template<typename Real>
+void addConductionProfile(Plane<Real>& temperature, const std::vector<Real>& profileAlongX) {
+    for (int i = 0; i <= temperature.lastI(); ++i)
+        for (int k = 0; k <= temperature.lastK(); ++k) temperature(i, k) += profileAlongX[i];
+}
+
+/**
+ * @return The flow averaged along y. The temperature is the deviation from the conduction profile, unless the configuration
+ * asks for the profile to be added.
+ */
+template<typename Real>
+AveragedFlow<Real> averageAlongY(const SimulationConfig& config, const Mesh<Real>& mesh, const HostFlow<Real>& flow) {
+    const XYZ<int>& cells = flow.temperature.extents;
+    const YAverage<Real> average{mesh.cellWidths().y, cells.y, (Real)config.widthRatio};
+    const FieldView<const Real> vx = flow.velocity[0].view(), vz = flow.velocity[2].view(), temperature = flow.temperature.view();
+    AveragedFlow<Real> averaged{
+        average(cells.x, cells.z + 1, [&](const XYZ<int>& cell) { return BoundaryConditions::readVelocity(vx, cell); }),
+        average(cells.x + 1, cells.z, [&](const XYZ<int>& cell) { return BoundaryConditions::readVelocity(vz, cell); }),
+        average(cells.x + 1, cells.z + 1,
+                [&](const XYZ<int>& cell) { return BoundaryConditions::readScalar(temperature, cell, config.temperatureBoundaries); })};
+    if (config.addConductionProfileToYAverage) addConductionProfile(averaged.temperature, mesh.conductionProfile());
+    return averaged;
+}
+
+/// @brief Integrates the averaged vertical velocity along x into a stream function that is zero on all four edges.
+template<typename Real>
+Plane<Real> streamFunction(const Plane<Real>& vz, const std::vector<Real>& centreGapsX) {
+    Plane<Real> psi(vz.lastI(), vz.lastK() + 1);
+    for (int k = 1; k < psi.lastK(); ++k)
+        for (int i = 1; i < psi.lastI(); ++i)
+            psi(i, k) = psi(i - 1, k) + (vz(i, k) + vz(i - 1, k) + vz(i, k - 1) + vz(i - 1, k - 1)) / Real(4) * centreGapsX[i - 1];
+    return psi;
+}
+
+/// @brief Nusselt number of the averaged temperature: its one-sided x derivative at the x = 0 wall, integrated over z.
+template<typename Real>
+Real nusselt2D(const Plane<Real>& temperature, const std::vector<Real>& centreGapsX, const std::vector<Real>& cellWidthsZ, Real aspectRatio) {
+    Real sum = Real(0);
+    for (int k = 1; k < temperature.lastK(); ++k) sum += (temperature(0, k) - temperature(1, k)) / centreGapsX[0] * cellWidthsZ[k - 1];
+    return Real(1) / aspectRatio + sum;
+}
+
+/// @brief Kinetic energy of the averaged flow.
+template<typename Real>
+Real kineticEnergy2D(const Plane<Real>& vx, const Plane<Real>& vz, const std::vector<Real>& cellWidthsX, const std::vector<Real>& cellWidthsZ) {
+    Real energy = Real(0);
+    for (int i = 1; i <= vx.lastI(); ++i)
+        for (int k = 1; k <= vz.lastK(); ++k) {
+            const Real sumX = vx(i, k) + vx(i - 1, k), sumZ = vz(i, k) + vz(i, k - 1);
+            energy += Real(0.25) * (sumX * sumX + sumZ * sumZ) * cellWidthsX[i - 1] * cellWidthsZ[k - 1];
+        }
+    return energy;
+}
+
+/// @return The largest |value| of the plane.
+template<typename Real>
+Real largestMagnitude(const Plane<Real>& plane) {
+    Real largest = Real(0);
+    for (Real value : plane.values()) largest = std::max(largest, std::abs(value));
+    return largest;
+}
+
+/// @brief Writes a plane as Tecplot points. Port of Point_Write_2D.
+template<typename Real>
+void writeTecplot2D(const std::string& path, const Plane<Real>& plane, const std::vector<Real>& xPositions,
+                    const std::vector<Real>& zPositions, const char* name) {
+    const FilePtr out = openFile(path, "w");
+    std::fprintf(out.get(), " VARIABLES = \"R\",\"Z\",\"%s\"\n", name);
+    std::fprintf(out.get(), "ZONE F=POINT, I=%4d, J=%4d\n", plane.lastI() + 1, plane.lastK() + 1);
+    for (int k = 0; k <= plane.lastK(); ++k)
+        for (int i = 0; i <= plane.lastI(); ++i)
+            std::fprintf(out.get(), "%12.5E %12.5E %12.5E\n", (double)xPositions[i], (double)zPositions[k], (double)plane(i, k));
 }
 
 } // namespace
 
 template<typename Real>
-void AverageFlow::run(int nx, int ny, int nz,
-                       const std::vector<Real>& vxCurrent, const std::vector<Real>& vzCurrent,
-                       const std::vector<Real>& temperatureCurrent, AxisBoundaries temperatureBc,
-                       const std::vector<Real>& hx12, const std::vector<Real>& hy12,
-                       const std::vector<Real>& hz12, const std::vector<Real>& hpx,
-                       const std::vector<Real>& nodeHalfX, const std::vector<Real>& nodeHalfZ,
-                       Real aspectRatio, Real widthRatio, Real gravitationalScale,
-                       const std::string& psiPath, const std::string& tmprPath, std::FILE* convOut) {
-    int nx1 = nx + 1, nx2 = nx + 2;
-    int ny1 = ny + 1;
-    int nz1 = nz + 1, nz2 = nz + 2;
-
-    /* Host views over already-downloaded data -- FieldView is just
-     * pointer arithmetic, so it works identically whether the pointer it
-     * wraps is device or host memory; here it's host. */
-    FieldView<Real> vxView(const_cast<Real*>(vxCurrent.data()), nx, ny1, nz1);
-    FieldView<Real> vzView(const_cast<Real*>(vzCurrent.data()), nx1, ny1, nz);
-    FieldView<Real> tView(const_cast<Real*>(temperatureCurrent.data()), nx1, ny1, nz1);
-
-    /* Ux/Uz/Tr are each a Hy12-weighted sum over the source field's full
-     * y-range (j=1..Ny1 -- no boundary resolution needed on y),
-     * normalized by widthRatio. The i/k ranges below are each output
-     * array's own (wider) extent, so most i/k combinations fall outside
-     * the source field's own real range and resolve through the same
-     * BoundaryConditions functions the solve itself uses to read a ghost
-     * cell -- velocity unconditionally 0 (no-slip), temperature 0
-     * (Dirichlet) or mirrored (Neumann) per temperatureBc. */
-    Array2D<Real> ux(nx1, nz2), uz(nx2, nz1), tr(nx2, nz2);
-
-    for (int i = 0; i <= nx1; ++i) {
-        for (int k = 0; k <= nz2; ++k) {
-            Real sum = Real(0);
-            for (int j = 1; j <= ny1; ++j)
-                sum += BoundaryConditions::readVelocity(vxView, i, j, k) * hy12[j - 1];
-            ux(i, k) = sum / widthRatio;
-        }
-    }
-
-    for (int i = 0; i <= nx2; ++i) {
-        for (int k = 0; k <= nz1; ++k) {
-            Real sum = Real(0);
-            for (int j = 1; j <= ny1; ++j)
-                sum += BoundaryConditions::readVelocity(vzView, i, j, k) * hy12[j - 1];
-            uz(i, k) = sum / widthRatio;
-        }
-    }
-
-    for (int i = 0; i <= nx2; ++i) {
-        for (int k = 0; k <= nz2; ++k) {
-            Real sum = Real(0);
-            for (int j = 1; j <= ny1; ++j)
-                sum += BoundaryConditions::readTemperature(tView, i, j, k, temperatureBc) * hy12[j - 1];
-            tr(i, k) = sum / widthRatio;
-        }
-    }
-
-    /* Zero on all four domain edges by construction. Every Uz(...) read
-     * below is within Uz's own just-computed (0:Nx2,0:Nz1) extent -- no
-     * further boundary resolution needed. */
-    Array2D<Real> psi(nx2, nz2);
-
-    for (int i = 0; i <= nx2; ++i) {
-        psi(i, 0) = Real(0);
-        psi(i, nz2) = Real(0);
-    }
-    for (int k = 1; k <= nz1; ++k) {
-        psi(0, k) = Real(0);
-        psi(nx2, k) = Real(0);
-        for (int i = 1; i <= nx1; ++i) {
-            Real vz = (uz(i, k) + uz(i - 1, k) + uz(i, k - 1) + uz(i - 1, k - 1)) / Real(4);
-            psi(i, k) = psi(i - 1, k) + vz * hpx[i - 1];
-        }
-    }
-
-    /* A one-sided finite difference at x=0, using Tr's own
-     * Dirichlet-resolved wall row, integrated over z. */
-    Real snu = Real(0);
-    for (int j = 1; j <= nz1; ++j) {
-        Real dt = (tr(0, j) - tr(1, j)) / hpx[0];
-        snu += dt * hz12[j - 1];
-    }
-    Real nusselt2D = Real(1) / aspectRatio + snu;
-
-    Real ekinem2D = Real(0);
-    for (int i = 1; i <= nx1; ++i) {
-        for (int k = 1; k <= nz1; ++k) {
-            Real uxTerm = ux(i, k) + ux(i - 1, k);
-            Real uzTerm = uz(i, k) + uz(i, k - 1);
-            ekinem2D += Real(0.25) * (uxTerm * uxTerm + uzTerm * uzTerm) * hx12[i - 1] * hz12[k - 1];
-        }
-    }
-
-    std::printf("      2D Nusselt number  = %.15g\n", (double)nusselt2D);
-    std::printf("      2D kinetic energy  = %.15g\n", (double)ekinem2D);
-    if (convOut) {
-        std::fprintf(convOut, "      2D Nusselt number  = %.15g\n", (double)nusselt2D);
-        std::fprintf(convOut, "      2D kinetic energy  = %.15g\n", (double)ekinem2D);
-        std::fflush(convOut);
-    }
-
-    Real maxAbsPsi = Real(0);
-    for (int i = 0; i <= nx2; ++i)
-        for (int k = 0; k <= nz2; ++k)
-            maxAbsPsi = std::max(maxAbsPsi, std::abs(psi(i, k)));
-    std::printf(" MaxPsi_average= %.15g\n", (double)(maxAbsPsi / gravitationalScale));
-
-    writeTecplot2D(psiPath, psi, nodeHalfX, nodeHalfZ, nx2, nz2, "Psi");
-    writeTecplot2D(tmprPath, tr, nodeHalfX, nodeHalfZ, nx2, nz2, "Tmpr");
+void AverageFlow::run(const SimulationConfig& config, const Mesh<Real>& mesh, Real gravitationalScale, const HostFlow<Real>& flow,
+                      const RunLog& log) {
+    const AveragedFlow<Real> averaged = averageAlongY(config, mesh, flow);
+    const Plane<Real> psi = streamFunction(averaged.vz, mesh.centreGaps().x);
+    log.report("      2D Nusselt number  = %.15g\n",
+               (double)nusselt2D(averaged.temperature, mesh.centreGaps().x, mesh.cellWidths().z, (Real)config.aspectRatio));
+    log.report("      2D kinetic energy  = %.15g\n",
+               (double)kineticEnergy2D(averaged.vx, averaged.vz, mesh.cellWidths().x, mesh.cellWidths().z));
+    std::printf(" MaxPsi_average= %.15g\n", (double)(largestMagnitude(psi) / gravitationalScale));
+    writeTecplot2D(log.path("Psi_Yaverage.dat"), psi, mesh.centres().x, mesh.centres().z, "Psi");
+    writeTecplot2D(log.path("Tmpr_Yaverage.dat"), averaged.temperature, mesh.centres().x, mesh.centres().z, "Tmpr");
 }
 
-template void AverageFlow::run<double>(int, int, int, const std::vector<double>&, const std::vector<double>&,
-    const std::vector<double>&, AxisBoundaries,
-    const std::vector<double>&, const std::vector<double>&,
-    const std::vector<double>&, const std::vector<double>&, const std::vector<double>&, const std::vector<double>&,
-    double, double, double, const std::string&, const std::string&, std::FILE*);
-
-template void AverageFlow::run<float>(int, int, int, const std::vector<float>&, const std::vector<float>&,
-    const std::vector<float>&, AxisBoundaries,
-    const std::vector<float>&, const std::vector<float>&,
-    const std::vector<float>&, const std::vector<float>&, const std::vector<float>&, const std::vector<float>&,
-    float, float, float, const std::string&, const std::string&, std::FILE*);
+template void AverageFlow::run<double>(const SimulationConfig&, const Mesh<double>&, double, const HostFlow<double>&, const RunLog&);
+template void AverageFlow::run<float>(const SimulationConfig&, const Mesh<float>&, float, const HostFlow<float>&, const RunLog&);

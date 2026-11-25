@@ -27,11 +27,21 @@ namespace cfdtest {
 /// @brief Fills a PaddedField's temperature ghosts on every face: 0 for
 /// Dirichlet, a mirror of the nearest real cell for Neumann.
 inline void FillTempGhosts(PaddedField& t, BoundaryKind bx, BoundaryKind by, BoundaryKind bz) {
-    bool nx = bx == BoundaryKind::Neumann, ny = by == BoundaryKind::Neumann, nz = bz == BoundaryKind::Neumann;
-    int nx1 = t.nx - 1, ny1 = t.ny - 1, nz1 = t.nz - 1;
-    for (int j = 0; j <= t.ny; ++j) for (int k = 0; k <= t.nz; ++k) { t.at(0, j, k) = nx ? t.at(1, j, k) : 0.0; t.at(t.nx, j, k) = nx ? t.at(nx1, j, k) : 0.0; }
-    for (int i = 0; i <= t.nx; ++i) for (int k = 0; k <= t.nz; ++k) { t.at(i, 0, k) = ny ? t.at(i, 1, k) : 0.0; t.at(i, t.ny, k) = ny ? t.at(i, ny1, k) : 0.0; }
-    for (int i = 0; i <= t.nx; ++i) for (int j = 0; j <= t.ny; ++j) { t.at(i, j, 0) = nz ? t.at(i, j, 1) : 0.0; t.at(i, j, t.nz) = nz ? t.at(i, j, nz1) : 0.0; }
+    const XYZ<bool> neumann(bx == BoundaryKind::Neumann, by == BoundaryKind::Neumann, bz == BoundaryKind::Neumann);
+    const XYZ<int>& last = t.extents;
+    const XYZ<int> inner(last.x - 1, last.y - 1, last.z - 1);
+    for (int j = 0; j <= last.y; ++j) for (int k = 0; k <= last.z; ++k) {
+        t.at(XYZ<int>(0, j, k)) = neumann.x ? t.at(XYZ<int>(1, j, k)) : 0.0;
+        t.at(XYZ<int>(last.x, j, k)) = neumann.x ? t.at(XYZ<int>(inner.x, j, k)) : 0.0;
+    }
+    for (int i = 0; i <= last.x; ++i) for (int k = 0; k <= last.z; ++k) {
+        t.at(XYZ<int>(i, 0, k)) = neumann.y ? t.at(XYZ<int>(i, 1, k)) : 0.0;
+        t.at(XYZ<int>(i, last.y, k)) = neumann.y ? t.at(XYZ<int>(i, inner.y, k)) : 0.0;
+    }
+    for (int i = 0; i <= last.x; ++i) for (int j = 0; j <= last.y; ++j) {
+        t.at(XYZ<int>(i, j, 0)) = neumann.z ? t.at(XYZ<int>(i, j, 1)) : 0.0;
+        t.at(XYZ<int>(i, j, last.z)) = neumann.z ? t.at(XYZ<int>(i, j, inner.z)) : 0.0;
+    }
 }
 
 /// @brief Shared mesh-spacing arrays (not boundary-related -- plain 0-indexed coefficient arrays).
@@ -43,7 +53,7 @@ struct Sp {
             hpx[i] = 0.5 + 0.3 * std::sin(0.53 * i + 4.0);  hpy[i] = 0.5 + 0.3 * std::sin(0.61 * i + 5.0);  hpz[i] = 0.5 + 0.3 * std::sin(0.71 * i + 6.0);
         }
     }
-    Spacing<double> view() const { return Spacing<double>{hx12.data(), hy12.data(), hz12.data(), hpx.data(), hpy.data(), hpz.data()}; }
+    Spacing<double> view() const { return Spacing<double>{{hx12.data(), hy12.data(), hz12.data()}, {hpx.data(), hpy.data(), hpz.data()}}; }
 };
 
 } // namespace cfdtest

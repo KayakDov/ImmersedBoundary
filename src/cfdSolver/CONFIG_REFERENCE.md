@@ -1,0 +1,1125 @@
+# cfdSolver configuration reference
+
+This file is generated from the table of settings inside the program (`cfdSolver --reference-manual`), so it always
+matches the program. Every setting of a run lives in one JSON file. The names are long on purpose: each says what the
+setting does. Names that earlier versions used still work and are listed under each setting, together with the
+variable of Alex's Fortran program that the setting replaces.
+
+- Lines beginning with `//` in the file are comments. So is any entry whose name begins with an underscore.
+- A setting you leave out takes the default listed here. Settings marked required have no default.
+- A misspelt name, a value of the wrong type or outside its range, or a missing required setting stops the program
+  before it starts, with every problem listed together.
+- `cfdSolver --check-config <file>` checks a file without running it. `cfdSolver --explain <word>` prints the
+  documentation of every setting that mentions the word. `cfdSolver --example-config` prints a complete example file.
+
+## Contents
+
+- [Grid](#section-grid) (`grid`)
+- [Physical problem](#section-physics) (`physics`)
+- [Time stepping and stopping](#section-numerics) (`numerics`)
+- [Values of a fresh start](#section-initial_conditions) (`initial_conditions`)
+- [Temperature equation](#section-temperature) (`temperature`)
+- [Electric potential equation](#section-electric_potential) (`electric_potential`)
+- [Mesh spacing](#section-mesh) (`mesh`)
+- [Time averages and Fourier modes](#section-time_averaging) (`time_averaging`)
+- [Checks and diagnostics](#section-diagnostics) (`diagnostics`)
+- [History probe](#section-history_probe) (`history_probe`)
+- [Restart and checkpoints](#section-restart) (`restart`)
+- [Output files](#section-output) (`output`)
+- [GPU placement](#section-gpu) (`gpu`)
+- [GPU: temperature](#section-gpu.temperature) (`gpu.temperature`)
+- [GPU: x velocity](#section-gpu.velocity_x) (`gpu.velocity_x`)
+- [GPU: y velocity](#section-gpu.velocity_y) (`gpu.velocity_y`)
+- [GPU: z velocity](#section-gpu.velocity_z) (`gpu.velocity_z`)
+- [GPU: pressure](#section-gpu.pressure) (`gpu.pressure`)
+- [GPU: electric potential](#section-gpu.electric_potential) (`gpu.electric_potential`)
+
+<a id="section-grid"></a>
+## Grid (`grid`)
+
+How finely the cavity is divided. The cavity is a box whose height runs along z, and each axis is cut into the number of intervals given here. Every run must say what grid it uses.
+
+### `grid.grid_length_x`
+
+**How many intervals the cavity is divided into along x.**
+
+- Type: whole number, at least 2
+- Default: none, required
+- Earlier names, still accepted: `number_of_grid_intervals_along_x, Nx`
+- Fortran: Nx, Conv.dat
+
+The number of grid intervals along the x axis. It is the original's Nx on the second block of Conv.dat. Fields are stored on a grid of about (Nx+1) x (Ny+1) x (Nz+1) cells, so memory and the time per step both grow with the product of the three numbers; the three may differ.
+
+Each must be at least 2. This program solves genuinely three-dimensional problems: the original's quasi-two-dimensional runs (Nz = 1) are not supported. The original also stops at limits fixed when it is compiled (Nxx = 200, Nyy = 1000, Nzz = 200); this program has no such limit, only the memory of the GPUs.
+
+### `grid.grid_length_y`
+
+**How many intervals the cavity is divided into along y.**
+
+- Type: whole number, at least 2
+- Default: none, required
+- Earlier names, still accepted: `number_of_grid_intervals_along_y, Ny`
+- Fortran: Ny, Conv.dat
+
+The number of grid intervals along the y axis. It is the original's Ny on the second block of Conv.dat. Fields are stored on a grid of about (Nx+1) x (Ny+1) x (Nz+1) cells, so memory and the time per step both grow with the product of the three numbers; the three may differ.
+
+Each must be at least 2. This program solves genuinely three-dimensional problems: the original's quasi-two-dimensional runs (Nz = 1) are not supported. The original also stops at limits fixed when it is compiled (Nxx = 200, Nyy = 1000, Nzz = 200); this program has no such limit, only the memory of the GPUs.
+
+### `grid.grid_length_z`
+
+**How many intervals the cavity is divided into along z, the vertical direction.**
+
+- Type: whole number, at least 2
+- Default: none, required
+- Earlier names, still accepted: `number_of_grid_intervals_along_z, Nz`
+- Fortran: Nz, Conv.dat
+
+The number of grid intervals along the z axis, the vertical one. It is the original's Nz on the second block of Conv.dat. Fields are stored on a grid of about (Nx+1) x (Ny+1) x (Nz+1) cells, so memory and the time per step both grow with the product of the three numbers; the three may differ.
+
+Each must be at least 2. This program solves genuinely three-dimensional problems: the original's quasi-two-dimensional runs (Nz = 1) are not supported. The original also stops at limits fixed when it is compiled (Nxx = 200, Nyy = 1000, Nzz = 200); this program has no such limit, only the memory of the GPUs.
+
+<a id="section-physics"></a>
+## Physical problem (`physics`)
+
+The cavity's shape and the dimensionless numbers of the problem. None of them has a default: a run that silently assumed a Grashof or Hartmann number would solve the wrong problem.
+
+### `physics.aspect_ratio`
+
+**The cavity's length along x divided by its height along z.**
+
+- Type: number, greater than 0
+- Default: none, required
+- Earlier names, still accepted: `aspect_ratio_x_length_over_z_height`
+- Fortran: AspRa, Conv.dat
+
+The height of the cavity, along z, is 1 and sets the unit of length; x extends over this many heights. Gravity acts along z.
+
+### `physics.width_ratio`
+
+**The cavity's length along y divided by its height along z.**
+
+- Type: number, greater than 0
+- Default: none, required
+- Earlier names, still accepted: `width_ratio_y_length_over_z_height`
+- Fortran: WidRa, Conv.dat
+
+y extends over this many heights. The magnetic-field strength of the electromagnetic force also scales with it: the force coefficient is g (Hartmann x width ratio)^2, as in the original's EM_forcing.f90.
+
+### `physics.grashof`
+
+**The Grashof number: how strongly buoyancy drives the flow.**
+
+- Type: number, greater than 0
+- Default: none, required
+- Earlier names, still accepted: `grashof_number`
+- Fortran: Gr, Conv.dat
+
+It sets the velocity scale. The program works in units where the gravitational scale is g = 1/sqrt(Gr), which the original calls DGr, and every other coefficient (buoyancy, the Helmholtz shifts, the electromagnetic force) follows from it.
+
+### `physics.biot`
+
+**The Biot number. Read and printed by the original, and used by nothing in it; the same here.**
+
+- Type: number
+- Default: none, required
+- Earlier names, still accepted: `biot_number`
+- Fortran: Bi, Conv.dat
+
+It is kept so that every number in a Conv.dat has a place in the file. Changing it changes nothing.
+
+### `physics.prandtl`
+
+**The Prandtl number: momentum diffusivity over thermal diffusivity.**
+
+- Type: number, at least 0
+- Default: none, required
+- Earlier names, still accepted: `prandtl_number`
+- Fortran: Prandtl, Conv.dat
+
+It scales the temperature equation, whose diffusion coefficient is Pr/g. When it is exactly 0 the temperature solver's Helmholtz shift uses 1 in its place, as the original's EVD_laptmpr_3D.f90 does.
+
+### `physics.hartmann`
+
+**The Hartmann number: the strength of the imposed magnetic field.**
+
+- Type: number, at least 0
+- Default: none, required
+- Earlier names, still accepted: `hartmann_number`
+- Fortran: Hartmann, Conv.dat
+
+The electromagnetic force coefficient is g (Hartmann x width ratio)^2, so 0 removes the force.
+
+### `physics.divide_gravitational_scale_by_hartmann_number`
+
+**Use the scaling that the original's source has commented out: g = 1/(Hartmann sqrt(Gr)) in place of 1/sqrt(Gr).**
+
+- Type: true or false
+- Default: `false`
+- Fortran: `DGr = DGr / Hartmann`, commented out at ConvMain_3D_Q2D.f90:76
+
+ConvMain_3D_Q2D.f90 line 76 holds `DGr = DGr / Hartmann`, commented out, so the original never ran with it. Turning this on applies it. g then becomes 1/(Ha sqrt(Gr)) everywhere the original uses DGr: the Helmholtz shift of each momentum and temperature solve, the buoyancy coefficient Bu_Gr, the electromagnetic coefficient, and the stream function's scale. The Grashof and Hartmann numbers keep their meaning, but the time is measured in a different unit, so a given time step and run duration describe a different physical interval and the results change. Use it to compare the two scalings; leave it off to reproduce the original's runs.
+
+Needs hartmann above 0.
+
+<a id="section-numerics"></a>
+## Time stepping and stopping (`numerics`)
+
+How long one step is, how long the run lasts, and when it ends early.
+
+### `numerics.time_step_size`
+
+**The length of one time step.**
+
+- Type: number, greater than 0
+- Default: `0.0001`
+- Earlier names, still accepted: `time_step`
+- Fortran: Htime, Conv.dat
+
+The time scheme is second-order backward (BDF2), whose fixed coefficient 1.5 is the original's Ckor and cannot be changed. A smaller step is more accurate; a run takes delta_t divided by this many steps.
+
+### `numerics.delta_t`
+
+**How much simulated time this run adds to the clock: the total, not the time step (that is time_step_size).**
+
+- Type: number, at least 0
+- Default: none, required
+- Earlier names, still accepted: `simulated_time_to_advance_in_this_run, run_duration`
+- Fortran: Time, Conv.dat (the original adds the starting clock Tstart to it in Solution_time_Q2D.f90)
+
+It is an interval, as in the original: a run that starts at clock time t0 stops at t0 + this value, whether t0 is zero or comes from a restart file. Time averages divide by this interval. The run stops earlier if the residual test below is met.
+
+### `numerics.stop_early_when_largest_residual_is_below`
+
+**End the run once the flow has stopped changing: when every residual is below this value.**
+
+- Type: number, at least 0
+- Default: `1e-06`
+- Earlier names, still accepted: `eps_convergence`
+- Fortran: EpsCnv, Conv.dat
+
+After each step the program measures how much each solved field changed over the step, as a relative difference: RNSx, RNSy and RNSz for the three velocity components and RTmpr for the temperature. The run ends once the largest of the four is below this threshold, which means the flow has reached a steady state. This is the original's test `max(RNSx, RNSy, RNSz, RTmpr) < EpsCnv` in Solution_time_Q2D.f90. Set it to 0 to never stop early.
+
+### `numerics.include_pressure_correction_residual_in_stop_test`
+
+**Also require the pressure-correction residual RDP to be small before stopping early.**
+
+- Type: true or false
+- Default: `false`
+- Fortran: The comment at the end of line 107 of Solution_time_Q2D.f90
+
+The original's source has this variant in a comment beside the active test: `max(RDP, RNSx, RNSy, RNSz, RTmpr)`. RDP measures how much the pressure correction changed. With this on, the stop test uses all five residuals, which is stricter and ends steady-state runs later. Off reproduces the original.
+
+### `numerics.maximum_number_of_time_steps`
+
+**A cap on the number of steps, which counts only when the next switch is on.**
+
+- Type: whole number, at least 1
+- Default: `9000`
+- Earlier names, still accepted: `max_iterations`
+- Fortran: ItMax, Conv.dat (read, never used; 9000 in the Conv.dat the original ships with)
+
+The original reads this number, prints it, and never compares anything with it: its runs end only by simulated time or by the residual test. So here too the number does nothing, and a run is as long as the original's would be, unless stop_run_when_maximum_number_of_time_steps_is_reached is turned on. Earlier versions of this program applied the cap whenever the number was given, so a file written for them that relies on the cap must now turn that switch on.
+
+### `numerics.stop_run_when_maximum_number_of_time_steps_is_reached`
+
+**End the run after maximum_number_of_time_steps steps, whichever of the stopping rules comes first. Off by default, as in the original.**
+
+- Type: true or false
+- Default: `false`
+- Fortran: None. ItMax of the original does nothing.
+
+Off is the original's behaviour: it has no step limit, and a run ends when the simulated time has been advanced or the residuals are small. Turn this on to add a cap, as a safeguard against a run that is set up to last far longer than intended. A run that ends this way has not reached its simulated time or steady state; the final report says so.
+
+### `numerics.eps_value_not_used_by_the_solver`
+
+**The original's Eps. Read and printed there, used by nothing; the same here.**
+
+- Type: number, at least 0
+- Default: `1e-07`
+- Earlier names, still accepted: `eps`
+- Fortran: Eps, Conv.dat (read, printed, never used)
+
+Kept so that every number of a Conv.dat has a place in the file. Changing it changes nothing.
+
+### `numerics.print_every_n_steps`
+
+**How often a progress report goes to the terminal and to Conv.out.**
+
+- Type: whole number, at least 1
+- Default: `1000`
+- Earlier names, still accepted: `print_progress_every_this_many_time_steps, print_every`
+- Fortran: Iprint, Conv.dat (its magnitude)
+
+A report gives the step number, the time step, the clock, the end time and the five residuals RNSx, RNSy, RNSz, RTmpr and RDP, in the format of the original's progress lines. The original's Iprint also carried the restart choice in its sign (negative: read initial values from a file); here that is the separate setting resume_from_this_restart_file.
+
+<a id="section-initial_conditions"></a>
+## Values of a fresh start (`initial_conditions`)
+
+What the fields hold at the start of a run that does not resume from a restart file. A run that resumes ignores this section.
+
+### `initial_conditions.initial_temperature_deviation_everywhere`
+
+**The temperature, as a deviation from the conduction profile, at every point at the start of a fresh run.**
+
+- Type: number
+- Default: `1e-06`
+- Fortran: `Tmpr = 1.D-06` in init_3D.f90
+
+The original starts from 1e-6, a small value that keeps the first relative residuals finite and lets the flow develop from a tiny perturbation. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh; a run that resumes from a restart file takes its fields from the file.
+
+### `initial_conditions.initial_x_velocity_everywhere`
+
+**The x velocity at every point at the start of a fresh run.**
+
+- Type: number
+- Default: `1e-05`
+- Fortran: `VMx = 10.D-06` in init_3D.f90
+
+The original starts from 10e-6, ten times the others, which gives the flow a small preferred direction. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh; a run that resumes from a restart file takes its fields from the file.
+
+### `initial_conditions.initial_y_velocity_everywhere`
+
+**The y velocity at every point at the start of a fresh run.**
+
+- Type: number
+- Default: `1e-06`
+- Fortran: `VMy = 1.D-06` in init_3D.f90
+
+The original starts from 1e-6. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh; a run that resumes from a restart file takes its fields from the file.
+
+### `initial_conditions.initial_z_velocity_everywhere`
+
+**The z velocity at every point at the start of a fresh run.**
+
+- Type: number
+- Default: `1e-06`
+- Fortran: `VMz = 1.D-06` in init_3D.f90
+
+The original starts from 1e-6. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh; a run that resumes from a restart file takes its fields from the file.
+
+### `initial_conditions.initial_pressure_everywhere`
+
+**The pressure at every point at the start of a fresh run.**
+
+- Type: number
+- Default: `1e-06`
+- Fortran: `Prs = 1.D-06` in init_3D.f90
+
+The original starts from 1e-6. The pressure is determined only up to a constant, so this value has no effect on the velocity or temperature. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh; a run that resumes from a restart file takes its fields from the file.
+
+<a id="section-temperature"></a>
+## Temperature equation (`temperature`)
+
+Whether the temperature equation keeps its time derivative, and what happens to the temperature at the walls of each axis.
+
+### `temperature.solve_as_stationary_without_time_derivative`
+
+**Drop the temperature equation's time derivative, so each step solves the steady balance for the current flow.**
+
+- Type: true or false
+- Default: `false`
+- Earlier names, still accepted: `stationary`
+- Fortran: Istat, Conv.dat (inverted: Istat = 0 is true here)
+
+The original's Istat is 0 for a stationary temperature and 1 for a time-dependent one. This switch is the other way round: true is stationary.
+
+### `temperature.boundary_x1`
+
+**What the temperature does at wall x1, the one at the smallest x.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_x, boundary_condition_on_x_walls`
+- Fortran: EVD_BCx, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+  - "neumann": The temperature has zero gradient into this wall: an insulated wall.
+
+Wall x1 is the one at the smallest x. Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. The usual differentially heated cavity has dirichlet on both walls along x, where the walls are held hot and cold, and neumann on the walls along y and z, where they are insulated; that is the Conv.dat the original ships with (0, 1, 1). The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_x sets both walls of the axis.
+
+### `temperature.boundary_x2`
+
+**What the temperature does at wall x2, the one at the largest x.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_x, boundary_condition_on_x_walls`
+- Fortran: EVD_BCx, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+  - "neumann": The temperature has zero gradient into this wall: an insulated wall.
+
+Wall x2 is the one at the largest x. Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. The usual differentially heated cavity has dirichlet on both walls along x, where the walls are held hot and cold, and neumann on the walls along y and z, where they are insulated; that is the Conv.dat the original ships with (0, 1, 1). The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_x sets both walls of the axis.
+
+### `temperature.boundary_y1`
+
+**What the temperature does at wall y1, the one at the smallest y.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_y, boundary_condition_on_y_walls`
+- Fortran: EVD_BCy, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+  - "neumann": The temperature has zero gradient into this wall: an insulated wall.
+
+Wall y1 is the one at the smallest y. Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. The usual differentially heated cavity has dirichlet on both walls along x, where the walls are held hot and cold, and neumann on the walls along y and z, where they are insulated; that is the Conv.dat the original ships with (0, 1, 1). The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_y sets both walls of the axis.
+
+### `temperature.boundary_y2`
+
+**What the temperature does at wall y2, the one at the largest y.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_y, boundary_condition_on_y_walls`
+- Fortran: EVD_BCy, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+  - "neumann": The temperature has zero gradient into this wall: an insulated wall.
+
+Wall y2 is the one at the largest y. Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. The usual differentially heated cavity has dirichlet on both walls along x, where the walls are held hot and cold, and neumann on the walls along y and z, where they are insulated; that is the Conv.dat the original ships with (0, 1, 1). The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_y sets both walls of the axis.
+
+### `temperature.boundary_z1`
+
+**What the temperature does at wall z1, the one at the smallest z.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_z, boundary_condition_on_z_walls`
+- Fortran: EVD_BCz, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+  - "neumann": The temperature has zero gradient into this wall: an insulated wall.
+
+Wall z1 is the one at the smallest z. Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. The usual differentially heated cavity has dirichlet on both walls along x, where the walls are held hot and cold, and neumann on the walls along y and z, where they are insulated; that is the Conv.dat the original ships with (0, 1, 1). The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_z sets both walls of the axis.
+
+### `temperature.boundary_z2`
+
+**What the temperature does at wall z2, the one at the largest z.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_z, boundary_condition_on_z_walls`
+- Fortran: EVD_BCz, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+  - "neumann": The temperature has zero gradient into this wall: an insulated wall.
+
+Wall z2 is the one at the largest z. Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. The usual differentially heated cavity has dirichlet on both walls along x, where the walls are held hot and cold, and neumann on the walls along y and z, where they are insulated; that is the Conv.dat the original ships with (0, 1, 1). The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_z sets both walls of the axis.
+
+<a id="section-electric_potential"></a>
+## Electric potential equation (`electric_potential`)
+
+The electromagnetic force comes from an electric potential, which is solved at every step (the original's Potential.dat). This section sets what that potential does at the walls of each axis.
+
+### `electric_potential.boundary_x1`
+
+**What the electric potential does at wall x1, the one at the smallest x.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_x, boundary_condition_on_x_walls`
+- Fortran: EVD_Pot_X, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
+  - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
+
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_x sets both walls of the axis.
+
+### `electric_potential.boundary_x2`
+
+**What the electric potential does at wall x2, the one at the largest x.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_x, boundary_condition_on_x_walls`
+- Fortran: EVD_Pot_X, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
+  - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
+
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_x sets both walls of the axis.
+
+### `electric_potential.boundary_y1`
+
+**What the electric potential does at wall y1, the one at the smallest y.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_y, boundary_condition_on_y_walls`
+- Fortran: EVD_Pot_Y, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
+  - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
+
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_y sets both walls of the axis.
+
+### `electric_potential.boundary_y2`
+
+**What the electric potential does at wall y2, the one at the largest y.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_y, boundary_condition_on_y_walls`
+- Fortran: EVD_Pot_Y, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
+  - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
+
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_y sets both walls of the axis.
+
+### `electric_potential.boundary_z1`
+
+**What the electric potential does at wall z1, the one at the smallest z.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_z, boundary_condition_on_z_walls`
+- Fortran: EVD_Pot_Z, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
+  - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
+
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_z sets both walls of the axis.
+
+### `electric_potential.boundary_z2`
+
+**What the electric potential does at wall z2, the one at the largest z.**
+
+- Type: one of "dirichlet", "neumann"
+- Default: none, required
+- Earlier names, still accepted: `boundary_z, boundary_condition_on_z_walls`
+- Fortran: EVD_Pot_Z, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+- Choices:
+  - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
+  - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
+
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_z sets both walls of the axis.
+
+<a id="section-mesh"></a>
+## Mesh spacing (`mesh`)
+
+Where the grid lines lie. The original packs lines towards the walls with a tanh law, and has a sine law in its source that it leaves switched off.
+
+### `mesh.tanh_clustering_strength_for_all_axes`
+
+**How strongly grid lines crowd towards the walls, on every axis that has no strength of its own.**
+
+- Type: number, greater than 0
+- Default: `10.0`
+- Earlier names, still accepted: `stretching_factor`
+- Fortran: delta_x, delta_y, delta_z in MeshStretch.f90 (all 10)
+
+The original places the lines with a tanh law: delta = 10 on every axis in MeshStretch.f90. A larger value crowds more lines against the walls, where the boundary layers are, and leaves the core coarser; a value near 0 approaches uniform spacing. To set one axis differently, use the per-axis settings that follow.
+
+### `mesh.tanh_clustering_strength_along_x_overriding_the_all_axes_value`
+
+**The tanh clustering strength along x alone; null uses the all-axes value.**
+
+- Type: number, greater than 0, or null for "not set"
+- Default: `null (not set)`
+- Fortran: delta_x in MeshStretch.f90 (10)
+
+Sets delta_x of MeshStretch.f90 for this axis, which the original sets to 10 together with the other two. Leave it null to follow tanh_clustering_strength_for_all_axes.
+
+### `mesh.tanh_clustering_strength_along_y_overriding_the_all_axes_value`
+
+**The tanh clustering strength along y alone; null uses the all-axes value.**
+
+- Type: number, greater than 0, or null for "not set"
+- Default: `null (not set)`
+- Fortran: delta_y in MeshStretch.f90 (10)
+
+Sets delta_y of MeshStretch.f90 for this axis, which the original sets to 10 together with the other two. Leave it null to follow tanh_clustering_strength_for_all_axes.
+
+### `mesh.tanh_clustering_strength_along_z_overriding_the_all_axes_value`
+
+**The tanh clustering strength along z alone; null uses the all-axes value.**
+
+- Type: number, greater than 0, or null for "not set"
+- Default: `null (not set)`
+- Fortran: delta_z in MeshStretch.f90 (10)
+
+Sets delta_z of MeshStretch.f90 for this axis, which the original sets to 10 together with the other two. Leave it null to follow tanh_clustering_strength_for_all_axes.
+
+### `mesh.apply_tanh_clustering_towards_walls`
+
+**Whether to crowd grid lines towards the walls at all.**
+
+- Type: true or false
+- Default: `true`
+- Fortran: The `X = 0.5d0 + 0.5d0 * tanh(...)` lines of MeshStretch.f90, active in the original
+
+The original applies the tanh law on every axis. Turning it off leaves the lines uniformly spaced, or spaced by the sine law below if that is on, and ignores every tanh clustering strength.
+
+### `mesh.apply_sine_distortion_before_tanh_clustering`
+
+**Bend the uniform grid lines with the sine law that the original's source has commented out.**
+
+- Type: true or false
+- Default: `false`
+- Fortran: The commented `X = X - a * Sin( 2.D0 * Pi * X )` lines of MeshStretch.f90
+
+MeshStretch.f90 holds `X = X - a * Sin(2 Pi X)` (and the same for Y with b and Z with c), commented out. Turning this on applies it to the uniformly spaced lines before the tanh law, as the comment's position implies. With a positive amplitude the lines crowd towards the ends of the axis; the amplitudes below must stay under 1/(2 pi), about 0.159, or the lines cross and the mesh folds over (the file is then rejected).
+
+### `mesh.sine_distortion_amplitude_along_x`
+
+**Amplitude a of the sine law along x; used only when the sine law is on.**
+
+- Type: number
+- Default: `0.12`
+- Fortran: a = 0.12D0 in MeshStretch.f90
+
+The constant a that the original's commented sine line would use, 0.12. Its magnitude must stay below 1/(2 pi), about 0.159.
+
+### `mesh.sine_distortion_amplitude_along_y`
+
+**Amplitude b of the sine law along y; used only when the sine law is on.**
+
+- Type: number
+- Default: `0.12`
+- Fortran: b = 0.12D0 in MeshStretch.f90
+
+The constant b that the original's commented sine line would use, 0.12. Its magnitude must stay below 1/(2 pi), about 0.159.
+
+### `mesh.sine_distortion_amplitude_along_z`
+
+**Amplitude c of the sine law along z; used only when the sine law is on.**
+
+- Type: number
+- Default: `0.12`
+- Fortran: c = 0.12D0 in MeshStretch.f90
+
+The constant c that the original's commented sine line would use, 0.12. Its magnitude must stay below 1/(2 pi), about 0.159.
+
+<a id="section-time_averaging"></a>
+## Time averages and Fourier modes (`time_averaging`)
+
+Accumulates running averages of the fields and Fourier amplitudes of the temperature while the run goes on.
+
+### `time_averaging.accumulate_time_averages_and_fourier_modes`
+
+**Accumulate running time averages and Fourier amplitudes during the run.**
+
+- Type: true or false
+- Default: `false`
+- Earlier names, still accepted: `enabled`
+- Fortran: I_Fourier, Conv.dat (inverted: I_Fourier = 0 is true here)
+- Cost: Several extra passes over the fields every step, and extra N^3 buffers for the sums.
+
+When on, every step adds the velocity, temperature and pressure, each times the time step, to running sums, and adds the temperature times cos(omega t) and sin(omega t) for each angular frequency listed below. When the run ends the sums are divided by the run's simulated-time interval, and the program writes Amplitudes.dat (the mean temperature and the cosine and sine amplitudes, as Tecplot points), Average_velocity.ddd (the five averaged fields as unformatted records), Tmpr_av.dat, Vx_av.dat, Vy_av.dat and Vz_av.dat. As in the original, the three velocity files hold the final instantaneous velocity and not its average, whatever their names say. The Nusselt number, kinetic energy and y-average reported at the end of the run then describe the averaged flow.
+
+### `time_averaging.fourier_angular_frequencies`
+
+**Angular frequencies (omega) at which to compute Fourier amplitudes. May be empty.**
+
+- Type: list of numbers
+- Default: `[1.17114]`
+- Earlier names, still accepted: `fourier_frequencies`
+- Fortran: N_Fourier and Omega(i), Conv.dat
+
+One cosine and one sine amplitude per entry. The original gives the count as N_Fourier and then lists Omega(1) to Omega(N_Fourier) on the lines after it; here the count is the length of the list. The default is the one frequency that the original's shipped Conv.dat makes it read: its N_Fourier is 1, so it reads Omega1 = 1.17114, and the Omega2 = 3.32 below it is never read. The original can name at most three (its Title array stops at Omega3); this program takes any number, each of which costs two more buffers of the size of the temperature. The list is used only while accumulate_time_averages_and_fourier_modes is on.
+
+<a id="section-diagnostics"></a>
+## Checks and diagnostics (`diagnostics`)
+
+Optional extra measurements. Each costs time, and none changes the solution.
+
+### `diagnostics.print_conservation_checks_to_terminal`
+
+**Print the original's checks of divergence and conservation to the terminal, as its Check routine does. Off by default.**
+
+- Type: true or false
+- Default: `false`
+- Earlier names, still accepted: `run_conservation_checks`
+- Fortran: Icheck, Conv.dat (inverted: Icheck = 0 is true here); the Check subroutine of check_3D.f90 and the routines it calls (FDdiv, GradPx/y/z, VgrTmp, VgrdVx/y/z)
+- Cost: Each check is a handful of passes over the grid on the GPU that holds the temperature, and the program waits for the answer before going on, so each check also costs one wait for the GPU. No extra memory beyond a few numbers. Use the setting below to check less often.
+
+The original's Check routine (check_3D.f90) is its test that a step conserves what it should. When this is on, the program runs the same test in each step after the velocity has been corrected and the pressure updated, and before the step's results become the current flow. It prints six groups of lines to the terminal; like the original, it does not write them to Conv.out. Off, it costs nothing at all.
+
+1. ` Div=`: the largest absolute divergence of the new velocity anywhere on the grid. The pressure step exists to remove the divergence, so with a working pressure solve this is rounding noise, near the size of the velocity divided by the narrowest cell times the machine's rounding error. A large value means the divergence is not being removed.
+
+2. `Maximum of Div(V)` and the cell `in point i j k` where it lies: the largest divergence after scaling. In a cell where the squared speed of the velocity the step started from exceeds 1, the squared divergence is first divided by that squared speed. Where several cells tie, the first in the order of i, then j, then k is reported. If the divergence is zero everywhere the cell is printed as 0 0 0 (the original prints whatever its unset variables hold).
+
+3. `Check of <grad(p),V>` and its parts `Sx`, `Sy`, `Sz`: the sum over the grid, in each direction, of the velocity times the pressure gradient times the volume of the velocity's cell, and the total of the three.
+
+4. `Check of < (Vgrad)Tmpr,Tmpr>`: the advection of the temperature (the deviation plus the conduction profile) times that temperature, summed over the volume.
+
+5. `Check of < (Vgrad)V, V>` and its parts `Sx`, `Sy`, `Sz`: the advection of each velocity component times that component, summed over the volume. Below it, `Maximal values of convective terms` `Px`, `Py`, `Pz`: in each direction the largest value, over the cells, of that advection times the component, or 0 if none is above 0.
+
+6. `Check of <grad(V*V),V>`: the velocity times the gradient of half the squared speed, summed over the volume and halved.
+
+Everything except the divergence is measured on the level the step started from (its velocity and temperature) together with the pressure after this step's update; the divergence is that of the new velocity. This is exactly what the original measures.
+
+How to read the numbers: for a velocity without divergence the sums in groups 3 to 6 vanish analytically. Each adds large terms of both signs, so on the computer 'vanishes' means small beside the sizes of its own terms, not exactly 0.0; a value near 1e-12 beside terms of order 1 is rounding noise and not a flaw. The program prints the numbers and does not judge them.
+
+Differences from the original: the first line is written with 15 significant digits, because the original's layout there depends on the Fortran compiler; the other lines use the original's own formats (G15.8). If a value in the flow is NaN, the divergence lines and the sums show NaN.
+
+In Conv.dat the switch is Icheck, and 0 turns the checks on; here true does.
+
+### `diagnostics.conservation_check_every_this_many_time_steps`
+
+**How many time steps pass between conservation checks; used only when the checks are on.**
+
+- Type: whole number, at least 1
+- Default: `1`
+- Fortran: None. The original checks at every step.
+
+The original checks at every step, which is the default of 1. With a larger number n the checks run at the steps whose number is a multiple of n, counting from 1 at the first step of this run: 10 checks steps 10, 20, 30 and so on. The step number is counted from the start of this run, not from the time stored in a restart file. A larger number prints fewer lines and saves the wait for the GPU that each check makes, and loses nothing else. It has no effect while the switch above is off.
+
+### `diagnostics.equation_selection_iexcl_not_used_by_the_solver`
+
+**The original's Iexcl. Read and printed there, with no effect on the computation; the same here.**
+
+- Type: one of "full", "temperature_only", "flow_only"
+- Default: `"full"`
+- Earlier names, still accepted: `mode`
+- Fortran: Iexcl, Conv.dat (read and printed, never used)
+- Choices:
+  - "full": Solve temperature and flow.
+  - "temperature_only": The original prints that only the temperature is computed.
+  - "flow_only": The original prints that only the flow is computed.
+
+In Conv.dat 0 means both, a negative number temperature only and a positive number flow only. The original prints which, and then solves both whatever the value.
+
+<a id="section-history_probe"></a>
+## History probe (`history_probe`)
+
+The point of the cavity whose temperature and velocities History.dat records at every step.
+
+### `history_probe.x_position_of_probe`
+
+**Where along x History.dat samples the flow; null is the middle cell.**
+
+- Type: number, at least 0, or null for "not set"
+- Default: `0.05`
+- Fortran: i_x_write, the cell centre nearest x = 0.05 (`MinLoc(abs(X12(1:Nx1) - 0.05D0))`) in Solution_time_Q2D.f90
+
+The probe is the grid cell whose centre is nearest this position (the cells at the walls are not candidates), and History.dat records the z velocity and the temperature deviation there at every step. Positions are in the units of the cavity, which spans 0 to the aspect ratio along x, 0 to the width ratio along y and 0 to 1 along z. A null position is the middle cell, number (N+2)/2 of the grid along that axis, which is where the original puts the probe along y and z. The original's x position is 0.05, which is the default.
+
+### `history_probe.y_position_of_probe`
+
+**Where along y History.dat samples the flow; null is the middle cell.**
+
+- Type: number, at least 0, or null for "not set"
+- Default: `null (not set)`
+- Fortran: j_y_write = Ny2 / 2 in Solution_time_Q2D.f90
+
+The probe is the grid cell whose centre is nearest this position (the cells at the walls are not candidates), and History.dat records the z velocity and the temperature deviation there at every step. Positions are in the units of the cavity, which spans 0 to the aspect ratio along x, 0 to the width ratio along y and 0 to 1 along z. A null position is the middle cell, number (N+2)/2 of the grid along that axis, which is where the original puts the probe along y and z.
+
+### `history_probe.z_position_of_probe`
+
+**Where along z History.dat samples the flow; null is the middle cell.**
+
+- Type: number, at least 0, or null for "not set"
+- Default: `null (not set)`
+- Fortran: k_z_write = Nz2 / 2 in Solution_time_Q2D.f90
+
+The probe is the grid cell whose centre is nearest this position (the cells at the walls are not candidates), and History.dat records the z velocity and the temperature deviation there at every step. Positions are in the units of the cavity, which spans 0 to the aspect ratio along x, 0 to the width ratio along y and 0 to 1 along z. A null position is the middle cell, number (N+2)/2 of the grid along that axis, which is where the original puts the probe along y and z.
+
+<a id="section-restart"></a>
+## Restart and checkpoints (`restart`)
+
+Resuming a run from a file, and saving files to resume from.
+
+### `restart.resume_from_this_restart_file`
+
+**The file to resume from, or null to start from the fresh-start values.**
+
+- Type: text in quotes, or null for "not set"
+- Default: `null (not set)`
+- Earlier names, still accepted: `read_from_file`
+- Fortran: A negative Iprint in Conv.dat, with the file Conv.ddd read by Init (init_3D.f90)
+- Cost: The whole file is read into host memory once and copied to the GPUs: about nine arrays of the file's grid. With interpolation the new grid's five arrays are held as well.
+
+The run continues from the flow stored in the file: the temperature and the three velocity components at the current and the previous time step, the pressure, and the clock. Two kinds of file can be named: this program's own checkpoint (checkpoint.cfdc, which the run writes into its output folder), and the original Fortran solver's Conv.ddd, which this program reads directly, so a run that the Fortran solver began can be carried on here. Which kind the file is, and whether its numbers are double or single precision, is worked out from the file itself; the next setting can name the kind to make the program check.
+
+The file's grid must be this run's grid, unless the interpolation switch below is on. The clock the run starts from is the file's clock, so the run's end time is that clock plus numerics.delta_t. Relative paths are relative to the folder the program is started from; the file may have any name.
+
+In the original this is done by giving Iprint a negative value in Conv.dat, which makes it read the file Conv.ddd from its own folder. If the file holds only the first five of Conv.ddd's ten records (the flow without its previous time level and clock), the previous level is taken to be the current one and the clock to be 0, which is what the original's Init is written to do. With a fresh start (null) every field starts as a constant; see the initial_conditions section.
+
+### `restart.restart_file_format`
+
+**Which kind of restart file resume_from_this_restart_file names. The default finds out by itself.**
+
+- Type: one of "detect_from_the_file_itself", "this_programs_checkpoint", "original_fortran_conv_ddd"
+- Default: `"detect_from_the_file_itself"`
+- Fortran: None. The original read only Conv.ddd.
+- Choices:
+  - "detect_from_the_file_itself" (also "detect"): Look at the file: this program's checkpoint starts with a mark that the original's Conv.ddd cannot have.
+  - "this_programs_checkpoint" (also "cfdc"): The file is checkpoint.cfdc, written by this program. The program stops if it is not.
+  - "original_fortran_conv_ddd" (also "alex_conv_ddd" "conv_ddd"): The file is the original Fortran solver's Conv.ddd. The program stops if it is not.
+
+Leave this at the default unless you want the program to refuse a file of the wrong kind. Naming a kind that the file is not stops the run at the start with a message, before anything is computed. The checkpoint holds the cells inside the walls only; Conv.ddd holds the original's arrays with a layer of wall cells on every side, and this program drops the layers when it reads it and puts them back when it writes it (see the setting that writes Conv.ddd below).
+
+### `restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs`
+
+**Resume from a file written for another grid by interpolating it onto this run's grid, as the original's Mesh_Intrp does.**
+
+- Type: true or false
+- Default: `false`
+- Earlier names, still accepted: `interpolate_restart_onto_this_grid`
+- Fortran: The program Mesh_Intrp.f90, which reads BasOld.ddd and writes BasNew.ddd, with the old and new grids typed into fromto.dat
+- Cost: Each cell of the new grid is visited once for each of the five fields, once, at the start: a few seconds for a grid of 10^8 cells. Host memory: the file's arrays and the new grid's five.
+
+Use this to carry on a run on a finer or coarser grid, for example a 100 x 100 x 100 result on 200 x 200 x 200. The original did it with a separate program, Mesh_Intrp, run before the solver on a new grid. With this switch on the program does the same at start-up: for every point of this run's grid it finds the cell of the file's grid that holds the point and blends the cell's eight corner values, each weighted by the distance to the opposite side of the cell (trilinear interpolation). The file's grid is found from the file itself. With the switch off, a file for another grid stops the run at the start with a message that names both grids. With the switch on and the same grid, nothing is interpolated and the file is read as it is.
+
+Three things follow, all as in Mesh_Intrp. The previous time level is set equal to the interpolated current level, which makes the first step a first-order step, as in a fresh start. The clock starts at 0. And the pressure is set to 0 wherever its size is below 1e-10.
+
+The program assumes the file's run had the same cavity shape and mesh settings as this one, with only the number of grid intervals changed: the file's grid lines are the ones this run's physics.aspect_ratio, physics.width_ratio and mesh.* settings give for the file's number of intervals. (Mesh_Intrp has its own copy of the grid-line law with the clustering strength typed in as 13, which has to be edited in its source; here the strength is whatever mesh.* says.) If the file's run used other mesh settings the interpolated flow is shifted accordingly, and nothing detects it.
+
+One difference from Mesh_Intrp: a pressure point lying nearer a wall than the file's first or last pressure cell centre, which happens when the new grid is finer, is extrapolated from the file's two nearest cells. The original's search for the cell runs past the end of its arrays for such a point near the first wall, so what it gives there depends on what memory holds.
+
+### `restart.reset_clock_to_zero_after_reading`
+
+**Start the clock at 0 even though the restart file holds a later time.**
+
+- Type: true or false
+- Default: `false`
+- Fortran: The commented `Tstart = 0.d0` after the restart reads in init_3D.f90
+
+The original has a line `Tstart = 0.d0` after it reads Conv.ddd, commented out, which would restart the clock. Left as it is, the run continues from the clock stored in the file. With this switch on the clock starts at 0 whatever the file holds, and the run ends numerics.delta_t later. The clock appears in Serie.dat and History.dat (which are appended to, so their time column then jumps back to 0), in the progress reports, and in the phase of the Fourier modes. It does not change the flow. The setting is not needed with the interpolation switch above: interpolation restarts the clock by itself.
+
+### `restart.write_checkpoint_every_this_many_time_steps`
+
+**How many steps pass between checkpoints, which a later run can resume from.**
+
+- Type: whole number, at least 1
+- Default: `1000`
+- Earlier names, still accepted: `write_checkpoint_every`
+- Fortran: Iprint, Conv.dat: the original rewrites Conv.ddd every Iprint steps
+- Cost: One copy of every field from the GPUs to the host, and about nine arrays of the grid written to disk, per checkpoint.
+
+A checkpoint, checkpoint.cfdc in the output folder, is also written when the run ends. Each one replaces the last. It is written beside its name and moved into place only when it is complete, so a power cut or a full disk during the write leaves the previous checkpoint as it was. If the setting that writes Conv.ddd is on, that file is written at the same moments.
+
+### `restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint`
+
+**Write Conv.ddd, the original Fortran solver's restart file, whenever a checkpoint is written.**
+
+- Type: true or false
+- Default: `true`
+- Earlier names, still accepted: `also_write_conv_ddd`
+- Fortran: Outp (outp_3D.f90), which writes Conv.ddd, unit 3, every Iprint steps and at the end
+- Cost: At each checkpoint one more array of the grid at a time is built in host memory and written. The file is about the size of the checkpoint again: a little larger because every array carries its wall layers, and twice as large when this program computes in single precision, because the file is always double precision. For a 100 x 100 x 100 grid that is about 78 MB of disk writing per checkpoint, which is small beside the 1000 steps between checkpoints.
+
+The original keeps its restart file Conv.ddd up to date: its Outp routine rewrites it every Iprint steps and at the end of the run, and it is the only record of the flow that the original leaves. This program does the same by default, at the moments it writes its own checkpoint, so that whatever reads Conv.ddd, the original Fortran solver included, finds it as before. Turn this off to write only checkpoint.cfdc, which saves the second file.
+
+The file Conv.ddd goes into the output folder, laid out as the original's Outp routine lays it out, so that the Fortran solver can carry the run on: put it in the Fortran solver's folder, give Iprint a negative value in Conv.dat, and have Conv.dat name the same grid. It holds ten Fortran unformatted records: the x, y and z velocity, the temperature and the pressure, then the previous level's four, then the clock. Each array carries a layer of wall cells on every side, as the original's arrays do: the velocity layers hold 0, and the temperature layers hold 0 past a wall whose boundary condition is Dirichlet and a copy of the adjacent cell past a Neumann wall, which is what the original's EVDbounds leaves there. The numbers are always double precision, the original's, even when this program computes in single precision, and the file is in the byte order of this computer.
+
+Each write replaces the previous Conv.ddd, after the new one is complete. An array larger than 2 GiB cannot be written, because Fortran splits such a record in a way this program does not reproduce. A grid with such an array (about 640 intervals along each axis) is refused when the file is read, with a message that names this setting, so that the run does not get as far as its first checkpoint before failing; turn the setting off for such a grid, and the checkpoint is the only file. Conv.ddd is not needed to resume in this program: the checkpoint can be resumed from, and so can Conv.ddd.
+
+<a id="section-output"></a>
+## Output files (`output`)
+
+Which files the run writes, and where.
+
+### `output.output_directory`
+
+**The folder every output file goes into. It is created if it does not exist.**
+
+- Type: text in quotes
+- Default: `"."`
+- Earlier names, still accepted: `directory`
+- Fortran: None. The original wrote into its own folder.
+
+Relative paths are relative to the folder the program is started from.
+
+### `output.write_serie_dat_and_history_dat`
+
+**Record Serie.dat and History.dat, one line per step.**
+
+- Type: true or false
+- Default: `true`
+- Earlier names, still accepted: `write_serie_and_history`
+- Fortran: Write (25) and Write (26) in Solution_time_Q2D.f90
+- Cost: Two reductions and two probe reads, then a wait for the GPU, every step.
+
+Each line of Serie.dat holds the clock, the kinetic energy and the Nusselt number (the original's Write (25)). Each line of History.dat holds the clock and, at the probe point, the z velocity and the temperature (Write (26)). Turning this off removes two reductions and a wait for the GPU from every step.
+
+### `output.write_serie_dat_and_history_dat_every_this_many_time_steps`
+
+**Write a line of Serie.dat and History.dat once per this many steps.**
+
+- Type: whole number, at least 1
+- Default: `1`
+- Fortran: Nwrite = 1 and the commented guard in Solution_time_Q2D.f90
+- Cost: Saves the cost of the two lines on every skipped step.
+
+The original has a guard `If (Nwrite*(Istp/Nwrite) == Istp)` around these writes, with Nwrite fixed at 1, so every step; the guard itself is commented out. Larger values thin the files and, since each line costs two reductions and a wait for the GPU, speed up the run. The original's guard would also have skipped the time-average sums on the steps it skips, which makes the averages wrong; this program keeps summing at every step.
+
+### `output.write_wall_clock_seconds_to_cpu_dat`
+
+**Append the integration's wall-clock seconds to Cpu.dat.**
+
+- Type: true or false
+- Default: `false`
+- Fortran: Open (77, file='Cpu.dat') in ConvMain_3D_Q2D.f90, which nothing writes to; the `Time integration lasted` screen line is in Solution_time_Q2D.f90
+
+The original opens Cpu.dat for appending and never writes to it, so the file stays empty, and that is the default here. Turning this on appends one line per run holding the wall-clock seconds the time loop took.
+
+The line ` Time integration lasted ... seconds` goes to the screen at every run, whatever this setting says, as in the original; it goes to the screen only and not to Conv.out. Wall-clock time includes everything the GPUs did; the original measured CPU time.
+
+### `output.print_initial_nusselt_and_kinetic_energy`
+
+**Print the Nusselt number and kinetic energy of the starting flow, before the first step.**
+
+- Type: true or false
+- Default: `true`
+- Fortran: `Write (*,*) ' Initial: Nu=', Nusselt(), '   Ekin=', Ekinem()` in Solution_time_Q2D.f90
+
+The original prints ` Initial: Nu= ... Ekin= ...` to the screen after setting up the starting flow, at every run, and so does this program by default. It shows whether a restart file was read correctly: the numbers should match the end of the run that wrote it. Turning it off saves two reductions and a wait for the GPU, once.
+
+### `output.write_tecplot_field_snapshots_at_end_of_run`
+
+**Write Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat when the run ends.**
+
+- Type: true or false
+- Default: `false`
+- Earlier names, still accepted: `write_field_snapshots`
+- Fortran: The commented `Call Point_Write` lines after label 880 of Solution_time_Q2D.f90
+- Cost: One host copy of every field, and file writing, at the end of the run.
+
+The original has these six writes in its source, in Solution_time_Q2D.f90 after the time loop, with the matching Open statements in ConvMain_3D_Q2D.f90, but the writes are commented out, so its runs leave the files empty. Turning this on runs them: Tecplot point files of the whole fields, with the conduction profile added to the temperature and the wall values included. They are large for large grids.
+
+### `output.write_steady_state_ddd_at_end_of_run`
+
+**Write SteadyState.ddd, a binary record of the final flow, when the run ends.**
+
+- Type: true or false
+- Default: `false`
+- Fortran: `Open (4, file='SteadyState.ddd')` in ConvMain_3D_Q2D.f90 and the five commented `Write (4)` lines after `Call Solution_time`
+- Cost: One copy of every field to the host and about five N^3 numbers written, once, at the end of the run.
+
+The original opens SteadyState.ddd and, after the solver returns, has five `Write (4)` statements for it, which are commented out, so its runs leave the file empty. Turning this on runs them. The file holds five Fortran unformatted records, each a whole array with x varying fastest: the x velocity, the y velocity, the z velocity, the temperature and the pressure. The velocities and the temperature include one layer of wall values on every side (the velocity is zero at its walls; the temperature has the value its boundary condition gives); the pressure holds its cells only. The numbers are 8 bytes each in a double-precision build and 4 in a single-precision one, and every record is framed by 4-byte length markers, as gfortran writes them.
+
+Two details come from the original. First, the file holds the flow as it is when the solver returns: if time averaging is on, the averaged velocity, temperature and pressure, not the last instantaneous ones (the instantaneous state is in the checkpoint file). Second, the original's averaging routine adds the conduction profile to the temperature when it finishes, so with time averaging on the temperature record is the full temperature, hot wall 1 to cold wall 0, and with time averaging off it is the deviation from the conduction profile.
+
+The original never reads this file. To restart a run use restart.resume_from_this_restart_file.
+
+### `output.write_pres_av_dat_pressure_average`
+
+**Write Pres_av.dat, the time-averaged pressure, when the run ends. Needs time averaging.**
+
+- Type: true or false
+- Default: `false`
+- Fortran: `Open (61, file='Pres_av.dat')` in ConvMain_3D_Q2D.f90 and the commented `Call Point_Write (... 61, 'Prs       ')` in Plot_Amplitude
+- Cost: One copy of the pressure to the host, and N^3 lines of text, once, at the end of the run.
+
+The original opens Pres_av.dat and has a `Call Point_Write` for it in its time-averaging routine, which is commented out, so its runs leave the file empty. Turning this on runs it: a Tecplot point file of the averaged pressure, one line per grid cell, with the position of the cell centre and no wall layer. The same average is always in Average_velocity.ddd when time averaging is on.
+
+This needs time_averaging.accumulate_time_averages_and_fourier_modes to be true, because there is no average otherwise; the program stops at start-up with an explanation if it is not.
+
+### `output.add_conduction_profile_to_y_averaged_temperature`
+
+**Add the conduction temperature profile to the y-averaged temperature, so Tmpr_Yaverage.dat shows the full temperature.**
+
+- Type: true or false
+- Default: `false`
+- Fortran: The three commented lines `Tr(0:Nx2,k) = Tr(0:Nx2,k) + Teta(0:Nx2, Ny2/2, k)` in Average_flow, Yaverage.f90
+
+At the end of the run the program averages the flow along y, as the original's Average_flow routine does. The temperature it averages is the deviation from the conduction profile 1 - x / aspect ratio. The original has three lines, commented out, that add the profile back to the averaged temperature before anything is computed from it. Turning this on runs them.
+
+Two results change. Tmpr_Yaverage.dat then holds the full temperature, hot wall 1 to cold wall 0, instead of the deviation. And the 2D Nusselt number printed at the end changes: it is built from the slope of the temperature at the hot wall plus a conduction term 1 / aspect ratio that the formula already contains, and the added profile contributes the same 1 / aspect ratio once more, so the 2D Nusselt number goes up by exactly 1 / aspect ratio (by 1 for a cube). That is what the original gives with the lines restored. The stream function, Psi_Yaverage.dat and the 2D kinetic energy do not change. Leave this off for a 2D Nusselt number that agrees with the 3D one.
+
+### `output.print_mesh_tables_to_conv_out`
+
+**Print the original's three mesh tables (grid-line positions and spacings along x, y and z) to Conv.out.**
+
+- Type: true or false
+- Default: `true`
+- Fortran: Subroutine PrMesh of prmesh.f90, called from Solution_time_Q2D.f90
+
+The original's PrMesh routine writes these tables to Conv.out at the start of every run, and so does this program by default. For every grid line i it lists the cell-corner position (X), the cell width (Hx12), the cell-centre position (X12) and the distance to the next cell centre (HPx), each to four significant digits, and the two last lines are shorter. The tables are N + 3 lines long per axis, so turn this off for a shorter Conv.out. They go to Conv.out only, not to the terminal.
+
+As in the original, the z table carries y's labels (`Y=`, `Hy12=`, `Y12=`, `HPy=`), because the original prints it with the y formats; the numbers in it are z's. Where a position is zero to rounding, the original shows the leftover rounding (for example `0.9109E-16`) and this program shows exactly 0.000, because the leftover depends on the maths library the program is built with.
+
+### `output.append_to_an_existing_conv_out_instead_of_replacing_it`
+
+**Keep the Conv.out that an earlier run left in the output folder and add this run's text after it.**
+
+- Type: true or false
+- Default: `false`
+- Fortran: `Open (2, file='Conv.out', status='unknown')` in ConvMain_3D_Q2D.f90, which has no position='append'; Serie.dat, History.dat and Cpu.dat, a few lines below it, do
+
+The original opens Conv.out without position='append', so each run starts a new Conv.out in place of the old one, and so does this program by default. Turn this on to keep the earlier text and add this run's after it, which keeps one log across a run and the runs that continue it.
+
+Serie.dat and History.dat are always appended to, as in the original, so that the time series of a run and its continuations is one series; the setting has no effect on them. Nor does it touch the files the original opens and leaves empty (Tmpr.dat, Cpu.dat and the others): a run creates them if they are missing and leaves them as they are if they exist, as the original does.
+
+<a id="section-gpu"></a>
+## GPU placement (`gpu`)
+
+Which GPU holds and solves each field, and how. The sections inside it name the fields.
+
+<a id="section-gpu.temperature"></a>
+## GPU: temperature (`gpu.temperature`)
+
+Where the temperature is solved.
+
+### `gpu.temperature.gpu_index_that_holds_and_solves_this_field`
+
+**The GPU that stores the temperature and solves its equation, numbered as nvidia-smi numbers them.**
+
+- Type: whole number, at least 0
+- Default: `0`
+- Earlier names, still accepted: `device`
+- Fortran: None. The original ran on the CPU.
+
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default split puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1, which balances the work when two GPUs are present; a run that asks for a GPU the machine lacks stops with an error before it starts.
+
+### `gpu.temperature.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
+
+**Solve the temperature's Helmholtz equation with the Thomas algorithm along y.**
+
+- Type: true or false
+- Default: `true`
+- Earlier names, still accepted: `use_thomas_algorithm`
+- Fortran: The `EVD_Thomas (TmpNew ...` call in time_step_Q2D.f90, which uses EVD_Thomas3D_dgemm_OMP_v2_time.f90
+
+The original has two ways to solve these equations. The full eigendecomposition (its EVDmethod) transforms along all three axes, solves in the transformed space, and transforms back. Its Thomas routine (EVD_Thomas) transforms along only two axes and solves the third as a tridiagonal system with the Thomas algorithm, which saves one of the three transforms. The original solves the temperature and the three velocity components with the Thomas routine and the pressure correction and the electric potential with the full eigendecomposition. This field is solved with the Thomas routine in the original, so the default here is on.
+
+Both ways solve the same equation exactly, so they give the same answer to rounding error. They differ in which axis carries the tridiagonal solve: the original's Thomas routine solves along x and transforms along y and z, and this program, whose arrays lie differently on the GPU, solves along y and transforms along x and z. Thomas is faster; the full eigendecomposition is slower but transforms every axis alike. The pressure and the electric potential are determined only up to a constant, and the Thomas route chooses a different constant than the eigendecomposition route; the velocity and temperature fields do not depend on that constant, but a Pres.dat or Potential.dat file written with the other setting will differ by a uniform offset.
+
+<a id="section-gpu.velocity_x"></a>
+## GPU: x velocity (`gpu.velocity_x`)
+
+Where the x component of the velocity is solved.
+
+### `gpu.velocity_x.gpu_index_that_holds_and_solves_this_field`
+
+**The GPU that stores the x velocity and solves its equation, numbered as nvidia-smi numbers them.**
+
+- Type: whole number, at least 0
+- Default: `0`
+- Earlier names, still accepted: `device`
+- Fortran: None. The original ran on the CPU.
+
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default split puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1, which balances the work when two GPUs are present; a run that asks for a GPU the machine lacks stops with an error before it starts.
+
+### `gpu.velocity_x.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
+
+**Solve the x velocity's Helmholtz equation with the Thomas algorithm along y.**
+
+- Type: true or false
+- Default: `true`
+- Earlier names, still accepted: `use_thomas_algorithm`
+- Fortran: The `EVD_Thomas (VMxNew ...` call in time_step_Q2D.f90, which uses EVD_Thomas3D_dgemm_OMP_v2_time.f90
+
+The original has two ways to solve these equations. The full eigendecomposition (its EVDmethod) transforms along all three axes, solves in the transformed space, and transforms back. Its Thomas routine (EVD_Thomas) transforms along only two axes and solves the third as a tridiagonal system with the Thomas algorithm, which saves one of the three transforms. The original solves the temperature and the three velocity components with the Thomas routine and the pressure correction and the electric potential with the full eigendecomposition. This field is solved with the Thomas routine in the original, so the default here is on.
+
+Both ways solve the same equation exactly, so they give the same answer to rounding error. They differ in which axis carries the tridiagonal solve: the original's Thomas routine solves along x and transforms along y and z, and this program, whose arrays lie differently on the GPU, solves along y and transforms along x and z. Thomas is faster; the full eigendecomposition is slower but transforms every axis alike. The pressure and the electric potential are determined only up to a constant, and the Thomas route chooses a different constant than the eigendecomposition route; the velocity and temperature fields do not depend on that constant, but a Pres.dat or Potential.dat file written with the other setting will differ by a uniform offset.
+
+<a id="section-gpu.velocity_y"></a>
+## GPU: y velocity (`gpu.velocity_y`)
+
+Where the y component of the velocity is solved.
+
+### `gpu.velocity_y.gpu_index_that_holds_and_solves_this_field`
+
+**The GPU that stores the y velocity and solves its equation, numbered as nvidia-smi numbers them.**
+
+- Type: whole number, at least 0
+- Default: `1`
+- Earlier names, still accepted: `device`
+- Fortran: None. The original ran on the CPU.
+
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default split puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1, which balances the work when two GPUs are present; a run that asks for a GPU the machine lacks stops with an error before it starts.
+
+### `gpu.velocity_y.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
+
+**Solve the y velocity's Helmholtz equation with the Thomas algorithm along y.**
+
+- Type: true or false
+- Default: `true`
+- Earlier names, still accepted: `use_thomas_algorithm`
+- Fortran: The `EVD_Thomas (VMyNew ...` call in time_step_Q2D.f90, which uses EVD_Thomas3D_dgemm_OMP_v2_time.f90
+
+The original has two ways to solve these equations. The full eigendecomposition (its EVDmethod) transforms along all three axes, solves in the transformed space, and transforms back. Its Thomas routine (EVD_Thomas) transforms along only two axes and solves the third as a tridiagonal system with the Thomas algorithm, which saves one of the three transforms. The original solves the temperature and the three velocity components with the Thomas routine and the pressure correction and the electric potential with the full eigendecomposition. This field is solved with the Thomas routine in the original, so the default here is on.
+
+Both ways solve the same equation exactly, so they give the same answer to rounding error. They differ in which axis carries the tridiagonal solve: the original's Thomas routine solves along x and transforms along y and z, and this program, whose arrays lie differently on the GPU, solves along y and transforms along x and z. Thomas is faster; the full eigendecomposition is slower but transforms every axis alike. The pressure and the electric potential are determined only up to a constant, and the Thomas route chooses a different constant than the eigendecomposition route; the velocity and temperature fields do not depend on that constant, but a Pres.dat or Potential.dat file written with the other setting will differ by a uniform offset.
+
+<a id="section-gpu.velocity_z"></a>
+## GPU: z velocity (`gpu.velocity_z`)
+
+Where the z component of the velocity is solved.
+
+### `gpu.velocity_z.gpu_index_that_holds_and_solves_this_field`
+
+**The GPU that stores the z velocity and solves its equation, numbered as nvidia-smi numbers them.**
+
+- Type: whole number, at least 0
+- Default: `1`
+- Earlier names, still accepted: `device`
+- Fortran: None. The original ran on the CPU.
+
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default split puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1, which balances the work when two GPUs are present; a run that asks for a GPU the machine lacks stops with an error before it starts.
+
+### `gpu.velocity_z.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
+
+**Solve the z velocity's Helmholtz equation with the Thomas algorithm along y.**
+
+- Type: true or false
+- Default: `true`
+- Earlier names, still accepted: `use_thomas_algorithm`
+- Fortran: The `EVD_Thomas (VMzNew ...` call in time_step_Q2D.f90, which uses EVD_Thomas3D_dgemm_OMP_v2_time.f90
+
+The original has two ways to solve these equations. The full eigendecomposition (its EVDmethod) transforms along all three axes, solves in the transformed space, and transforms back. Its Thomas routine (EVD_Thomas) transforms along only two axes and solves the third as a tridiagonal system with the Thomas algorithm, which saves one of the three transforms. The original solves the temperature and the three velocity components with the Thomas routine and the pressure correction and the electric potential with the full eigendecomposition. This field is solved with the Thomas routine in the original, so the default here is on.
+
+Both ways solve the same equation exactly, so they give the same answer to rounding error. They differ in which axis carries the tridiagonal solve: the original's Thomas routine solves along x and transforms along y and z, and this program, whose arrays lie differently on the GPU, solves along y and transforms along x and z. Thomas is faster; the full eigendecomposition is slower but transforms every axis alike. The pressure and the electric potential are determined only up to a constant, and the Thomas route chooses a different constant than the eigendecomposition route; the velocity and temperature fields do not depend on that constant, but a Pres.dat or Potential.dat file written with the other setting will differ by a uniform offset.
+
+<a id="section-gpu.pressure"></a>
+## GPU: pressure (`gpu.pressure`)
+
+Where the pressure correction is solved.
+
+### `gpu.pressure.gpu_index_that_holds_and_solves_this_field`
+
+**The GPU that stores the pressure and solves its equation, numbered as nvidia-smi numbers them.**
+
+- Type: whole number, at least 0
+- Default: `0`
+- Earlier names, still accepted: `device`
+- Fortran: None. The original ran on the CPU.
+
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default split puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1, which balances the work when two GPUs are present; a run that asks for a GPU the machine lacks stops with an error before it starts.
+
+### `gpu.pressure.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
+
+**Solve the pressure's Poisson equation with the Thomas algorithm along y.**
+
+- Type: true or false
+- Default: `false`
+- Earlier names, still accepted: `use_thomas_algorithm`
+- Fortran: The `EVDmethod (Dprs ...` call in time_step_Q2D.f90, with the `EVD_Thomas (Dprs ...` call beside it commented out
+
+The original has two ways to solve these equations. The full eigendecomposition (its EVDmethod) transforms along all three axes, solves in the transformed space, and transforms back. Its Thomas routine (EVD_Thomas) transforms along only two axes and solves the third as a tridiagonal system with the Thomas algorithm, which saves one of the three transforms. The original solves the temperature and the three velocity components with the Thomas routine and the pressure correction and the electric potential with the full eigendecomposition. This field is solved with the full eigendecomposition in the original, so the default here is off.
+
+Both ways solve the same equation exactly, so they give the same answer to rounding error. They differ in which axis carries the tridiagonal solve: the original's Thomas routine solves along x and transforms along y and z, and this program, whose arrays lie differently on the GPU, solves along y and transforms along x and z. Thomas is faster; the full eigendecomposition is slower but transforms every axis alike. The pressure and the electric potential are determined only up to a constant, and the Thomas route chooses a different constant than the eigendecomposition route; the velocity and temperature fields do not depend on that constant, but a Pres.dat or Potential.dat file written with the other setting will differ by a uniform offset.
+
+<a id="section-gpu.electric_potential"></a>
+## GPU: electric potential (`gpu.electric_potential`)
+
+Where the electric potential is solved.
+
+### `gpu.electric_potential.gpu_index_that_holds_and_solves_this_field`
+
+**The GPU that stores the electric potential and solves its equation, numbered as nvidia-smi numbers them.**
+
+- Type: whole number, at least 0
+- Default: `1`
+- Earlier names, still accepted: `device`
+- Fortran: None. The original ran on the CPU.
+
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default split puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1, which balances the work when two GPUs are present; a run that asks for a GPU the machine lacks stops with an error before it starts.
+
+### `gpu.electric_potential.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
+
+**Solve the electric potential's Poisson equation with the Thomas algorithm along y.**
+
+- Type: true or false
+- Default: `false`
+- Earlier names, still accepted: `use_thomas_algorithm`
+- Fortran: The `EVDmethod (Potential ...` call in Get_Potential of EM_forcing.f90, with the `EVD_Thomas (Potential ...` call beside it commented out
+
+The original has two ways to solve these equations. The full eigendecomposition (its EVDmethod) transforms along all three axes, solves in the transformed space, and transforms back. Its Thomas routine (EVD_Thomas) transforms along only two axes and solves the third as a tridiagonal system with the Thomas algorithm, which saves one of the three transforms. The original solves the temperature and the three velocity components with the Thomas routine and the pressure correction and the electric potential with the full eigendecomposition. This field is solved with the full eigendecomposition in the original, so the default here is off.
+
+Both ways solve the same equation exactly, so they give the same answer to rounding error. They differ in which axis carries the tridiagonal solve: the original's Thomas routine solves along x and transforms along y and z, and this program, whose arrays lie differently on the GPU, solves along y and transforms along x and z. Thomas is faster; the full eigendecomposition is slower but transforms every axis alike. The pressure and the electric potential are determined only up to a constant, and the Thomas route chooses a different constant than the eigendecomposition route; the velocity and temperature fields do not depend on that constant, but a Pres.dat or Potential.dat file written with the other setting will differ by a uniform offset.

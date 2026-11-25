@@ -1,0 +1,1324 @@
+/**
+ * @file test_config_schema.cpp
+ * @brief GoogleTest suite for the table of settings (SimulationConfigSchema) that is the JSON file's whole documentation,
+ * and for the command-line requests that print it.
+ *
+ * The person who runs the solver edits the JSON file and nothing else, so what the file's documentation
+ * says must be true of the program. These tests check that every setting is documented; that the defaults
+ * the documentation shows are the defaults the program has; that each setting changes its own member of
+ * SimulationConfig and no other; that the generated example file loads and shows every setting; that the
+ * loader refuses what it cannot use, and says so in terms of the file; that the cross-setting rules
+ * name the settings they are about; and that each command-line request prints what the table says.
+ */
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "ConfigCommands.h"
+#include "MarkdownTables.h"
+#include "SimulationConfigSchema.h"
+
+using config_schema::Setting;
+using config_schema::ValueKind;
+using nlohmann::json;
+
+namespace {
+
+/// @return Whether `text` contains `part`.
+bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+/**
+ * @param text Documentation text as printed: wrapped to a width, indented, and perhaps after the // of a comment.
+ * @return `text` with every // removed and each run of white space replaced by one space, so that the printed form of a
+ * sentence compares equal to the sentence however it was wrapped.
+ */
+std::string flattened(const std::string& text) {
+    std::string withoutMarks;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '/') {
+            ++i;
+            continue;
+        }
+        withoutMarks += text[i];
+    }
+    std::string flat;
+    bool spacePending = false;
+    for (unsigned char c : withoutMarks) {
+        if (std::isspace(c)) {
+            spacePending = !flat.empty();
+            continue;
+        }
+        if (spacePending) flat += ' ';
+        spacePending = false;
+        flat += (char)c;
+    }
+    return flat;
+}
+
+/// @return Whether `printed` holds `sentence`, ignoring how either is wrapped.
+bool printsSentence(const std::string& printed, const std::string& sentence) { return contains(flattened(printed), flattened(sentence)); }
+
+/// @return A document that gives every setting its example value, built from the table.
+json fullDocument() {
+    json root = json::object();
+    for (const Setting& setting : config_schema::allSettings()) {
+        json* node = &root;
+        std::stringstream path(setting.section);
+        std::string part;
+        while (std::getline(path, part, '.')) node = &(*node)[part];
+        (*node)[setting.name] = setting.exampleValue;
+    }
+    return root;
+}
+
+/// @return The full document with a restart file named and the averages switched on, so that no switch of the restart or output sections is refused for lack of what it needs.
+json documentWithWhatTheSwitchesNeed() {
+    json document = fullDocument();
+    document["restart"]["resume_from_this_restart_file"] = "some_restart_file.cfdc";
+    document["time_averaging"]["accumulate_time_averages_and_fourier_modes"] = true;
+    return document;
+}
+
+/// @return The configuration that `document` gives.
+SimulationConfig load(const json& document) { return config_schema::loadConfig(document.dump(), "the test").config; }
+
+/// @return What loading `document` says is wrong with it, or an empty string if it loads.
+std::string problemsOf(const json& document) {
+    try {
+        load(document);
+    } catch (const std::runtime_error& error) {
+        return error.what();
+    }
+    return "";
+}
+
+/// @return `document` with the setting called `name` in the dotted `section` set to `value`.
+json with(json document, const std::string& section, const std::string& name, const json& value) {
+    json* node = &document;
+    std::stringstream path(section);
+    std::string part;
+    while (std::getline(path, part, '.')) node = &(*node)[part];
+    (*node)[name] = value;
+    return document;
+}
+
+/// @return `document` without the setting called `name` in the dotted `section`.
+json without(json document, const std::string& section, const std::string& name) {
+    json* node = &document;
+    std::stringstream path(section);
+    std::string part;
+    while (std::getline(path, part, '.')) node = &(*node)[part];
+    node->erase(name);
+    return document;
+}
+
+/// @return `document` with the section at the dotted path `from` moved to the dotted path `to`.
+json withSectionMoved(json document, const std::string& from, const std::string& to) {
+    const auto parentOf = [&document](const std::string& path, bool create) -> json* {
+        json* node = &document;
+        std::stringstream parts(path);
+        std::string part, next;
+        std::getline(parts, part, '.');
+        while (std::getline(parts, next, '.')) {
+            if (!create && !node->contains(part)) return nullptr;
+            node = &(*node)[part];
+            part = next;
+        }
+        return node;
+    };
+    const auto lastPart = [](const std::string& path) { return path.substr(path.find_last_of('.') == std::string::npos ? 0 : path.find_last_of('.') + 1); };
+    json* source = parentOf(from, false);
+    EXPECT_NE(source, nullptr) << from;
+    if (!source) return document;
+    const json moved = (*source)[lastPart(from)];
+    source->erase(lastPart(from));
+    (*parentOf(to, true))[lastPart(to)] = moved;
+    return document;
+}
+
+/// @return A value for the setting that is legal and differs from `current`.
+json alternativeValue(const Setting& setting, const json& current) {
+    switch (setting.kind) {
+        case ValueKind::WholeNumber: {
+            const int base = current.is_null() ? 3 : current.get<int>();
+            for (int candidate : {base + 1, base - 1, base + 7, base * 2, 2, 5})
+                if (candidate != base && setting.range.contains(candidate)) return json(candidate);
+            break;
+        }
+        case ValueKind::RealNumber: {
+            const double base = current.is_null() ? 0.0 : current.get<double>();
+            for (double candidate : {base + 0.25, base - 0.25, base * 2.0 + 0.5, 0.375, 3.5})
+                if (candidate != base && setting.range.contains(candidate)) return json(candidate);
+            break;
+        }
+        case ValueKind::Switch: return json(current.is_null() ? true : !current.get<bool>());
+        case ValueKind::Text: return json(current.is_null() ? std::string("alternative") : current.get<std::string>() + "_alternative");
+        case ValueKind::RealNumberList: return current == json::array({1.5, 2.5}) ? json::array({3.5}) : json::array({1.5, 2.5});
+        case ValueKind::Choice:
+            for (const config_schema::ChoiceOption& option : setting.choices)
+                if (json(option.name) != current) return json(option.name);
+            break;
+    }
+    ADD_FAILURE() << setting.path() << " has no alternative value to try";
+    return current;
+}
+
+/// @brief What a command-line request printed and returned.
+struct CommandResult {
+    int status = 0;  ///< The status runConfigCommand returned.
+    std::string out; ///< What it wrote to standard output.
+    std::string err; ///< What it wrote to standard error.
+};
+
+/// @return What `cfdSolver` prints and returns when started with `arguments` (the program's own name is added).
+CommandResult runCommand(std::vector<std::string> arguments) {
+    arguments.insert(arguments.begin(), "cfdSolver");
+    std::vector<char*> argv;
+    for (std::string& argument : arguments) argv.push_back(argument.data());
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    CommandResult result;
+    result.status = config_schema::runConfigCommand((int)argv.size(), argv.data());
+    result.out = testing::internal::GetCapturedStdout();
+    result.err = testing::internal::GetCapturedStderr();
+    return result;
+}
+
+/// @brief A file in the temporary directory that is removed when the object goes.
+class TemporaryFile {
+public:
+    /// @param name The file's name inside the temporary directory.
+    /// @param text What the file holds.
+    TemporaryFile(const std::string& name, const std::string& text) : path_(testing::TempDir() + name) {
+        std::ofstream file(path_, std::ios::binary);
+        file << text;
+    }
+    ~TemporaryFile() { std::remove(path_.c_str()); }
+    TemporaryFile(const TemporaryFile&) = delete;
+    TemporaryFile& operator=(const TemporaryFile&) = delete;
+
+    /// @return The file's path.
+    const std::string& path() const { return path_; }
+
+private:
+    std::string path_;
+};
+
+} // namespace
+
+// ------------------------------------------------------------------------------------------------------------------
+// The table itself
+// ------------------------------------------------------------------------------------------------------------------
+
+TEST(ConfigSchemaTest, EverySettingIsDocumentedInFullSentences) {
+    for (const Setting& setting : config_schema::allSettings()) {
+        SCOPED_TRACE(setting.path());
+        ASSERT_FALSE(setting.summary.empty());
+        EXPECT_EQ(setting.summary.back(), '.') << "a summary is a sentence: " << setting.summary;
+        EXPECT_GT(setting.details.size(), 40u) << "every setting explains itself beyond its summary";
+        EXPECT_FALSE(setting.exampleValue.is_discarded());
+        const config_schema::SectionInfo* section = config_schema::findSection(setting.section);
+        ASSERT_NE(section, nullptr) << "the section of the setting must be documented";
+        EXPECT_FALSE(section->title.empty());
+        EXPECT_FALSE(section->description.empty());
+    }
+}
+
+TEST(ConfigSchemaTest, EverySettingSaysWhichFortranVariableItReplacesOrThatItIsNew) {
+    for (const Setting& setting : config_schema::allSettings()) {
+        SCOPED_TRACE(setting.path());
+        EXPECT_FALSE(setting.fortranOrigin.empty()) << "a setting that replaces a Fortran variable names it; a new one says \"None\"";
+    }
+}
+
+TEST(ConfigSchemaTest, EveryChoiceOptionSaysWhatChoosingItDoes) {
+    for (const Setting& setting : config_schema::allSettings()) {
+        if (setting.kind != ValueKind::Choice) continue;
+        SCOPED_TRACE(setting.path());
+        EXPECT_GE(setting.choices.size(), 2u);
+        for (const config_schema::ChoiceOption& option : setting.choices) {
+            EXPECT_FALSE(option.name.empty());
+            EXPECT_GT(option.meaning.size(), 10u) << option.name;
+        }
+    }
+}
+
+/// @return Whether the setting is one of the six wall settings of a section, whose earlier names (one per axis) are shared by the axis's two walls.
+bool isWallSetting(const Setting& setting) {
+    return setting.name.size() == 11 && setting.name.rfind("boundary_", 0) == 0;
+}
+
+TEST(ConfigSchemaTest, SettingsHaveLongLowerCaseNamesAndNoTwoShareAName) {
+    std::set<std::string> seen;
+    for (const Setting& setting : config_schema::allSettings()) {
+        SCOPED_TRACE(setting.path());
+        EXPECT_GE(setting.name.size(), 4u) << "names are long enough to be understood without the manual";
+        EXPECT_TRUE(std::all_of(setting.name.begin(), setting.name.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; }))
+            << "names are lower case words joined by underscores";
+        EXPECT_TRUE(setting.name[0] >= 'a' && setting.name[0] <= 'z');
+        EXPECT_TRUE(seen.insert(setting.path()).second) << "two settings share this path";
+        for (const std::string& earlier : setting.earlierNames) {
+            if (isWallSetting(setting)) continue;
+            EXPECT_TRUE(seen.insert(setting.section + "." + earlier).second) << "earlier name " << earlier << " is also in use";
+        }
+    }
+}
+
+TEST(ConfigSchemaTest, EverySettingCanBeFoundByItsNameAndByEachEarlierName) {
+    for (const Setting& setting : config_schema::allSettings()) {
+        EXPECT_EQ(config_schema::findSetting(setting.section, setting.name), &setting) << setting.path();
+        for (const std::string& earlier : setting.earlierNames) {
+            if (isWallSetting(setting)) continue;
+            EXPECT_EQ(config_schema::findSetting(setting.section, earlier), &setting) << setting.path() << " as " << earlier;
+        }
+        const config_schema::SectionInfo* section = config_schema::findSection(setting.section);
+        ASSERT_NE(section, nullptr);
+        for (const std::string& earlierSection : section->earlierPaths)
+            EXPECT_EQ(config_schema::findSetting(earlierSection, setting.name), &setting) << setting.path() << " under " << earlierSection;
+    }
+    for (const config_schema::SectionInfo& section : config_schema::allSections()) {
+        EXPECT_EQ(config_schema::findSection(section.path), &section) << section.path;
+        for (const std::string& earlier : section.earlierPaths) EXPECT_EQ(config_schema::findSection(earlier), &section) << earlier;
+    }
+    EXPECT_EQ(config_schema::findSetting("grid", "no_such_setting"), nullptr);
+    EXPECT_EQ(config_schema::findSetting("no_such_section", "grid_size"), nullptr);
+    EXPECT_EQ(config_schema::findSection("no_such_section"), nullptr);
+}
+
+TEST(ConfigSchemaTest, EverySectionHoldsSettingsOrSubsectionsAndItsParentIsListedBeforeIt) {
+    std::set<std::string> listed;
+    for (const config_schema::SectionInfo& section : config_schema::allSections()) {
+        SCOPED_TRACE(section.path);
+        const size_t dot = section.path.find_last_of('.');
+        if (dot != std::string::npos) EXPECT_TRUE(listed.count(section.path.substr(0, dot))) << "a subsection follows its parent";
+        listed.insert(section.path);
+        bool holdsSomething = false;
+        for (const Setting& setting : config_schema::allSettings()) holdsSomething = holdsSomething || setting.section == section.path;
+        for (const config_schema::SectionInfo& other : config_schema::allSections())
+            holdsSomething = holdsSomething || other.path.compare(0, section.path.size() + 1, section.path + ".") == 0;
+        EXPECT_TRUE(holdsSomething) << "an empty section would show an empty heading";
+    }
+}
+
+TEST(ConfigSchemaTest, TheDefaultsTheDocumentationShowsAreTheDefaultsOfTheConfiguration) {
+    const SimulationConfig defaults;
+    const std::string manual = config_schema::renderReferenceMarkdown();
+    for (const Setting& setting : config_schema::allSettings()) {
+        if (setting.isRequired) continue;
+        const json value = setting.valueOf(defaults);
+        if (setting.exampleValue != value)
+            EXPECT_FALSE(setting.exampleReason.empty()) << setting.path() << " shows " << setting.exampleValue.dump() << " but the program defaults to "
+                                                        << value.dump() << ", and the example file would not say why";
+        EXPECT_TRUE(contains(config_schema::renderSettingHelp(setting), "Default:     " + (value.is_null() ? std::string("null (not set)") : value.dump())))
+            << setting.path();
+    }
+    EXPECT_TRUE(contains(manual, "- Default: none, required"));
+}
+
+TEST(ConfigSchemaTest, ARequiredSettingHasNoDefaultAndSaysSoInItsHelp) {
+    bool anyRequired = false;
+    for (const Setting& setting : config_schema::allSettings()) {
+        if (!setting.isRequired) continue;
+        anyRequired = true;
+        EXPECT_TRUE(contains(config_schema::renderSettingHelp(setting), "Default:     none: the file must give it")) << setting.path();
+        EXPECT_FALSE(setting.mayBeNull) << setting.path() << ": a required setting that could be null would be missing in all but name";
+    }
+    EXPECT_TRUE(anyRequired);
+}
+
+TEST(ConfigSchemaTest, EachSettingChangesItsOwnMemberAndNoOther) {
+    const SimulationConfig base = load(fullDocument());
+    const std::vector<Setting>& settings = config_schema::allSettings();
+    std::vector<json> before;
+    for (const Setting& setting : settings) before.push_back(setting.valueOf(base));
+
+    for (const Setting& changed : settings) {
+        SCOPED_TRACE(changed.path());
+        const json wanted = alternativeValue(changed, changed.valueOf(base));
+        SimulationConfig copy = base;
+        changed.assign(copy, wanted);
+        for (size_t i = 0; i < settings.size(); ++i) {
+            if (&settings[i] == &changed) EXPECT_EQ(settings[i].valueOf(copy), wanted) << "the setting must read back what was assigned";
+            else EXPECT_EQ(settings[i].valueOf(copy), before[i]) << "assigning " << changed.path() << " also changed " << settings[i].path();
+        }
+    }
+}
+
+TEST(ConfigSchemaTest, AnOptionalSettingGivenNullIsNotSetAndReadsBackAsNull) {
+    bool anyOptional = false;
+    for (const Setting& setting : config_schema::allSettings()) {
+        if (!setting.mayBeNull) continue;
+        anyOptional = true;
+        SCOPED_TRACE(setting.path());
+        SimulationConfig config = load(fullDocument());
+        setting.assign(config, alternativeValue(setting, json(nullptr)));
+        EXPECT_FALSE(setting.valueOf(config).is_null());
+        setting.assign(config, json(nullptr));
+        EXPECT_TRUE(setting.valueOf(config).is_null());
+    }
+    EXPECT_TRUE(anyOptional);
+}
+
+TEST(ConfigSchemaTest, EverySettingGivenInTheFileReachesTheConfigurationThroughTheLoader) {
+    const SimulationConfig base = load(documentWithWhatTheSwitchesNeed());
+    for (const Setting& setting : config_schema::allSettings()) {
+        SCOPED_TRACE(setting.path());
+        const json wanted = alternativeValue(setting, setting.valueOf(base));
+        const config_schema::LoadedConfig loaded =
+            config_schema::loadConfig(with(documentWithWhatTheSwitchesNeed(), setting.section, setting.name, wanted).dump(), "the test");
+        EXPECT_EQ(setting.valueOf(loaded.config), wanted);
+        EXPECT_TRUE(loaded.settingsGivenByFile.count(setting.path()));
+        for (const std::string& earlier : setting.earlierNames) {
+            if (isWallSetting(setting)) continue;
+            const config_schema::LoadedConfig byEarlierName = config_schema::loadConfig(
+                with(without(documentWithWhatTheSwitchesNeed(), setting.section, setting.name), setting.section, earlier, wanted).dump(), "the test");
+            EXPECT_EQ(setting.valueOf(byEarlierName.config), wanted) << "earlier name " << earlier;
+            EXPECT_TRUE(byEarlierName.settingsGivenByFile.count(setting.path())) << "the earlier name " << earlier << " is reported under the current one";
+        }
+    }
+}
+
+TEST(ConfigSchemaTest, EverySectionIsAlsoReadUnderEachEarlierPath) {
+    const json canonical = documentWithWhatTheSwitchesNeed();
+    const SimulationConfig expected = load(canonical);
+    for (const config_schema::SectionInfo& section : config_schema::allSections()) {
+        for (const std::string& earlier : section.earlierPaths) {
+            SCOPED_TRACE(section.path + " as " + earlier);
+            const SimulationConfig moved = load(withSectionMoved(canonical, section.path, earlier));
+            for (const Setting& setting : config_schema::allSettings())
+                EXPECT_EQ(setting.valueOf(moved), setting.valueOf(expected)) << setting.path();
+        }
+    }
+}
+
+TEST(ConfigSchemaTest, ChoicesAreCaseInsensitiveAndAcceptTheSpellingsEarlierFilesUsed) {
+    bool anySpelling = false;
+    for (const Setting& setting : config_schema::allSettings()) {
+        if (setting.kind != ValueKind::Choice) continue;
+        for (const config_schema::ChoiceOption& option : setting.choices) {
+            SCOPED_TRACE(setting.path() + " = " + option.name);
+            std::string upper = option.name;
+            std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char c) { return (char)std::toupper(c); });
+            std::vector<std::string> spellings = {option.name, upper};
+            for (const std::string& other : option.otherSpellings) spellings.push_back(other);
+            anySpelling = anySpelling || !option.otherSpellings.empty();
+            for (const std::string& spelling : spellings) {
+                const config_schema::LoadedConfig loaded =
+                    config_schema::loadConfig(with(documentWithWhatTheSwitchesNeed(), setting.section, setting.name, spelling).dump(), "the test");
+                EXPECT_EQ(setting.valueOf(loaded.config), json(option.name)) << "spelled \"" << spelling << "\"";
+            }
+        }
+    }
+    EXPECT_TRUE(anySpelling);
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// The documents made from the table
+// ------------------------------------------------------------------------------------------------------------------
+
+TEST(ConfigSchemaTest, TheGeneratedExampleFileLoadsGivesEverySettingAndShowsTheDocumentedValues) {
+    const std::string example = config_schema::renderExampleConfig();
+    const config_schema::LoadedConfig loaded = config_schema::loadConfig(example, "the example");
+    for (const Setting& setting : config_schema::allSettings()) {
+        SCOPED_TRACE(setting.path());
+        EXPECT_TRUE(loaded.settingsGivenByFile.count(setting.path())) << "the example leaves this setting out";
+        EXPECT_EQ(setting.valueOf(loaded.config), setting.exampleValue);
+        EXPECT_TRUE(contains(example, "\"" + setting.name + "\": " + setting.exampleValue.dump())) << "the example shows the value on one line";
+        EXPECT_TRUE(printsSentence(example, setting.summary)) << "the example explains the setting above it";
+        if (!setting.fortranOrigin.empty()) EXPECT_TRUE(printsSentence(example, "Fortran: " + setting.fortranOrigin));
+        if (setting.isRequired) EXPECT_TRUE(printsSentence(example, "REQUIRED."));
+        for (const config_schema::ChoiceOption& option : setting.choices) EXPECT_TRUE(printsSentence(example, option.meaning)) << option.name;
+    }
+    for (const config_schema::SectionInfo& section : config_schema::allSections()) {
+        EXPECT_TRUE(printsSentence(example, section.title)) << section.path;
+        EXPECT_TRUE(printsSentence(example, section.description)) << section.path;
+    }
+}
+
+TEST(ConfigSchemaTest, TheExampleFileStatesWhatEachBoundedOrChosenSettingAllows) {
+    const std::string example = config_schema::renderExampleConfig();
+    EXPECT_TRUE(printsSentence(example, "Allowed: whole number, at least 2.")) << "the grid intervals";
+    EXPECT_TRUE(printsSentence(example, "Allowed: number, greater than 0.")) << "the Grashof number";
+    EXPECT_TRUE(printsSentence(example, "Allowed: one of \"dirichlet\", \"neumann\".")) << "the boundary conditions";
+    EXPECT_TRUE(printsSentence(example, "Allowed: one of \"detect_from_the_file_itself\", \"this_programs_checkpoint\", \"original_fortran_conv_ddd\"."))
+        << "the restart file format";
+    size_t allowedLines = 0;
+    for (size_t at = example.find("Allowed: "); at != std::string::npos; at = example.find("Allowed: ", at + 1)) ++allowedLines;
+    size_t expected = 0;
+    for (const Setting& setting : config_schema::allSettings()) expected += (!setting.range.describe().empty() || setting.kind == ValueKind::Choice) ? 1 : 0;
+    EXPECT_EQ(allowedLines, expected) << "every setting with a range or a list of choices says what it allows, and no other does";
+}
+
+TEST(ConfigSchemaTest, TheExampleFileCanBeStrippedOfItsCommentsAndStillLoadsTheSame) {
+    std::string stripped;
+    std::istringstream lines(config_schema::renderExampleConfig());
+    std::string line;
+    while (std::getline(lines, line)) {
+        const size_t first = line.find_first_not_of(' ');
+        if (first != std::string::npos && line.compare(first, 2, "//") == 0) continue;
+        stripped += line + "\n";
+    }
+    const json parsed = json::parse(stripped);
+    EXPECT_EQ(parsed, fullDocument()) << "what the comments sit among is the same document as the one built from the table";
+}
+
+TEST(ConfigSchemaTest, TheManualTheListAndTheHelpMentionEverySettingAndWhatItReplaces) {
+    const std::string manual = config_schema::renderReferenceMarkdown();
+    const std::string list = config_schema::renderSettingList();
+    for (const Setting& setting : config_schema::allSettings()) {
+        SCOPED_TRACE(setting.path());
+        const std::string help = config_schema::renderSettingHelp(setting);
+        EXPECT_TRUE(contains(manual, "### `" + setting.path() + "`"));
+        EXPECT_TRUE(contains(list, "  " + setting.name));
+        EXPECT_TRUE(printsSentence(list, setting.summary));
+        EXPECT_TRUE(contains(help, setting.path() + "\n"));
+        for (const std::string& printed : {help, manual}) {
+            EXPECT_TRUE(printsSentence(printed, setting.summary));
+            EXPECT_TRUE(printsSentence(printed, setting.details)) << "the whole story is printed, not a part";
+            if (!setting.fortranOrigin.empty()) EXPECT_TRUE(printsSentence(printed, "Fortran: " + setting.fortranOrigin));
+            if (!setting.cost.empty()) EXPECT_TRUE(printsSentence(printed, "Cost: " + setting.cost));
+            for (const std::string& earlier : setting.earlierNames) EXPECT_TRUE(contains(printed, earlier)) << "the earlier name " << earlier;
+            for (const config_schema::ChoiceOption& option : setting.choices) {
+                EXPECT_TRUE(printsSentence(printed, option.meaning)) << option.name;
+                for (const std::string& other : option.otherSpellings) EXPECT_TRUE(contains(printed, "\"" + other + "\"")) << option.name << " also spelt " << other;
+            }
+        }
+        if (setting.isRequired) EXPECT_TRUE(contains(list, setting.name + "   (required)"));
+        else EXPECT_FALSE(contains(list, setting.name + "   (required)"));
+    }
+    for (const config_schema::SectionInfo& section : config_schema::allSections()) {
+        EXPECT_TRUE(printsSentence(manual, section.description)) << section.path;
+        EXPECT_TRUE(contains(list, "[" + section.path + "]  " + section.title)) << section.path;
+        bool holdsSettings = false;
+        for (const Setting& setting : config_schema::allSettings()) holdsSettings = holdsSettings || setting.section == section.path;
+        if (!holdsSettings) EXPECT_TRUE(printsSentence(list, section.description)) << "a section that holds only subsections is explained in the list too: " << section.path;
+        EXPECT_TRUE(contains(manual, "- [" + section.title + "](#section-" + section.path + ") (`" + section.path + "`)\n")) << "the contents list of the manual: " << section.path;
+        EXPECT_TRUE(contains(manual, "<a id=\"section-" + section.path + "\"></a>\n## " + section.title + " (`" + section.path + "`)\n")) << "the heading of the manual: " << section.path;
+    }
+}
+
+TEST(ConfigSchemaTest, TheHelpStatesTheTypeAndRangeOfEachSettingInWords) {
+    const config_schema::Setting* intervals = config_schema::findSetting("grid", "grid_length_x");
+    ASSERT_NE(intervals, nullptr);
+    EXPECT_TRUE(contains(config_schema::renderSettingHelp(*intervals), "Type:        whole number, at least 2"));
+    const config_schema::Setting* boundary = config_schema::findSetting("temperature", "boundary_x1");
+    ASSERT_NE(boundary, nullptr);
+    EXPECT_TRUE(contains(config_schema::renderSettingHelp(*boundary), "Type:        one of \"dirichlet\", \"neumann\""));
+    const config_schema::Setting* restart = config_schema::findSetting("restart", "resume_from_this_restart_file");
+    ASSERT_NE(restart, nullptr);
+    EXPECT_TRUE(contains(config_schema::renderSettingHelp(*restart), "or null for \"not set\""));
+    EXPECT_TRUE(contains(config_schema::renderSettingHelp(*restart), "Default:     null (not set)"));
+    const config_schema::Setting* serieAndHistory = config_schema::findSetting("output", "write_serie_dat_and_history_dat");
+    ASSERT_NE(serieAndHistory, nullptr);
+    EXPECT_TRUE(contains(config_schema::renderSettingHelp(*serieAndHistory), "Type:        true or false"));
+}
+
+TEST(ConfigSchemaTest, SearchFindsSettingsByTheOriginalsVariableAndProgramNames) {
+    const std::string found = config_schema::renderSearch("Iprint");
+    EXPECT_TRUE(contains(found, "restart.write_checkpoint_every_this_many_time_steps")) << found;
+    EXPECT_TRUE(contains(found, "restart.resume_from_this_restart_file")) << found;
+    EXPECT_TRUE(contains(found, "numerics.print_every_n_steps")) << found;
+    EXPECT_EQ(config_schema::renderSearch("IPRINT"), found) << "the search ignores case";
+    EXPECT_TRUE(contains(config_schema::renderSearch("Mesh_Intrp"), "restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs"));
+    EXPECT_TRUE(contains(config_schema::renderSearch("run_conservation_checks"), "diagnostics.print_conservation_checks_to_terminal"))
+        << "a name an earlier file used finds the setting that now has it";
+}
+
+TEST(ConfigSchemaTest, SearchAlsoReadsTheOneLineSummaries) {
+    const std::string found = config_schema::renderSearch("helmholtz");
+    EXPECT_TRUE(contains(found, "gpu.temperature.use_thomas_algorithm_instead_of_eigendecomposition_along_y")) << found;
+    EXPECT_TRUE(contains(found, "gpu.velocity_x.use_thomas_algorithm_instead_of_eigendecomposition_along_y")) << found;
+    EXPECT_FALSE(contains(found, "gpu.pressure.use_thomas")) << "the pressure's equation is a Poisson equation";
+}
+
+TEST(ConfigSchemaTest, SearchSaysSoWhenNothingMatchesAndSuggestsNearbyNames) {
+    const std::string nothing = config_schema::renderSearch("qqqqzzzz");
+    EXPECT_TRUE(contains(nothing, "No setting mentions \"qqqqzzzz\".")) << nothing;
+    EXPECT_FALSE(contains(nothing, "Closest names"));
+    EXPECT_TRUE(contains(nothing, "--list-settings"));
+    const std::string typo = config_schema::renderSearch("tiem_step_size");
+    EXPECT_TRUE(contains(typo, "No setting mentions \"tiem_step_size\".")) << typo;
+    EXPECT_TRUE(contains(typo, "Closest names: time_step_size")) << typo;
+}
+
+TEST(ConfigSchemaTest, TheResolvedSettingsSayWhereEachValueCameFrom) {
+    json minimal = fullDocument();
+    for (const char* section : {"initial_conditions", "mesh", "time_averaging", "diagnostics", "history_probe", "restart", "output", "gpu"}) minimal.erase(section);
+    const config_schema::LoadedConfig loaded = config_schema::loadConfig(minimal.dump(), "the test");
+    const std::string report = config_schema::renderResolvedSettings(loaded);
+    EXPECT_TRUE(contains(report, "\n[grid]\n  grid_length_x = 100   (from the file)\n")) << report;
+    EXPECT_TRUE(contains(report, "\n[restart]\n  resume_from_this_restart_file = null   (default)\n")) << report;
+    EXPECT_TRUE(contains(report, "  write_checkpoint_every_this_many_time_steps = 1000   (default)\n")) << report;
+    for (const Setting& setting : config_schema::allSettings()) {
+        EXPECT_TRUE(contains(report, "\n[" + setting.section + "]\n")) << setting.section << " has no heading in the report";
+        EXPECT_TRUE(contains(report, "  " + setting.name + " = ")) << setting.path() << " is missing from the report";
+    }
+}
+
+/**
+ * The original reads ItMax and never compares anything with it, so a run of the original has no step limit. The limit is therefore off
+ * unless the file turns it on, and giving the number alone, under its old name or its new one, must not end a run: a file that does
+ * that asks for what the original does. Files written for earlier versions of this program, which applied the number whenever it
+ * was given, have to say so with the switch.
+ */
+TEST(ConfigSchemaTest, TheStepLimitEndsARunOnlyWhenTheFileTurnsItOn) {
+    json document = fullDocument();
+    document["numerics"].erase("stop_run_when_maximum_number_of_time_steps_is_reached");
+    document["numerics"].erase("maximum_number_of_time_steps");
+
+    document["numerics"]["max_iterations"] = 7;
+    const SimulationConfig numberAlone = load(document);
+    EXPECT_EQ(numberAlone.maxIterations, 7);
+    EXPECT_FALSE(numberAlone.enforceMaxIterations) << "the number alone must not end a run, as ItMax does not end the original's";
+
+    document["numerics"]["stop_run_when_maximum_number_of_time_steps_is_reached"] = true;
+    const SimulationConfig switchedOn = load(document);
+    EXPECT_EQ(switchedOn.maxIterations, 7);
+    EXPECT_TRUE(switchedOn.enforceMaxIterations);
+
+    document["numerics"]["stop_run_when_maximum_number_of_time_steps_is_reached"] = false;
+    EXPECT_FALSE(load(document).enforceMaxIterations);
+
+    EXPECT_FALSE(SimulationConfig{}.enforceMaxIterations);
+    EXPECT_EQ(SimulationConfig{}.maxIterations, 9000) << "the ItMax of the Conv.dat the original ships with";
+    const Setting* limit = nullptr;
+    for (const Setting& setting : config_schema::allSettings())
+        if (setting.name == "stop_run_when_maximum_number_of_time_steps_is_reached") limit = &setting;
+    ASSERT_NE(limit, nullptr);
+    EXPECT_FALSE(limit->valueOf(SimulationConfig{}).get<bool>()) << "the documented default must be the program's";
+    EXPECT_FALSE(limit->exampleValue.get<bool>()) << "the example file must show the default";
+}
+
+TEST(ConfigSchemaTest, RangesKnowTheirLimitsAndDescribeThemInWords) {
+    config_schema::Range unbounded;
+    EXPECT_TRUE(unbounded.contains(-1e300));
+    EXPECT_TRUE(unbounded.contains(1e300));
+    EXPECT_EQ(unbounded.describe(), "");
+
+    config_schema::Range atLeast;
+    atLeast.lowest = 2.0;
+    EXPECT_TRUE(atLeast.contains(2.0));
+    EXPECT_FALSE(atLeast.contains(1.999));
+    EXPECT_EQ(atLeast.describe(), "at least 2");
+
+    config_schema::Range above;
+    above.lowest = 0.0;
+    above.lowestIsAllowed = false;
+    EXPECT_FALSE(above.contains(0.0));
+    EXPECT_TRUE(above.contains(1e-300));
+    EXPECT_EQ(above.describe(), "greater than 0");
+
+    config_schema::Range atMost;
+    atMost.highest = 5.0;
+    EXPECT_TRUE(atMost.contains(5.0));
+    EXPECT_FALSE(atMost.contains(5.001));
+    EXPECT_EQ(atMost.describe(), "at most 5");
+
+    config_schema::Range below;
+    below.highest = 5.0;
+    below.highestIsAllowed = false;
+    EXPECT_FALSE(below.contains(5.0));
+    EXPECT_EQ(below.describe(), "less than 5");
+
+    config_schema::Range between;
+    between.lowest = 1.0;
+    between.highest = 4.0;
+    between.highestIsAllowed = false;
+    EXPECT_TRUE(between.contains(1.0));
+    EXPECT_FALSE(between.contains(4.0));
+    EXPECT_EQ(between.describe(), "from 1 to 4 (not included)");
+}
+
+TEST(ConfigSchemaTest, WrapTextBreaksAtWordsIndentsEachLineAndKeepsParagraphsApart) {
+    EXPECT_EQ(config_schema::wrapText("aaa bbb ccc", 8, "> "), "> aaa\n> bbb\n> ccc\n");
+    EXPECT_EQ(config_schema::wrapText("aaa bbb ccc", 100, "> "), "> aaa bbb ccc\n");
+    EXPECT_EQ(config_schema::wrapText("one\n\ntwo", 80, "  "), "  one\n\n  two\n");
+    EXPECT_EQ(config_schema::wrapText("a   b\n c", 80, ""), "a b c\n") << "runs of white space are one space";
+    EXPECT_EQ(config_schema::wrapText("aa bb", 5, ""), "aa bb\n") << "a line that exactly fills the width is kept whole";
+    EXPECT_EQ(config_schema::wrapText("aa bb", 4, ""), "aa\nbb\n");
+    EXPECT_EQ(config_schema::wrapText("aa bb", 7, "> "), "> aa bb\n") << "the indent counts towards the width, and a line that just fits stays whole";
+    EXPECT_EQ(config_schema::wrapText("aa bb", 6, "> "), "> aa\n> bb\n");
+    EXPECT_EQ(config_schema::wrapText("", 80, "  "), "");
+    EXPECT_EQ(config_schema::wrapText("exceedinglylongword next", 10, ""), "exceedinglylongword\nnext\n") << "a word wider than the page is not broken";
+}
+
+TEST(ConfigSchemaTest, ClosestNamesSuggestsSimilarNamesAndNothingForUnrelatedOnes) {
+    const std::vector<std::string> names = {"time_step_size", "total_time_to_run", "maximum_number_of_time_steps"};
+    const std::vector<std::string> close = config_schema::closestNames("time_step_siz", names);
+    ASSERT_FALSE(close.empty());
+    EXPECT_EQ(close.front(), "time_step_size");
+    EXPECT_TRUE(config_schema::closestNames("zzzzqqqq", names).empty());
+    EXPECT_EQ(config_schema::closestNames("time", names), names) << "a word the names share finds them, in the order given";
+    EXPECT_EQ(config_schema::closestNames("TIME_STEP_SIZE", names).front(), "time_step_size") << "the case is ignored";
+    EXPECT_EQ(config_schema::closestNames("step_time_size", names).front(), "time_step_size") << "the same words in another order are close";
+    EXPECT_EQ(config_schema::closestNames("TIMESTEPSIZE", {"time_step_size"}), (std::vector<std::string>{"time_step_size"}))
+        << "the case is ignored in the spelling as well as in the words";
+    EXPECT_EQ(config_schema::closestNames("time", {"a_time", "b_time", "c_time", "d_time"}).size(), 3u) << "at most three are suggested";
+    EXPECT_EQ(config_schema::closestNames("time_step_size", {"time_step", "time_step_size"}), (std::vector<std::string>{"time_step_size", "time_step"}))
+        << "the best match comes first, whatever the order the names were given in";
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// What the loader refuses, and how it says so
+// ------------------------------------------------------------------------------------------------------------------
+
+TEST(ConfigSchemaTest, AMisspeltSettingIsRefusedWithTheNameItProbablyMeant) {
+    const std::string problems = problemsOf(with(without(fullDocument(), "grid", "grid_length_x"), "grid", "number_of_grid_interval_along_x", 10));
+    EXPECT_TRUE(contains(problems, "has 2 problems")) << problems;
+    EXPECT_TRUE(contains(problems, "\"grid.number_of_grid_interval_along_x\" is not a setting the program knows.")) << problems;
+    EXPECT_TRUE(contains(problems, "Did you mean \"grid_length_x\"")) << problems;
+    EXPECT_TRUE(contains(problems, "grid.grid_length_x is required but missing from the config file (earlier files called it \"number_of_grid_intervals_along_x\")")) << problems;
+    EXPECT_TRUE(contains(problems, "`cfdSolver --explain <setting name>`")) << "the message says where to read more";
+}
+
+TEST(ConfigSchemaTest, ASettingInTheWrongSectionAndAnUnknownSectionAreExplained) {
+    json document = fullDocument();
+    document["numerics"]["hartmann"] = 5;
+    document["phisics"] = json::object();
+    document["time_step_size"] = 0.5;
+    const std::string problems = problemsOf(document);
+    EXPECT_TRUE(contains(problems, "has 3 problems")) << problems;
+    EXPECT_TRUE(contains(problems, "A setting by that name belongs in the \"physics\" section")) << problems;
+    EXPECT_TRUE(contains(problems, "\"phisics\" is not a section the program knows. Did you mean \"physics\"")) << problems;
+    EXPECT_TRUE(contains(problems, "\"time_step_size\" sits at the top level of the file, where only sections belong.")) << problems;
+    EXPECT_TRUE(contains(problems, "\"time_step_size\" is a setting of the \"numerics\" section.")) << problems;
+    EXPECT_TRUE(contains(problems, "A note to yourself is fine if its name starts with an underscore.")) << problems;
+}
+
+TEST(ConfigSchemaTest, ValuesOfTheWrongTypeOrOutsideTheirRangeAreRefusedAndEveryProblemIsReportedTogether) {
+    json document = fullDocument();
+    document["grid"]["grid_length_x"] = 1;
+    document["grid"]["grid_length_y"] = 12.5;
+    document["physics"]["prandtl"] = "0.054";
+    document["numerics"]["print_every_n_steps"] = true;
+    document["output"]["output_directory"] = 7;
+    document["time_averaging"]["fourier_angular_frequencies"] = json::array({1.0, "two"});
+    document["temperature"]["boundary_x1"] = "neuman";
+    document["physics"]["grashof"] = nullptr;
+    const std::string problems = problemsOf(document);
+    EXPECT_TRUE(contains(problems, "has 8 problems")) << problems;
+    EXPECT_TRUE(contains(problems, "grid.grid_length_x must be at least 2, but the file gives 1.")) << problems;
+    EXPECT_TRUE(contains(problems, "grid.grid_length_y must be a whole number, but the file gives 12.5 (a number).")) << problems;
+    EXPECT_TRUE(contains(problems, "physics.prandtl must be a number, but the file gives \"0.054\" (text).")) << problems;
+    EXPECT_TRUE(contains(problems, "numerics.print_every_n_steps must be a whole number, but the file gives true (true or false).")) << problems;
+    EXPECT_TRUE(contains(problems, "output.output_directory must be text in quotes, but the file gives 7 (a number).")) << problems;
+    EXPECT_TRUE(contains(problems, "time_averaging.fourier_angular_frequencies must hold only numbers, but entry 2 is \"two\".")) << problems;
+    EXPECT_TRUE(contains(problems, "temperature.boundary_x1 = \"neuman\" is not valid; it must be one of \"dirichlet\", \"neumann\". Did you mean \"neumann\"")) << problems;
+    EXPECT_TRUE(contains(problems, "physics.grashof is null, which this setting does not accept")) << problems;
+}
+
+TEST(ConfigSchemaTest, AChoiceGivenANumberOrASwitchIsRefusedAndTheMessageListsTheNamesToUse) {
+    for (const json& wrong : {json(1), json(0), json(true), json(2.5), json::array({"dirichlet"}), json::object()}) {
+        SCOPED_TRACE(wrong.dump());
+        const std::string problems = problemsOf(with(fullDocument(), "temperature", "boundary_y1", wrong));
+        EXPECT_TRUE(contains(problems, "has 1 problem:")) << problems;
+        EXPECT_TRUE(contains(problems, "temperature.boundary_y1 must be one of \"dirichlet\", \"neumann\" (in quotes), but the file gives " + wrong.dump() + ".")) << problems;
+    }
+}
+
+TEST(ConfigSchemaTest, ASectionWrittenWhereASettingBelongsIsRefusedAsAValueOfTheWrongType) {
+    json document = fullDocument();
+    document["grid"]["grid_length_x"] = json::object({{"intervals", 10}});
+    document["physics"]["grashof"] = json::object();
+    document["output"]["output_directory"] = json::object({{"path", "."}});
+    const std::string problems = problemsOf(document);
+    EXPECT_TRUE(contains(problems, "has 3 problems")) << problems;
+    EXPECT_TRUE(contains(problems, "grid.grid_length_x must be a whole number, but the file gives {\"intervals\":10} (a section).")) << problems;
+    EXPECT_TRUE(contains(problems, "physics.grashof must be a number, but the file gives {} (a section).")) << problems;
+    EXPECT_TRUE(contains(problems, "output.output_directory must be text in quotes, but the file gives {\"path\":\".\"} (a section).")) << problems;
+    EXPECT_FALSE(contains(problems, "is not a section the program knows")) << "these are settings, not sections";
+}
+
+TEST(ConfigSchemaTest, ASwitchWrittenAsANumberOrAListWrittenAsOneNumberIsRefused) {
+    json document = fullDocument();
+    document["output"]["write_serie_dat_and_history_dat"] = 1;
+    document["time_averaging"]["fourier_angular_frequencies"] = 3.0;
+    document["grid"]["grid_length_z"] = 1e20;
+    const std::string problems = problemsOf(document);
+    EXPECT_TRUE(contains(problems, "has 3 problems")) << problems;
+    EXPECT_TRUE(contains(problems, "output.write_serie_dat_and_history_dat must be true or false (written without quotes, and not 0 or 1), but the file gives 1.")) << problems;
+    EXPECT_TRUE(contains(problems, "time_averaging.fourier_angular_frequencies must be a list of numbers such as [1.5, 2.5], but the file gives 3.0 (a number).")) << problems;
+    EXPECT_TRUE(contains(problems, "grid.grid_length_z is too large to be a whole-number setting")) << problems;
+}
+
+TEST(ConfigSchemaTest, AWholeNumberWrittenWithADecimalPointIsAccepted) {
+    const SimulationConfig config = load(with(fullDocument(), "grid", "grid_length_x", 64.0));
+    EXPECT_EQ(config.gridIntervals.x, 64);
+}
+
+TEST(ConfigSchemaTest, ANumberOutsideItsRangeNamesTheRangeInWords) {
+    EXPECT_TRUE(contains(problemsOf(with(fullDocument(), "physics", "grashof", 0.0)), "physics.grashof must be greater than 0, but the file gives 0."));
+    EXPECT_TRUE(contains(problemsOf(with(fullDocument(), "physics", "hartmann", -1.0)), "physics.hartmann must be at least 0, but the file gives -1."));
+    EXPECT_EQ(problemsOf(with(fullDocument(), "physics", "hartmann", 0.0)), "") << "a Hartmann number of zero is a legal problem: no magnetic field";
+}
+
+TEST(ConfigSchemaTest, AMissingRequiredSettingIsNamedAndAWholeMissingSectionIsOneProblem) {
+    json document = fullDocument();
+    document.erase("physics");
+    document["grid"].erase("grid_length_z");
+    const std::string problems = problemsOf(document);
+    EXPECT_TRUE(contains(problems, "has 2 problems")) << problems;
+    EXPECT_TRUE(contains(problems, "config is missing the required \"physics\" section, which must give: ")) << problems;
+    EXPECT_TRUE(contains(problems, "grid.grid_length_z is required but missing from the config file")) << problems;
+}
+
+TEST(ConfigSchemaTest, EveryRequiredSettingIsReportedWhenTheFileIsEmpty) {
+    const std::string problems = problemsOf(json::object());
+    EXPECT_TRUE(contains(problems, "config is missing the required \"grid\" section")) << problems;
+    EXPECT_TRUE(contains(problems, "config is missing the required \"physics\" section")) << problems;
+    EXPECT_TRUE(contains(problems, "config is missing the required \"numerics\" section")) << problems;
+    EXPECT_TRUE(contains(problems, "config is missing the required \"temperature\" section")) << problems;
+    EXPECT_TRUE(contains(problems, "config is missing the required \"electric_potential\" section")) << problems;
+    for (const Setting& setting : config_schema::allSettings())
+        if (setting.isRequired) EXPECT_TRUE(contains(problems, setting.name)) << setting.path();
+    EXPECT_FALSE(contains(problems, "restart")) << "nothing optional is demanded";
+}
+
+TEST(ConfigSchemaTest, TheSameSettingGivenByItsNameAndByAnEarlierNameIsRefused) {
+    json document = fullDocument();
+    document["grid"]["Nx"] = 12;
+    const std::string problems = problemsOf(document);
+    EXPECT_TRUE(contains(problems, "has 1 problem:")) << problems;
+    EXPECT_TRUE(contains(problems, "are the same setting, grid.grid_length_x, given twice.")) << problems;
+}
+
+TEST(ConfigSchemaTest, AnEarlierNameIsAcceptedAndTheProblemNamesTheCurrentOne) {
+    const std::string problems = problemsOf(with(without(fullDocument(), "grid", "grid_length_x"), "grid", "Nx", 1));
+    EXPECT_TRUE(contains(problems, "grid.Nx (now named grid.grid_length_x) must be at least 2, but the file gives 1.")) << problems;
+}
+
+TEST(ConfigSchemaTest, CommentsAreAllowedAndSoAreNotesWhoseNamesBeginWithAnUnderscore) {
+    std::string noted = "// a comment\n" + fullDocument().dump(2);
+    noted.insert(noted.find('{') + 1, "\n \"_note_to_myself\": \"this entry is ignored\", /* and so is this comment */");
+    EXPECT_NO_THROW(config_schema::loadConfig(noted, "the test"));
+    json document = fullDocument();
+    document["grid"]["_why_this_grid"] = "chosen to match the Fortran run";
+    document["_notes"] = json::object({{"anything", json::array({1, 2, 3})}});
+    EXPECT_EQ(problemsOf(document), "");
+}
+
+TEST(ConfigSchemaTest, MalformedJsonAndRepeatedKeysAreReportedAsProblemsOfTheFile) {
+    try {
+        config_schema::loadConfig("{ \"grid\": { ", "broken.json");
+        FAIL() << "malformed JSON must be refused";
+    } catch (const std::runtime_error& error) {
+        EXPECT_TRUE(contains(error.what(), "Malformed JSON in broken.json")) << error.what();
+    }
+    try {
+        config_schema::loadConfig("[1, 2, 3]", "list.json");
+        FAIL() << "a file that is not an object must be refused";
+    } catch (const std::runtime_error& error) {
+        EXPECT_TRUE(contains(error.what(), "list.json must hold one JSON object")) << error.what();
+    }
+    std::string text = fullDocument().dump(2);
+    const std::string marker = "\"grid\": {";
+    text.replace(text.find(marker), marker.size(), marker + " \"grid_length_x\": 50,");
+    std::string problems;
+    try {
+        config_schema::loadConfig(text, "repeated.json");
+    } catch (const std::runtime_error& error) {
+        problems = error.what();
+    }
+    EXPECT_TRUE(contains(problems, "repeated.json has 1 problem:")) << problems;
+    EXPECT_TRUE(contains(problems, "\"grid_length_x\" appears twice in grid")) << problems;
+}
+
+TEST(ConfigSchemaTest, CrossSettingRulesNameTheSettingsTheyAreAbout) {
+    json pressure = with(fullDocument(), "output", "write_pres_av_dat_pressure_average", true);
+    EXPECT_TRUE(contains(problemsOf(pressure), "output.write_pres_av_dat_pressure_average is on, but time_averaging.accumulate_time_averages_and_fourier_modes is off"));
+    EXPECT_EQ(problemsOf(with(pressure, "time_averaging", "accumulate_time_averages_and_fourier_modes", true)), "");
+
+    json divide = with(fullDocument(), "physics", "divide_gravitational_scale_by_hartmann_number", true);
+    divide = with(divide, "physics", "hartmann", 0.0);
+    EXPECT_TRUE(contains(problemsOf(divide), "physics.divide_gravitational_scale_by_hartmann_number is on, but physics.hartmann is 0"));
+    EXPECT_EQ(problemsOf(with(divide, "physics", "hartmann", 10.0)), "");
+
+    const std::string probe = problemsOf(with(fullDocument(), "history_probe", "x_position_of_probe", 5.0));
+    EXPECT_TRUE(contains(probe, "history_probe.x_position_of_probe is 5, outside the cavity, which spans 0 to 1 along x.")) << probe;
+    EXPECT_TRUE(contains(problemsOf(with(fullDocument(), "history_probe", "z_position_of_probe", 1.5)), "history_probe.z_position_of_probe is 1.5, outside the cavity, which spans 0 to 1 along z."));
+    EXPECT_TRUE(contains(problemsOf(with(fullDocument(), "history_probe", "y_position_of_probe", -0.5)), "history_probe.y_position_of_probe must be at least 0, but the file gives -0.5."))
+        << "a negative position is stopped by the setting's own range, before the cavity rule";
+    EXPECT_EQ(problemsOf(with(with(fullDocument(), "physics", "aspect_ratio", 6.0), "history_probe", "x_position_of_probe", 5.0)), "")
+        << "the cavity's length along x is the aspect ratio, so a probe at 5 is inside a cavity of 6";
+
+    for (const char* axis : {"x", "y", "z"}) {
+        const std::string name = std::string(axis) + "_position_of_probe";
+        EXPECT_EQ(problemsOf(with(fullDocument(), "history_probe", name, 0.0)), "") << "a probe on the first wall is inside the cavity: " << name;
+        EXPECT_EQ(problemsOf(with(fullDocument(), "history_probe", name, 1.0)), "") << "a probe on the last wall is inside the cavity: " << name;
+        EXPECT_NE(problemsOf(with(fullDocument(), "history_probe", name, 1.0001)), "") << "a probe beyond the last wall is not: " << name;
+    }
+
+    json sine = with(fullDocument(), "mesh", "sine_distortion_amplitude_along_y", 0.2);
+    EXPECT_EQ(problemsOf(sine), "") << "the amplitude only matters when the distortion is on";
+    sine = with(sine, "mesh", "apply_sine_distortion_before_tanh_clustering", true);
+    EXPECT_TRUE(contains(problemsOf(sine), "mesh.sine_distortion_amplitude_along_y is 0.2; its magnitude must stay below 1/(2 pi) = 0.159155")) << problemsOf(sine);
+    EXPECT_TRUE(contains(problemsOf(with(sine, "mesh", "sine_distortion_amplitude_along_y", -0.2)), "mesh.sine_distortion_amplitude_along_y is -0.2")) << "a negative amplitude folds the mesh as well";
+    EXPECT_EQ(problemsOf(with(sine, "mesh", "sine_distortion_amplitude_along_y", 0.15)), "") << "the original's own amplitude, 0.12, and anything below 1/(2 pi) are fine";
+    EXPECT_EQ(problemsOf(with(sine, "mesh", "sine_distortion_amplitude_along_y", -0.15)), "");
+}
+
+TEST(ConfigSchemaTest, TheRestartSwitchesThatNeedAFileAreRefusedWithoutOne) {
+    json document = with(fullDocument(), "restart", "reset_clock_to_zero_after_reading", true);
+    document = with(document, "restart", "interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs", true);
+    document = with(document, "restart", "restart_file_format", "original_fortran_conv_ddd");
+    const std::string problems = problemsOf(document);
+    EXPECT_TRUE(contains(problems, "has 3 problems")) << problems;
+    EXPECT_TRUE(contains(problems, "restart.reset_clock_to_zero_after_reading is on, but restart.resume_from_this_restart_file is null")) << problems;
+    EXPECT_TRUE(contains(problems, "restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs is on, but restart.resume_from_this_restart_file is null")) << problems;
+    EXPECT_TRUE(contains(problems, "restart.restart_file_format names a format, but restart.resume_from_this_restart_file is null")) << problems;
+    EXPECT_EQ(problemsOf(with(document, "restart", "resume_from_this_restart_file", "Conv.ddd")), "");
+}
+
+/**
+ * Conv.ddd is written by default, as the original writes it, and one record of it cannot hold more than 2 GiB. On a grid whose
+ * temperature array is larger the first checkpoint would fail, perhaps hours into a run, so the file is refused at the start
+ * unless it turns Conv.ddd off. The largest grid that fits has 642 intervals along every axis.
+ */
+TEST(ConfigSchemaTest, AGridTooLargeForTheOriginalsRestartFileIsRefusedAtTheStartUnlessThatFileIsSwitchedOff) {
+    const auto gridOf = [](int x, int y, int z) {
+        json document = with(fullDocument(), "grid", "grid_length_x", x);
+        document = with(document, "grid", "grid_length_y", y);
+        return with(document, "grid", "grid_length_z", z);
+    };
+    const std::string problems = problemsOf(gridOf(643, 643, 643));
+    EXPECT_TRUE(contains(problems, "restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint is on")) << problems;
+    EXPECT_TRUE(contains(problems, "643 x 643 x 643 intervals")) << problems;
+    EXPECT_TRUE(contains(problems, "2156689088 bytes")) << problems;
+    EXPECT_TRUE(contains(problems, "Set it to false")) << problems;
+    EXPECT_EQ(problemsOf(without(gridOf(643, 643, 643), "restart", "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint")), problems)
+        << "leaving the setting out is the same as turning it on, which is the default";
+    EXPECT_EQ(problemsOf(with(gridOf(643, 643, 643), "restart", "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint", false)), "")
+        << "checkpoint.cfdc has no such limit, so the grid is fine once Conv.ddd is off";
+    EXPECT_EQ(problemsOf(gridOf(642, 642, 642)), "") << "the largest grid whose temperature array fits in one record";
+    EXPECT_EQ(problemsOf(gridOf(643, 643, 100)), "") << "the limit is on the size of the largest array, not on one axis";
+}
+
+TEST(ConfigSchemaTest, TheCrossSettingRulesAreNotCheckedWhileTheFileHasOtherProblemsAndAreReportedOnceItDoesNot) {
+    json document = with(fullDocument(), "output", "write_pres_av_dat_pressure_average", true);
+    document = with(document, "grid", "grid_length_x", 1);
+    const std::string problems = problemsOf(document);
+    EXPECT_TRUE(contains(problems, "has 1 problem:")) << problems;
+    EXPECT_FALSE(contains(problems, "write_pres_av_dat_pressure_average")) << "fix the first kind of problem, and the second is reported next";
+}
+
+TEST(ConfigSchemaTest, CrossCheckOfADefaultConfigurationFindsNothing) {
+    EXPECT_TRUE(config_schema::crossCheck(SimulationConfig{}).empty());
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// The command-line requests
+// ------------------------------------------------------------------------------------------------------------------
+
+TEST(ConfigCommandsTest, ArgumentsThatAreNotRequestsAboutTheConfigurationAreLeftForTheSimulation) {
+    EXPECT_EQ(runCommand({}).status, -1) << "no argument";
+    EXPECT_EQ(runCommand({"config.json"}).status, -1) << "a file name";
+    EXPECT_EQ(runCommand({"-x"}).status, -1) << "one dash is not a request";
+    const CommandResult none = runCommand({"config.json"});
+    EXPECT_EQ(none.out, "");
+    EXPECT_EQ(none.err, "");
+}
+
+TEST(ConfigCommandsTest, HelpListsEveryRequestAndReturnsZero) {
+    const CommandResult result = runCommand({"--help"});
+    EXPECT_EQ(result.status, 0);
+    EXPECT_EQ(result.out, config_schema::usageText());
+    for (const char* request : {"--check-config", "--explain", "--list-settings", "--example-config", "--reference-manual"}) EXPECT_TRUE(contains(result.out, request)) << request;
+    EXPECT_EQ(result.err, "");
+}
+
+TEST(ConfigCommandsTest, TheListingTheExampleAndTheManualAreWhatTheRenderersProduce) {
+    CommandResult result = runCommand({"--list-settings"});
+    EXPECT_EQ(result.status, 0);
+    EXPECT_EQ(result.out, config_schema::renderSettingList());
+    result = runCommand({"--example-config"});
+    EXPECT_EQ(result.status, 0);
+    EXPECT_EQ(result.out, config_schema::renderExampleConfig());
+    result = runCommand({"--reference-manual"});
+    EXPECT_EQ(result.status, 0);
+    EXPECT_EQ(result.out, config_schema::renderReferenceMarkdown());
+}
+
+TEST(ConfigCommandsTest, ExplainPrintsEverySettingThatMentionsTheWordAndSaysSoWhenNoneDoes) {
+    CommandResult result = runCommand({"--explain", "Iprint"});
+    EXPECT_EQ(result.status, 0);
+    EXPECT_EQ(result.out, config_schema::renderSearch("Iprint"));
+    result = runCommand({"--explain", "qqqqzzzz"});
+    EXPECT_EQ(result.status, 0) << "finding nothing is an answer, not an error";
+    EXPECT_TRUE(contains(result.out, "No setting mentions \"qqqqzzzz\"."));
+}
+
+TEST(ConfigCommandsTest, CheckConfigAcceptsTheExampleFileAndShowsEverySettingAsFromTheFile) {
+    const TemporaryFile file("cfd_schema_test_example.json", config_schema::renderExampleConfig());
+    const CommandResult result = runCommand({"--check-config", file.path()});
+    EXPECT_EQ(result.status, 0) << result.err;
+    EXPECT_TRUE(contains(result.out, file.path() + " is a valid configuration.")) << result.out;
+    EXPECT_EQ(result.err, "");
+    EXPECT_FALSE(contains(result.out, "(default)")) << "the example gives every setting";
+    for (const Setting& setting : config_schema::allSettings()) EXPECT_TRUE(contains(result.out, "  " + setting.name + " = ")) << setting.path();
+}
+
+TEST(ConfigCommandsTest, CheckConfigShowsWhichValuesAreDefaults) {
+    json minimal = fullDocument();
+    minimal.erase("restart");
+    const TemporaryFile file("cfd_schema_test_minimal.json", minimal.dump(2));
+    const CommandResult result = runCommand({"--check-config", file.path()});
+    EXPECT_EQ(result.status, 0) << result.err;
+    EXPECT_TRUE(contains(result.out, "write_checkpoint_every_this_many_time_steps = 1000   (default)")) << result.out;
+    EXPECT_TRUE(contains(result.out, "grid_length_x = 100   (from the file)")) << result.out;
+}
+
+TEST(ConfigCommandsTest, CheckConfigRefusesABadFileListingEveryProblemAndReturnsOne) {
+    json broken = fullDocument();
+    broken["grid"]["grid_length_x"] = 1;
+    broken["physics"]["prandtl"] = "slow";
+    const TemporaryFile file("cfd_schema_test_broken.json", broken.dump(2));
+    const CommandResult result = runCommand({"--check-config", file.path()});
+    EXPECT_EQ(result.status, 1);
+    EXPECT_EQ(result.out, "");
+    EXPECT_TRUE(contains(result.err, "Config error: " + file.path() + " has 2 problems:")) << result.err;
+    EXPECT_TRUE(contains(result.err, "grid.grid_length_x must be at least 2")) << result.err;
+    EXPECT_TRUE(contains(result.err, "physics.prandtl must be a number")) << result.err;
+}
+
+TEST(ConfigCommandsTest, CheckConfigNamesAFileThatCannotBeOpened) {
+    const CommandResult result = runCommand({"--check-config", testing::TempDir() + "cfd_schema_test_no_such_file.json"});
+    EXPECT_EQ(result.status, 1);
+    EXPECT_TRUE(contains(result.err, "Could not open config file: " + testing::TempDir() + "cfd_schema_test_no_such_file.json")) << result.err;
+}
+
+TEST(ConfigCommandsTest, AnUnknownOrIncompleteRequestPrintsTheUsageAndReturnsOne) {
+    for (const std::vector<std::string>& arguments : std::vector<std::vector<std::string>>{
+             {"--bogus"}, {"--check-config"}, {"--explain"}, {"--list-settings", "extra"}, {"--example-config", "extra"}, {"--reference-manual", "extra"},
+             {"--explain", "a", "b"}, {"--check-config", "a.json", "b.json"}}) {
+        SCOPED_TRACE(arguments.front() + (arguments.size() > 1 ? " ..." : ""));
+        const CommandResult result = runCommand(arguments);
+        EXPECT_EQ(result.status, 1);
+        EXPECT_EQ(result.out, "");
+        EXPECT_TRUE(contains(result.err, "Unrecognized or incomplete request \"" + arguments.front() + "\".")) << result.err;
+        EXPECT_TRUE(contains(result.err, config_schema::usageText())) << "the usage follows, so the person sees what was meant";
+    }
+}
+
+namespace {
+
+/// @return The path of a file that ships in cfdSolver's source folder, found from the place of this test file, which is two folders below the project root.
+std::string shippedFilePath(const std::string& name) {
+    return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "src" / "cfdSolver" / name).lexically_normal().string();
+}
+
+/// @return Everything in the file, or a message saying that it cannot be opened.
+std::string wholeFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return "COULD NOT OPEN " + path;
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+} // namespace
+
+/// What `cfdSolver` with no arguments ran before example_config.json was rewritten: the old file, in the names it used.
+const char* const kOldExampleConfig = R"JSON({
+  "grid": { "Nx": 100, "Ny": 100, "Nz": 100 },
+  "physics": {
+    "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1.85185185e7,
+    "biot": 0.0, "prandtl": 0.054, "hartmann": 1000.0
+  },
+  "numerics": {
+    "eps_convergence": 0.000001, "max_iterations": 9000,
+    "time_step": 0.0001, "run_duration": 0.1, "print_every": 1000
+  },
+  "diagnostics": { "run_conservation_checks": false, "mode": "full" },
+  "temperature": {
+    "stationary": false,
+    "boundary_x": "dirichlet", "boundary_y": "neumann", "boundary_z": "neumann"
+  },
+  "potential": {
+    "boundary_x": "dirichlet", "boundary_y": "neumann", "boundary_z": "neumann"
+  },
+  "time_averaging": { "enabled": false, "fourier_frequencies": [1.17114, 3.32] },
+  "gpu": {
+    "temperature": { "device": 0, "use_thomas_algorithm": true },
+    "vx":          { "device": 0, "use_thomas_algorithm": true },
+    "vy":          { "device": 0, "use_thomas_algorithm": true },
+    "vz":          { "device": 0, "use_thomas_algorithm": true },
+    "pressure":    { "device": 0, "use_thomas_algorithm": false },
+    "potential":   { "device": 0, "use_thomas_algorithm": false }
+  },
+  "mesh": { "stretching_factor": 10.0 },
+  "restart": { "read_from_file": null, "write_checkpoint_every": 1000 },
+  "output": { "directory": "./output", "write_serie_and_history": true, "write_field_snapshots": false }
+})JSON";
+
+/// Every wall has a setting of its own, so a file can give the two walls of an axis different kinds.
+TEST(ConfigSchemaTest, TheTwoWallsOfAnAxisTakeTheirOwnKinds) {
+    json document = fullDocument();
+    for (const char* axis : {"x", "y", "z"}) {
+        document["temperature"][std::string("boundary_") + axis + "1"] = "dirichlet";
+        document["temperature"][std::string("boundary_") + axis + "2"] = "neumann";
+        document["electric_potential"][std::string("boundary_") + axis + "1"] = "neumann";
+        document["electric_potential"][std::string("boundary_") + axis + "2"] = "dirichlet";
+    }
+    const SimulationConfig config = load(document);
+    for (size_t axis = 0; axis < 3; ++axis) {
+        EXPECT_EQ(config.temperatureBoundaries.low[axis], BoundaryKind::Dirichlet);
+        EXPECT_EQ(config.temperatureBoundaries.high[axis], BoundaryKind::Neumann);
+        EXPECT_EQ(config.potentialBoundaries.low[axis], BoundaryKind::Neumann);
+        EXPECT_EQ(config.potentialBoundaries.high[axis], BoundaryKind::Dirichlet);
+    }
+}
+
+/// A file from before the walls were separate gave one kind per axis, under either of its earlier names; both walls of the axis take it.
+TEST(ConfigSchemaTest, AnEarlierFilesSingleKindPerAxisSetsBothWalls) {
+    for (const char* name : {"boundary_x", "boundary_condition_on_x_walls"}) {
+        json document = fullDocument();
+        document["temperature"].erase("boundary_x1");
+        document["temperature"].erase("boundary_x2");
+        document["temperature"][name] = "neumann";
+        const config_schema::LoadedConfig loaded = config_schema::loadConfig(document.dump(), "the test");
+        EXPECT_EQ(loaded.config.temperatureBoundaries.low.x, BoundaryKind::Neumann) << name;
+        EXPECT_EQ(loaded.config.temperatureBoundaries.high.x, BoundaryKind::Neumann) << name;
+        EXPECT_TRUE(loaded.settingsGivenByFile.count("temperature.boundary_x1")) << name;
+        EXPECT_TRUE(loaded.settingsGivenByFile.count("temperature.boundary_x2")) << name;
+    }
+}
+
+/// The two documents that ship with the program are copies of what it prints; a copy that has fallen behind the table of settings would tell Alex something untrue.
+TEST(ShippedConfigFilesTest, TheExampleConfigFileIsWhatTheProgramPrints) {
+    const std::string shipped = wholeFile(shippedFilePath("example_config.json"));
+    ASSERT_NE(shipped.rfind("COULD NOT OPEN", 0), 0u) << shipped;
+    EXPECT_TRUE(shipped == config_schema::renderExampleConfig())
+        << "src/cfdSolver/example_config.json is not what `cfdSolver --example-config` prints. Regenerate it with: cfdSolver --example-config > src/cfdSolver/example_config.json";
+}
+
+TEST(ShippedConfigFilesTest, TheReferenceManualFileIsWhatTheProgramPrints) {
+    const std::string shipped = wholeFile(shippedFilePath("CONFIG_REFERENCE.md"));
+    ASSERT_NE(shipped.rfind("COULD NOT OPEN", 0), 0u) << shipped;
+    EXPECT_TRUE(shipped == config_schema::renderReferenceMarkdown())
+        << "src/cfdSolver/CONFIG_REFERENCE.md is not what `cfdSolver --reference-manual` prints. Regenerate it with: cfdSolver --reference-manual > src/cfdSolver/CONFIG_REFERENCE.md";
+}
+
+TEST(ShippedConfigFilesTest, TheExampleConfigFileLoadsThroughTheEntryPointTheProgramUses) {
+    SimulationConfig config;
+    ASSERT_NO_THROW(config = SimulationConfig::loadFromFile(shippedFilePath("example_config.json")));
+    EXPECT_EQ(config.gridIntervals.x, 100);
+    EXPECT_EQ(config.gridIntervals.z, 100);
+    EXPECT_FALSE(config.restartFile.has_value());
+}
+
+namespace {
+
+/// @brief A Markdown file split into its prose and its fenced blocks.
+struct MarkdownFile {
+    std::string prose;                                       ///< Everything outside the fenced blocks.
+    std::vector<std::pair<std::string, std::string>> blocks; ///< Each fenced block: the word after its opening fence (`sh`, `json`, or nothing), and its text.
+};
+
+/**
+ * @param text A Markdown file. A fence is a line that begins, after any indentation, with three backticks.
+ * @return The file split into prose and fenced blocks.
+ */
+MarkdownFile splitFences(const std::string& text) {
+    MarkdownFile file;
+    std::istringstream lines(text);
+    std::string line, language, block;
+    bool inBlock = false;
+    while (std::getline(lines, line)) {
+        const size_t first = line.find_first_not_of(" \t");
+        const bool isFence = first != std::string::npos && line.compare(first, 3, "```") == 0;
+        if (!isFence) {
+            (inBlock ? block : file.prose) += line + "\n";
+            continue;
+        }
+        if (inBlock) {
+            file.blocks.emplace_back(language, block);
+            block.clear();
+        } else {
+            language = line.substr(first + 3);
+        }
+        inBlock = !inBlock;
+    }
+    EXPECT_FALSE(inBlock) << "a fenced block is opened and never closed";
+    return file;
+}
+
+/// @brief How many names of each kind a documentation file was found to use, every one of which exists.
+struct NamesChecked {
+    int paths = 0;      ///< Settings and sections written with their section, such as `restart.resume_from_this_restart_file`.
+    int bareNames = 0;  ///< Settings written by their long name alone.
+    int requests = 0;   ///< Requests of the program, such as `cfdSolver --explain thomas`.
+};
+
+/**
+ * @param prose The text of a documentation file outside its fenced blocks, in which every `code span` is read.
+ * @param fileName What to call the file in failure messages.
+ * @param namesOfOtherTools Code spans that are not this program's and are to be passed over, such as the name of a CMake target.
+ * @return How many names of each kind the file uses. A failure is recorded for each one that is not what the program has: a request such
+ * as `--explain` that the usage text does not list, a path that is neither a setting nor a section, a long name that no setting is called.
+ */
+NamesChecked checkEveryNameIn(const std::string& prose, const std::string& fileName, const std::set<std::string>& namesOfOtherTools) {
+    const std::string usage = config_schema::usageText();
+    NamesChecked found;
+    size_t at = 0;
+    while ((at = prose.find('`', at)) != std::string::npos) {
+        const size_t end = prose.find('`', at + 1);
+        if (end == std::string::npos) {
+            ADD_FAILURE() << fileName << ": a backtick opens a code span that nothing closes";
+            break;
+        }
+        const std::string span = prose.substr(at + 1, end - at - 1);
+        at = end + 1;
+        if (namesOfOtherTools.count(span)) continue;
+
+        const size_t request = span.find("--");
+        if (request != std::string::npos && (span.rfind("cfdSolver ", 0) == 0 || request == 0)) {
+            const std::string word = span.substr(request, span.find(' ', request) - request);
+            EXPECT_NE(usage.find(word), std::string::npos) << fileName << " uses the request " << word << ", which the usage text does not list";
+            ++found.requests;
+            continue;
+        }
+
+        const bool isDotted = span.find('.') != std::string::npos && span.front() != '.' && span.back() != '.' &&
+            span.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_.*") == std::string::npos;
+        const std::string extension = span.substr(span.rfind('.') + 1);
+        const bool isFileName = extension == "json" || extension == "md" || extension == "cfdc" || extension == "dat" || extension == "ddd" ||
+            extension == "out" || extension == "txt";
+        if (isDotted && !isFileName) {
+            const size_t wildcard = span.find('*');
+            if (wildcard != std::string::npos) {
+                const std::string prefix = span.substr(0, wildcard);
+                bool anySettingStartsThatWay = false;
+                for (const auto& setting : config_schema::allSettings()) anySettingStartsThatWay |= setting.path().rfind(prefix, 0) == 0;
+                EXPECT_TRUE(anySettingStartsThatWay) << fileName << ": no setting's path begins with " << prefix;
+            } else {
+                const size_t lastDot = span.rfind('.');
+                const bool isSetting = lastDot != std::string::npos && config_schema::findSetting(span.substr(0, lastDot), span.substr(lastDot + 1)) != nullptr;
+                EXPECT_TRUE(isSetting || config_schema::findSection(span) != nullptr) << fileName << " names " << span << ", which is neither a setting nor a section";
+            }
+            ++found.paths;
+            continue;
+        }
+
+        const bool looksLikeALongName = span.size() >= 12 && span.find('_') != std::string::npos &&
+            span.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") == std::string::npos;
+        if (looksLikeALongName) {
+            bool exists = false;
+            for (const auto& setting : config_schema::allSettings()) {
+                exists |= setting.name == span;
+                for (const auto& earlier : setting.earlierNames) exists |= earlier == span;
+            }
+            EXPECT_TRUE(exists) << fileName << " names " << span << ", which no setting is called";
+            ++found.bareNames;
+        }
+    }
+    return found;
+}
+
+/// @return The text of a documentation file that ships in cfdSolver's source folder; the test fails if it cannot be opened.
+std::string shippedDocument(const std::string& name) {
+    const std::string text = wholeFile(shippedFilePath(name));
+    EXPECT_NE(text.rfind("COULD NOT OPEN", 0), 0u) << text;
+    return text;
+}
+
+} // namespace
+
+/**
+ * The guide tells Alex where each switch of the original went, so a name in it that the program does not have would send him
+ * looking for a setting that is not there. Every `code span` is read: a request such as `--explain`, a path in a section of the
+ * file such as `restart.resume_from_this_restart_file`, and a setting written by its long name alone must each exist. The
+ * thresholds below only make sure that the reading has found the names it is meant to find.
+ */
+TEST(ShippedConfigFilesTest, TheGuideNamesOnlySettingsSectionsAndRequestsThatExist) {
+    const NamesChecked found = checkEveryNameIn(splitFences(shippedDocument("CONFIG_GUIDE.md")).prose, "CONFIG_GUIDE.md", {});
+    EXPECT_GE(found.paths, 40) << "the guide should name most settings by path; the reading of it has probably gone wrong";
+    EXPECT_GE(found.requests, 4);
+    EXPECT_GE(found.bareNames, 1);
+}
+
+/**
+ * The README is the first thing Alex opens, and it names settings, sections and requests too, so the same reading applies to it. The
+ * commands that it shows in its blocks of shell are read as well, since a request that the program lacks fails the same way there.
+ */
+TEST(ShippedConfigFilesTest, TheReadmeNamesOnlySettingsSectionsAndRequestsThatExist) {
+    const MarkdownFile readme = splitFences(shippedDocument("README_Alex_CFD_ENGINE.md"));
+    const std::set<std::string> theBuildsOwnNames = {"run_unit_tests", "run_benchmarks", "--target", "--gtest_filter=..."};
+    const NamesChecked found = checkEveryNameIn(readme.prose, "README_Alex_CFD_ENGINE.md", theBuildsOwnNames);
+    EXPECT_GE(found.paths, 12) << "the README should name many settings by path; the reading of it has probably gone wrong";
+    EXPECT_GE(found.requests, 3);
+
+    const std::string usage = config_schema::usageText();
+    int commandsInBlocks = 0;
+    for (const auto& block : readme.blocks) {
+        if (block.first != "sh") continue;
+        std::istringstream lines(block.second);
+        std::string line;
+        while (std::getline(lines, line)) {
+            const size_t request = line.find("cfdSolver --");
+            if (request == std::string::npos) continue;
+            const size_t from = request + std::string("cfdSolver ").size();
+            const std::string word = line.substr(from, line.find(' ', from) - from);
+            EXPECT_NE(usage.find(word), std::string::npos) << "the README runs the request " << word << ", which the usage text does not list";
+            ++commandsInBlocks;
+        }
+    }
+    EXPECT_GE(commandsInBlocks, 2);
+}
+
+/**
+ * Alex starts from example_config.json, so rewriting it must not change the case it describes, except where it has been made to follow the
+ * Conv.dat that the original ships with, and it must run on a machine with one GPU, where every field has to be on GPU 0.
+ *
+ * One such change has been made: the electric potential's boundary on both x walls was dirichlet in the old file and is neumann in the
+ * Conv.dat, whose EVD_Pot is 1 on every axis. The old file's max_iterations, which earlier versions applied as a step limit, is now
+ * only a number that nothing applies unless the switch for the limit is on, as the original's ItMax is; the old file never turned the
+ * switch on, because it had none.
+ */
+TEST(ShippedConfigFilesTest, TheExampleConfigFileMeansWhatTheOldExampleMeantExceptWhereItNowFollowsTheOriginalsConvDat) {
+    const config_schema::LoadedConfig before = config_schema::loadConfig(kOldExampleConfig, "the old example_config.json");
+    const config_schema::LoadedConfig after = config_schema::loadConfig(wholeFile(shippedFilePath("example_config.json")), "example_config.json");
+    const std::map<std::string, std::pair<json, json>> changedToFollowConvDat = {
+        {"electric_potential.boundary_x1", {json("dirichlet"), json("neumann")}},
+        {"electric_potential.boundary_x2", {json("dirichlet"), json("neumann")}}};
+    for (const Setting& setting : config_schema::allSettings()) {
+        const auto changed = changedToFollowConvDat.find(setting.path());
+        if (changed == changedToFollowConvDat.end()) {
+            EXPECT_EQ(setting.valueOf(after.config), setting.valueOf(before.config)) << setting.path();
+        } else {
+            EXPECT_EQ(setting.valueOf(before.config), changed->second.first) << setting.path() << " in the old example";
+            EXPECT_EQ(setting.valueOf(after.config), changed->second.second) << setting.path() << " in the new example";
+        }
+    }
+    EXPECT_FALSE(before.config.enforceMaxIterations) << "the old example gave the number alone, which no longer ends a run";
+    EXPECT_FALSE(after.config.enforceMaxIterations);
+    EXPECT_EQ(after.config.maxIterations, before.config.maxIterations);
+    EXPECT_EQ(after.config.fieldDevices(), std::set<int>{0}) << "the example would not run on a machine with one GPU";
+}
+
+/// The example file shows the default of every setting that has one, except where a default would not suit a first run; there it says so.
+TEST(ShippedConfigFilesTest, TheExampleSaysWhereItShowsAValueThatIsNotTheDefault) {
+    const std::string example = config_schema::renderExampleConfig();
+    int settingsThatDiffer = 0;
+    for (const Setting& setting : config_schema::allSettings()) {
+        if (setting.isRequired) continue;
+        const json defaultValue = setting.valueOf(SimulationConfig{});
+        const std::string sentence = "The default is " + (defaultValue.is_null() ? std::string("null (not set)") : defaultValue.dump()) + ", but this file shows ";
+        if (setting.exampleValue != defaultValue) {
+            ++settingsThatDiffer;
+            EXPECT_TRUE(printsSentence(example, sentence + setting.exampleValue.dump() + ". " + setting.exampleReason)) << setting.path();
+        }
+    }
+    EXPECT_GE(settingsThatDiffer, 5) << "the Fourier frequencies, the output folder and the three GPU indices that default to 1";
+    size_t notes = 0;
+    for (size_t at = 0; (at = flattened(example).find("The default is ", at)) != std::string::npos; ++at) ++notes;
+    EXPECT_EQ(notes, static_cast<size_t>(settingsThatDiffer)) << "every note belongs to a setting whose example differs from its default, and none is missing";
+}

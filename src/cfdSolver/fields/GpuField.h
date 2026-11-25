@@ -1,114 +1,99 @@
 /**
  * @file GpuField.h
  * @ingroup cfd_solver
- * @brief GpuField: a single device-resident array with host upload/download
- * at its boundary only.
+ * @brief Device and host storage for one field.
  */
 
 #ifndef CFDSOLVER_GPUFIELD_H
 #define CFDSOLVER_GPUFIELD_H
 
 #include <vector>
-#include <stdexcept>
+
 #include "BoundaryConditions.cuh"
+#include "HostField.h"
+#include "deviceArrays/headers/SimpleArray.h"
+#include "deviceArrays/headers/Singleton.h"
 #include "deviceArrays/headers/Support/GpuPointer.h"
 #include "deviceArrays/headers/handle.h"
 
 /**
  * @ingroup cfd_solver
- * @brief A device-resident 3D field with no attached solver.
+ * @brief Owns one field's device memory and knows its extents.
  *
- * Used for fields that are never themselves the subject of an
- * eigendecomposition solve: Teta (static, set once), Prs/Dprs (the
- * pressure correction's own RHS gradient target), and the shared
- * right-hand-side scratch buffers the stencil operators accumulate into.
- *
- * Every GpuField owns exactly one GpuPointer allocation. Host contact
- * happens only in uploadFrom() and downloadTo() -- never inside a timestep.
- *
+ * Copies share the memory. Every method that takes a Handle needs one on the field's own GPU.
  * @tparam Real Floating-point type.
  */
 template<typename Real>
 class GpuField {
 public:
     /**
-     * @brief Allocates a new, zero-initialized field.
-     * @param nx Real-data extent on the x axis.
-     * @param ny Real-data extent on the y axis.
-     * @param nz Real-data extent on the z axis.
-     * @param gpuIndex Which device the field lives on.
-     * @param hand A handle on gpuIndex, used for the zero-fill.
-     * @return The allocated field.
+     * @brief Allocates a field on `hand`'s GPU and zero-fills it on `hand`'s stream.
+     * @param extents Cell counts along (x, y, z).
+     * @param hand Selects the GPU and carries the zero fill.
+     * @return The field.
      */
-    static GpuField allocate(int nx, int ny, int nz, GpuIndex gpuIndex, Handle& hand);
+    static GpuField allocate(const XYZ<int>& extents, Handle& hand);
+
+    /// @return A view for kernel launches.
+    FieldView<Real> view() const { return FieldView<Real>(buffer_.get(), extents_); }
+
+    /// @return The same memory as a library array, for solvers and array operations.
+    SimpleArray<Real> array() const { return SimpleArray<Real>(view().size(), buffer_); }
+
+    /// @return Cell counts along (x, y, z).
+    const XYZ<int>& extents() const { return extents_; }
 
     /**
-     * @brief Constructs a view over this field for kernel use.
-     * @return A FieldView over this field's device memory.
+     * @brief Launches a fill of every cell with one value, without waiting.
+     * @param value The value.
+     * @param hand Carries the fill.
      */
-    FieldView<Real> view() const { return FieldView<Real>::fromGpuPointer(buffer_, nx_, ny_, nz_); }
+    void fill(Real value, Handle& hand);
 
     /**
-     * @brief Copies host data onto this field's device memory.
-     * @param hostData Row-major host data, i fastest, matching FieldView's
-     * own indexing; size must equal size().
-     * @param hand Handle to perform the transfer on.
+     * @brief Copies host values into the field and waits for the copy.
+     * @param cells One value per cell, x fastest.
+     * @param hand Carries the copy.
      */
-    void uploadFrom(const std::vector<Real>& hostData, Handle& hand);
+    void upload(const std::vector<Real>& cells, Handle& hand);
 
     /**
-     * @brief Copies this field's device memory to host.
-     * @param hand Handle to perform the transfer on.
-     * @return Host data in the same layout uploadFrom() expects.
+     * @brief Copies the field to the host, after everything already launched on `hand`.
+     * @param hand Carries the copy.
+     * @return The field's cells.
      */
-    std::vector<Real> downloadTo(Handle& hand) const;
+    HostField<Real> download(Handle& hand) const;
 
     /**
-     * @brief Sets every element to zero, asynchronously. Matches the
-     * Fortran pattern of zeroing a scratch buffer (`FDRHP = 0.D0`) before
-     * a kernel that accumulates into it with +=.
-     * @param hand Handle to perform the fill on.
+     * @brief Launches a device copy of `source` into this field, without waiting.
+     * @param source A field of the same extents.
+     * @param hand Carries the copy.
      */
-    void zero(Handle& hand);
-
-    /// @return Total element count.
-    size_t size() const { return (size_t)nx_ * (size_t)ny_ * (size_t)nz_; }
+    void copyFrom(const GpuField& source, Handle& hand);
 
     /**
-     * @brief Downloads a size-1 field's single element. Convenience for
-     * reading back a reduction result.
-     * @param hand Handle to perform the transfer on.
-     * @return The one element's value.
+     * @brief Reads one cell, after everything already launched on `hand`.
+     * @param cell 1-based cell index (x, y, z).
+     * @param hand Carries the read.
+     * @return The cell's value.
      */
-    Real downloadScalar(Handle& hand) const { return downloadTo(hand)[0]; }
-
-    /// @return Real-data extent on the x axis.
-    int nx() const { return nx_; }
-
-    /// @return Real-data extent on the y axis.
-    int ny() const { return ny_; }
-
-    /// @return Real-data extent on the z axis.
-    int nz() const { return nz_; }
-
-    /// @return The device this field lives on.
-    GpuIndex gpuIndex() const { return buffer_.gpuIndex(); }
+    Real read(const XYZ<int>& cell, Handle& hand) const;
 
     /**
-     * @brief The underlying pointer, for classes (SolvedField) that need
-     * to view the same memory as a different type (SimpleArray) for the
-     * eigendecomposition solver.
-     * @return This field's owning GpuPointer.
+     * @brief Launches a device copy of one cell into a device scalar, without waiting.
+     * @param cell 1-based cell index (x, y, z).
+     * @param destination A scalar on this field's GPU.
+     * @param hand Carries the copy.
      */
-    const GpuPointer<Real>& pointer() const { return buffer_; }
+    void copyCell(const XYZ<int>& cell, Singleton<Real> destination, Handle& hand) const;
 
 private:
-    GpuField(GpuPointer<Real> buffer, int nx, int ny, int nz) : buffer_(buffer), nx_(nx), ny_(ny), nz_(nz) {}
+    GpuField(GpuPointer<Real> buffer, const XYZ<int>& extents) : buffer_(buffer), extents_(extents) {}
 
-    void checkSize(size_t providedSize) const;
+    void requireOwnDevice(const Handle& hand) const;
 
     GpuPointer<Real> buffer_;
-    int nx_, ny_, nz_;
+    XYZ<int> extents_;
 };
 
 #endif //CFDSOLVER_GPUFIELD_H

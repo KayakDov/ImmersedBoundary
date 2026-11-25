@@ -1,17 +1,10 @@
 /**
  * @file test_mesh.cpp
  * @brief GoogleTest direct verification of Mesh's tanh-stretched grid
- * generation (computeAxisSpacing(), declared in Mesh.h -- see its own doc
- * comment for why it lives there rather than file-local to Mesh.cu),
- * checked against an independently-written reference transcription of
- * MeshStretch.f90's per-axis block.
- *
- * Mesh<Real>::generate() itself (the GPU-upload wrapper around this
- * function) is out of reach of a host-only test: GpuIndex's constructor
- * calls cudaSetDevice(), which needs a real CUDA device. This file closes
- * the part of the gap that doesn't need one: the actual node-position,
- * cell-spacing, and control-volume-spacing arithmetic that generate()
- * calls once per axis.
+ * generation (computeAxisSpacing(), declared in Mesh.h), checked against an
+ * independently-written reference transcription of MeshStretch.f90's
+ * per-axis block, and of Mesh::generate(), which applies it to each axis
+ * and adds the conduction profile.
  */
 #include <gtest/gtest.h>
 #include "setup/Mesh.h"
@@ -101,4 +94,56 @@ TEST(MeshTest, EndpointsAreExactDomainBoundaries) {
             EXPECT_TRUE(cfdtest::IsClose(impl.nodeHalf.back(), scale));
         }
     }
+}
+
+namespace {
+
+/// @return A configuration with distinct grid sizes and cavity ratios on every axis.
+SimulationConfig distinctAxesConfig() {
+    SimulationConfig config;
+    config.gridIntervals = XYZ<int>(5, 7, 4);
+    config.aspectRatio = 2.5;
+    config.widthRatio = 0.4;
+    config.meshStretchingFactor = 3.0;
+    return config;
+}
+
+} // namespace
+
+TEST(MeshTest, GenerateAppliesEachAxisItsOwnSizeAndLength) {
+    const SimulationConfig config = distinctAxesConfig();
+    const Mesh<double> mesh = Mesh<double>::generate(config);
+    const AxisSpacing<double> x = computeAxisSpacing<double>(config.gridIntervals.x, config.aspectRatio, config.meshStretchingFactor);
+    const AxisSpacing<double> y = computeAxisSpacing<double>(config.gridIntervals.y, config.widthRatio, config.meshStretchingFactor);
+    const AxisSpacing<double> z = computeAxisSpacing<double>(config.gridIntervals.z, 1.0, config.meshStretchingFactor);
+    EXPECT_EQ(mesh.cellWidths().x, x.hFull);
+    EXPECT_EQ(mesh.cellWidths().y, y.hFull);
+    EXPECT_EQ(mesh.cellWidths().z, z.hFull);
+    EXPECT_EQ(mesh.centreGaps().x, x.hHalf);
+    EXPECT_EQ(mesh.centreGaps().y, y.hHalf);
+    EXPECT_EQ(mesh.centreGaps().z, z.hHalf);
+    EXPECT_EQ(mesh.centres().x, x.nodeHalf);
+    EXPECT_EQ(mesh.centres().y, y.nodeHalf);
+    EXPECT_EQ(mesh.centres().z, z.nodeHalf);
+    EXPECT_EQ(mesh.nodes().x, x.node);
+    EXPECT_EQ(mesh.nodes().y, y.node);
+    EXPECT_EQ(mesh.nodes().z, z.node);
+}
+
+TEST(MeshTest, ConductionProfileIsOneMinusPositionOverAspectRatioAtEveryCellCentreAlongX) {
+    const SimulationConfig config = distinctAxesConfig();
+    const Mesh<double> mesh = Mesh<double>::generate(config);
+    const std::vector<double>& profile = mesh.conductionProfile();
+    ASSERT_EQ(profile.size(), (size_t)config.gridIntervals.x + 3);
+    for (size_t i = 0; i < profile.size(); ++i)
+        EXPECT_TRUE(cfdtest::IsClose(profile[i], 1.0 - mesh.centres().x[i] / config.aspectRatio)) << "index " << i;
+    EXPECT_EQ(profile.front(), 1.0);
+    EXPECT_EQ(profile.back(), 0.0);
+}
+
+TEST(MeshTest, ConductionProfileInSinglePrecisionUsesTheSameFormula) {
+    const SimulationConfig config = distinctAxesConfig();
+    const Mesh<float> mesh = Mesh<float>::generate(config);
+    for (size_t i = 0; i < mesh.conductionProfile().size(); ++i)
+        EXPECT_NEAR(mesh.conductionProfile()[i], 1.0f - mesh.centres().x[i] / (float)config.aspectRatio, 1e-6) << "index " << i;
 }

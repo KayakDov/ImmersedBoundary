@@ -11,6 +11,7 @@
 #include "SimulationConfig.h"
 #include <cstdio>
 #include <fstream>
+#include <set>
 #include <string>
 
 namespace {
@@ -68,9 +69,9 @@ TEST(SimulationConfigTest, RoundTripsRealSettings) {
     TempJsonFile file("test_real_settings.json", kRealSettingsJson);
     SimulationConfig cfg = SimulationConfig::loadFromFile(file.path());
 
-    EXPECT_EQ(cfg.Nx, 100);
-    EXPECT_EQ(cfg.Ny, 100);
-    EXPECT_EQ(cfg.Nz, 100);
+    EXPECT_EQ(cfg.gridIntervals.x, 100);
+    EXPECT_EQ(cfg.gridIntervals.y, 100);
+    EXPECT_EQ(cfg.gridIntervals.z, 100);
     EXPECT_EQ(cfg.aspectRatio, 1.0);
     EXPECT_EQ(cfg.widthRatio, 1.0);
     EXPECT_EQ(cfg.grashof, 1.85185185e7);
@@ -85,24 +86,30 @@ TEST(SimulationConfigTest, RoundTripsRealSettings) {
     EXPECT_FALSE(cfg.runConservationChecks);
     EXPECT_EQ(cfg.solveMode, SolveMode::Full);
     EXPECT_FALSE(cfg.temperatureStationary);
-    EXPECT_EQ(cfg.temperatureBoundaryX, BoundaryKind::Dirichlet);
-    EXPECT_EQ(cfg.temperatureBoundaryY, BoundaryKind::Neumann);
-    EXPECT_EQ(cfg.temperatureBoundaryZ, BoundaryKind::Neumann);
-    EXPECT_EQ(cfg.potentialBoundaryX, BoundaryKind::Neumann);
-    EXPECT_EQ(cfg.potentialBoundaryY, BoundaryKind::Neumann);
-    EXPECT_EQ(cfg.potentialBoundaryZ, BoundaryKind::Neumann);
+    EXPECT_EQ(cfg.temperatureBoundaries.low.x, BoundaryKind::Dirichlet);
+    EXPECT_EQ(cfg.temperatureBoundaries.low.y, BoundaryKind::Neumann);
+    EXPECT_EQ(cfg.temperatureBoundaries.low.z, BoundaryKind::Neumann);
+    EXPECT_EQ(cfg.potentialBoundaries.low.x, BoundaryKind::Neumann);
+    EXPECT_EQ(cfg.potentialBoundaries.low.y, BoundaryKind::Neumann);
+    EXPECT_EQ(cfg.potentialBoundaries.low.z, BoundaryKind::Neumann);
+    EXPECT_EQ(cfg.temperatureBoundaries.high.x, BoundaryKind::Dirichlet);
+    EXPECT_EQ(cfg.temperatureBoundaries.high.y, BoundaryKind::Neumann);
+    EXPECT_EQ(cfg.temperatureBoundaries.high.z, BoundaryKind::Neumann);
+    EXPECT_EQ(cfg.potentialBoundaries.high.x, BoundaryKind::Neumann);
+    EXPECT_EQ(cfg.potentialBoundaries.high.y, BoundaryKind::Neumann);
+    EXPECT_EQ(cfg.potentialBoundaries.high.z, BoundaryKind::Neumann);
     EXPECT_FALSE(cfg.timeAveragingEnabled);
     ASSERT_EQ(cfg.fourierFrequencies.size(), 2u);
     EXPECT_EQ(cfg.fourierFrequencies[0], 1.17114);
     EXPECT_EQ(cfg.fourierFrequencies[1], 3.32);
     EXPECT_EQ(cfg.gpuTemperature.device, 0);
     EXPECT_TRUE(cfg.gpuTemperature.useThomasAlgorithm);
-    EXPECT_EQ(cfg.gpuVx.device, 0);
-    EXPECT_TRUE(cfg.gpuVx.useThomasAlgorithm);
-    EXPECT_EQ(cfg.gpuVy.device, 1);
-    EXPECT_TRUE(cfg.gpuVy.useThomasAlgorithm);
-    EXPECT_EQ(cfg.gpuVz.device, 1);
-    EXPECT_TRUE(cfg.gpuVz.useThomasAlgorithm);
+    EXPECT_EQ(cfg.gpuVelocity.x.device, 0);
+    EXPECT_TRUE(cfg.gpuVelocity.x.useThomasAlgorithm);
+    EXPECT_EQ(cfg.gpuVelocity.y.device, 1);
+    EXPECT_TRUE(cfg.gpuVelocity.y.useThomasAlgorithm);
+    EXPECT_EQ(cfg.gpuVelocity.z.device, 1);
+    EXPECT_TRUE(cfg.gpuVelocity.z.useThomasAlgorithm);
     EXPECT_EQ(cfg.gpuPressure.device, 0);
     EXPECT_FALSE(cfg.gpuPressure.useThomasAlgorithm);
     EXPECT_EQ(cfg.gpuPotential.device, 1);
@@ -157,7 +164,21 @@ TEST(SimulationConfigTest, DefaultsApplyForMinimalConfig) {
 
     EXPECT_EQ(minimal.printEvery, 1000);
     EXPECT_FALSE(minimal.runConservationChecks);
-    EXPECT_EQ(minimal.gpuVy.device, 1);
+    EXPECT_EQ(minimal.gpuVelocity.y.device, 1);
     EXPECT_EQ(minimal.meshStretchingFactor, 10.0);
     EXPECT_FALSE(minimal.restartFile.has_value());
+}
+
+TEST(SimulationConfigTest, FieldDevicesNamesEachGpuHoldingAFieldOnce) {
+    TempJsonFile file("test_field_devices.json", kRealSettingsJson);
+    EXPECT_EQ(SimulationConfig::loadFromFile(file.path()).fieldDevices(), (std::set<int>{0, 1}));
+    EXPECT_EQ(SimulationConfig{}.fieldDevices(), (std::set<int>{0, 1}));
+}
+
+TEST(SimulationConfigTest, FieldDevicesDoesNotAddGpuZeroWhenNoFieldIsThere) {
+    SimulationConfig config;
+    for (FieldGpuConfig* field : {&config.gpuTemperature, &config.gpuVelocity.x, &config.gpuVelocity.y, &config.gpuVelocity.z,
+                                  &config.gpuPressure, &config.gpuPotential})
+        field->device = 2;
+    EXPECT_EQ(config.fieldDevices(), std::set<int>{2});
 }

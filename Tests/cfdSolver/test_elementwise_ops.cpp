@@ -45,11 +45,11 @@ TEST(ElementwiseOpsTest, SubtractTimeDerivative) {
         auto rhsImpl = rhsRef;
         auto current = RandomField(nx, ny, nz), old = RandomField(nx, ny, nz);
         const double coefficient = 0.1 + std::abs(R());
-        FieldView<double> rhsRefView(rhsRef.data(), nx, ny, nz), rhsImplView(rhsImpl.data(), nx, ny, nz);
-        FieldView<double> currentView(current.data(), nx, ny, nz), oldView(old.data(), nx, ny, nz);
+        FieldView<double> rhsRefView(rhsRef.data(), XYZ<int>(nx, ny, nz)), rhsImplView(rhsImpl.data(), XYZ<int>(nx, ny, nz));
+        FieldView<double> currentView(current.data(), XYZ<int>(nx, ny, nz)), oldView(old.data(), XYZ<int>(nx, ny, nz));
         for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny; ++j) for (int k = 1; k <= nz; ++k) {
-            rhsRefView.at(i, j, k) -= coefficient * (4.0 * currentView.at(i, j, k) - oldView.at(i, j, k));
-            ElementwiseOps::subtractTimeDerivative(i, j, k, rhsImplView, currentView, oldView, coefficient);
+            rhsRefView.at(XYZ<int>(i, j, k)) -= coefficient * (4.0 * currentView.at(XYZ<int>(i, j, k)) - oldView.at(XYZ<int>(i, j, k)));
+            ElementwiseOps::subtractTimeDerivative(XYZ<int>(i, j, k), rhsImplView, currentView, oldView, coefficient);
         }
         for (size_t idx = 0; idx < rhsRef.size(); ++idx) mismatches.Check(rhsRef[idx], rhsImpl[idx]);
     }
@@ -63,10 +63,10 @@ TEST(ElementwiseOpsTest, Scale) {
         auto fieldRef = RandomField(nx, ny, nz);
         auto fieldImpl = fieldRef;
         const double factor = 0.1 + std::abs(R());
-        FieldView<double> refView(fieldRef.data(), nx, ny, nz), implView(fieldImpl.data(), nx, ny, nz);
+        FieldView<double> refView(fieldRef.data(), XYZ<int>(nx, ny, nz)), implView(fieldImpl.data(), XYZ<int>(nx, ny, nz));
         for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny; ++j) for (int k = 1; k <= nz; ++k) {
-            refView.at(i, j, k) *= factor;
-            ElementwiseOps::scale(i, j, k, implView, factor);
+            refView.at(XYZ<int>(i, j, k)) *= factor;
+            ElementwiseOps::scale(XYZ<int>(i, j, k), implView, factor);
         }
         for (size_t idx = 0; idx < fieldRef.size(); ++idx) mismatches.Check(fieldRef[idx], fieldImpl[idx]);
     }
@@ -80,32 +80,13 @@ TEST(ElementwiseOpsTest, AddInto) {
         auto targetRef = RandomField(nx, ny, nz);
         auto targetImpl = targetRef;
         auto source = RandomField(nx, ny, nz);
-        FieldView<double> refView(targetRef.data(), nx, ny, nz), implView(targetImpl.data(), nx, ny, nz);
-        FieldView<double> sourceView(source.data(), nx, ny, nz);
+        FieldView<double> refView(targetRef.data(), XYZ<int>(nx, ny, nz)), implView(targetImpl.data(), XYZ<int>(nx, ny, nz));
+        FieldView<double> sourceView(source.data(), XYZ<int>(nx, ny, nz));
         for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny; ++j) for (int k = 1; k <= nz; ++k) {
-            refView.at(i, j, k) += sourceView.at(i, j, k);
-            ElementwiseOps::addInto(i, j, k, implView, sourceView);
+            refView.at(XYZ<int>(i, j, k)) += sourceView.at(XYZ<int>(i, j, k));
+            ElementwiseOps::addInto(XYZ<int>(i, j, k), implView, sourceView);
         }
         for (size_t idx = 0; idx < targetRef.size(); ++idx) mismatches.Check(targetRef[idx], targetImpl[idx]);
-    }
-    mismatches.Finish();
-}
-
-TEST(ElementwiseOpsTest, CorrectVelocity) {
-    cfdtest::MismatchCollector mismatches("correctVelocity");
-    for (int n : TestGridSizes()) {
-        const int nx = n, ny = n + 1, nz = n + 2;
-        auto velocityRef = RandomField(nx, ny, nz);
-        auto velocityImpl = velocityRef;
-        auto gradient = RandomField(nx, ny, nz);
-        const double coefficient = 0.1 + std::abs(R());
-        FieldView<double> refView(velocityRef.data(), nx, ny, nz), implView(velocityImpl.data(), nx, ny, nz);
-        FieldView<double> gradientView(gradient.data(), nx, ny, nz);
-        for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny; ++j) for (int k = 1; k <= nz; ++k) {
-            refView.at(i, j, k) -= gradientView.at(i, j, k) * coefficient;
-            ElementwiseOps::correctVelocity(i, j, k, implView, gradientView, coefficient);
-        }
-        for (size_t idx = 0; idx < velocityRef.size(); ++idx) mismatches.Check(velocityRef[idx], velocityImpl[idx]);
     }
     mismatches.Finish();
 }
@@ -118,11 +99,11 @@ TEST(ElementwiseOpsTest, AccumulateScaled) {
         auto targetImpl = targetRef;
         auto source = RandomField(nx, ny, nz);
         const double factor = 0.1 + std::abs(R());
-        FieldView<double> refView(targetRef.data(), nx, ny, nz), implView(targetImpl.data(), nx, ny, nz);
-        FieldView<double> sourceView(source.data(), nx, ny, nz);
+        FieldView<double> refView(targetRef.data(), XYZ<int>(nx, ny, nz)), implView(targetImpl.data(), XYZ<int>(nx, ny, nz));
+        FieldView<double> sourceView(source.data(), XYZ<int>(nx, ny, nz));
         for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny; ++j) for (int k = 1; k <= nz; ++k) {
-            refView.at(i, j, k) += sourceView.at(i, j, k) * factor;
-            ElementwiseOps::accumulateScaled(i, j, k, implView, sourceView, factor);
+            refView.at(XYZ<int>(i, j, k)) += sourceView.at(XYZ<int>(i, j, k)) * factor;
+            ElementwiseOps::accumulateScaled(XYZ<int>(i, j, k), implView, sourceView, factor);
         }
         for (size_t idx = 0; idx < targetRef.size(); ++idx) mismatches.Check(targetRef[idx], targetImpl[idx]);
     }

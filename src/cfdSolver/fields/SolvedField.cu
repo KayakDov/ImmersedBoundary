@@ -1,39 +1,26 @@
 /**
  * @file SolvedField.cu
  * @ingroup cfd_solver
- * @brief Implements SolvedField.
- *
- * Compile-verified with nvcc (zero warnings); not run, since no physical
- * GPU is available in the environment this was checked in. Every method
- * here either calls the CUDA runtime/solver directly or allocates a
- * GpuField, so there is no device-independent remainder to extract and
- * test the way Mesh's computeAxisSpacing() or CheckpointIO's
- * writeBuffers()/readBuffers() were.
+ * @brief Implementation of SolvedField.
  */
 
 #include "SolvedField.h"
 
+#include <stdexcept>
+
 template<typename Real>
-SimpleArray<Real> SolvedField<Real>::asSimpleArray() const {
-    return SimpleArray<Real>(buffer_.size(), buffer_.pointer());
+SolvedField<Real>::SolvedField(GpuField<Real> solution, GpuField<Real> rightHandSide,
+                               std::unique_ptr<EigenDecompSolver<Real>> solver, std::unique_ptr<Handle> hand)
+    : solution_(std::move(solution)), rightHandSide_(std::move(rightHandSide)),
+      solver_(std::move(solver)), hand_(std::move(hand)) {
+    if (rightHandSide_.view().size() != solution_.view().size() || rightHandSide_.view().data() == solution_.view().data())
+        throw std::invalid_argument("SolvedField: the right-hand side must be a separate buffer the size of the solution");
 }
 
 template<typename Real>
 void SolvedField<Real>::solve() {
-    Handle& hand = handle();
-    hand.ensureDevice();
-    // Stencil writes, this snapshot, and the solve share a stream. Keep
-    // buffer_ stable for callers while supplying GEMM with disjoint input.
-    CHECK_CUDA_ERROR(cudaMemcpyAsync(rightHandSide_.pointer().get(), buffer_.pointer().get(),
-        buffer_.size() * sizeof(Real), cudaMemcpyDeviceToDevice, hand));
-    SimpleArray<Real> rightHandSide(rightHandSide_.size(), rightHandSide_.pointer());
-    SimpleArray<Real> solution = asSimpleArray();
-    solver_->solve(solution, rightHandSide, hand);
-}
-
-template<typename Real>
-void SolvedField<Real>::synch() {
-    handle().synch();
+    SimpleArray<Real> solution = solution_.array();
+    solver_->solve(solution, rightHandSide_.array(), *hand_);
 }
 
 template class SolvedField<double>;

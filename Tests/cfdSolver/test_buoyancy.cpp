@@ -47,10 +47,10 @@ TEST(BuoyancyForceZTest, MatchesUnsimplifiedFortranFormula) {
         rhsZRefData[idx(i, j, k)] -= 0.5 * buGr * (tmprK + tmprK1) + 0.5 * buGr * (tetaK + tetaK1);
     }
 
-    FieldView<double> rhsZ(rhsZImplData.data(), nx1, ny1, nz);
-    FieldView<double> tmprNew(tmprNewData.data(), nx1, ny1, nz1);
+    FieldView<double> rhsZ(rhsZImplData.data(), XYZ<int>(nx1, ny1, nz));
+    FieldView<double> tmprNew(tmprNewData.data(), XYZ<int>(nx1, ny1, nz1));
     for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k)
-        FiniteDifferenceOperators::buoyancyForceZ(i, j, k, rhsZ, tmprNew, buoyancyByX.data(), buGr);
+        FiniteDifferenceOperators::buoyancyForceZ(XYZ<int>(i, j, k), rhsZ, tmprNew, buoyancyByX.data(), buGr);
 
     cfdtest::MismatchCollector mismatches("buoyancyForceZ");
     for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k)
