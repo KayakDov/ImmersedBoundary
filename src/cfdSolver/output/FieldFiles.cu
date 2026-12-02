@@ -6,6 +6,9 @@
 
 #include "FieldFiles.h"
 
+#include <filesystem>
+#include <stdexcept>
+
 #include "FieldSampling.h"
 
 namespace {
@@ -53,9 +56,8 @@ void FieldFiles<Real>::writeTemperature(const char* fileName, const HostField<Re
 }
 
 template<typename Real>
-void FieldFiles<Real>::writePotential(const HostField<Real>& potential) const {
-    Tecplot::writeScalar(log_.path("Potential.dat"), axesOf(potential), scalarWithWalls(potential.view(), potentialBoundaries_),
-                         "Potential");
+void FieldFiles<Real>::writePotential(const char* fileName, const HostField<Real>& potential) const {
+    Tecplot::writeScalar(log_.path(fileName), axesOf(potential), scalarWithWalls(potential.view(), potentialBoundaries_), "Potential");
 }
 
 template<typename Real>
@@ -64,11 +66,25 @@ void FieldFiles<Real>::writePressure(const char* fileName, const HostField<Real>
 }
 
 template<typename Real>
+void FieldFiles<Real>::writeSixFiles(const FlowFields<Real>& fields, const std::string& prefix) const {
+    writeTemperature((prefix + "Tmpr.dat").c_str(), fields.temperature.downloadCurrent());
+    for (size_t axis = 0; axis < 3; ++axis)
+        writeVelocity((prefix + velocitySnapshots[axis]).c_str(), axis, fields.velocity[axis].downloadCurrent());
+    writePotential((prefix + "Potential.dat").c_str(), fields.potential.download());
+    writePressure((prefix + "Pres.dat").c_str(), fields.pressure.download(fields.pressureCorrection.handle()));
+}
+
+template<typename Real>
 void FieldFiles<Real>::writeSnapshots(const FlowFields<Real>& fields) const {
-    writeTemperature("Tmpr.dat", fields.temperature.downloadCurrent());
-    for (size_t axis = 0; axis < 3; ++axis) writeVelocity(velocitySnapshots[axis], axis, fields.velocity[axis].downloadCurrent());
-    writePotential(fields.potential.download());
-    writePressure("Pres.dat", fields.pressure.download(fields.pressureCorrection.handle()));
+    writeSixFiles(fields, "");
+}
+
+template<typename Real>
+void FieldFiles<Real>::writeSnapshotsInto(const FlowFields<Real>& fields, const std::string& folder) const {
+    std::error_code error;
+    std::filesystem::create_directories(log_.path(folder.c_str()), error);
+    if (error) throw std::runtime_error("cfdSolver: could not create the snapshot folder " + log_.path(folder.c_str()) + ": " + error.message());
+    writeSixFiles(fields, folder + "/");
 }
 
 template<typename Real>

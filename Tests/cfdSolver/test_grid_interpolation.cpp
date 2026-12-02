@@ -13,9 +13,11 @@
 #include <gtest/gtest.h>
 #include "setup/GridInterpolation.h"
 #include "setup/GhostLayers.h"
+#include "CfdTestHelpers.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iomanip>
 #include <limits>
 #include <random>
 #include <stdexcept>
@@ -71,6 +73,33 @@ IntrpMesh meshOfMeshIntrp(int nx, int ny, int nz, double aspectRatio, double wid
     meshAxisOfMeshIntrp(nz, 1.0, mesh.Z, mesh.Zp);
     return mesh;
 }
+
+/**
+ * @brief Whether the run's grid lines of one axis are those of Mesh_Intrp.f90 to the project's tolerance, cfdtest::IsClose.
+ *
+ * The two lists come from two compiled copies of one formula, the run's and this file's transcription. A compiler whose default
+ * floating-point model lets it fuse multiplications with additions, reorder arithmetic and call vector versions of the maths functions
+ * (the default `-fp-model=fast` of Intel's icpx) may round the copies differently in the last digit, so it does not promise equal bits.
+ * A wrong clustering strength, cavity length or number of intervals moves the lines by many orders of magnitude more than the tolerance.
+ * @param run The positions the run's mesh holds.
+ * @param original The positions of the transcription.
+ * @return Success, or a failure that names the first position that differs.
+ */
+::testing::AssertionResult sameGridLines(const std::vector<double>& run, const std::vector<double>& original) {
+    if (run.size() != original.size()) return ::testing::AssertionFailure() << run.size() << " positions where the original has " << original.size();
+    for (size_t i = 0; i < run.size(); ++i)
+        if (!cfdtest::IsClose(original[i], run[i]))
+            return ::testing::AssertionFailure() << std::setprecision(17) << "position " << i << " is " << run[i] << " where the original has " << original[i];
+    return ::testing::AssertionSuccess();
+}
+
+/**
+ * @brief How far an interpolated number may be from the transcription's.
+ *
+ * The interpolation divides by cell widths and gaps as small as 1e-5 (clustering strength 13), so a last-digit difference of 1e-16 between
+ * the two copies of the mesh formula (see sameGridLines) becomes a difference of a few 1e-12 in an interpolated number.
+ */
+constexpr double kInterpolationTolerance = 1e-10;
 
 /// @brief An array with the bounds of a Fortran declaration, which refuses an index outside them, and a record of which elements were set.
 class FortranArray {
@@ -314,16 +343,16 @@ TEST(GridInterpolationTest, StoredAndInteriorExtentsAreTheOriginalsDeclarations)
     EXPECT_EQ(interior(Quantity::Pressure), "5x6x7");
 }
 
-TEST(GridInterpolationTest, TheRunsMeshWithClusteringStrength13IsMeshIntrpsMeshBitForBit) {
+TEST(GridInterpolationTest, TheRunsMeshWithClusteringStrength13IsMeshIntrpsMesh) {
     const SimulationConfig config = runConfig(7, 5, 9);
     const Mesh<double> mesh = Mesh<double>::generate(config);
     const IntrpMesh literal = meshOfMeshIntrp(7, 5, 9, config.aspectRatio, config.widthRatio);
-    EXPECT_TRUE(mesh.nodes()[0] == literal.X);
-    EXPECT_TRUE(mesh.nodes()[1] == literal.Y);
-    EXPECT_TRUE(mesh.nodes()[2] == literal.Z);
-    EXPECT_TRUE(mesh.centres()[0] == literal.Xp);
-    EXPECT_TRUE(mesh.centres()[1] == literal.Yp);
-    EXPECT_TRUE(mesh.centres()[2] == literal.Zp);
+    EXPECT_TRUE(sameGridLines(mesh.nodes()[0], literal.X));
+    EXPECT_TRUE(sameGridLines(mesh.nodes()[1], literal.Y));
+    EXPECT_TRUE(sameGridLines(mesh.nodes()[2], literal.Z));
+    EXPECT_TRUE(sameGridLines(mesh.centres()[0], literal.Xp));
+    EXPECT_TRUE(sameGridLines(mesh.centres()[1], literal.Yp));
+    EXPECT_TRUE(sameGridLines(mesh.centres()[2], literal.Zp));
 }
 
 TEST(GridInterpolationTest, AgreesWithATranscriptionOfMeshIntrpAtEveryPointWhereTheOriginalIsDefined) {
@@ -350,7 +379,7 @@ TEST(GridInterpolationTest, AgreesWithATranscriptionOfMeshIntrpAtEveryPointWhere
                             continue;
                         }
                         ++compared;
-                        ASSERT_NEAR(production.cells[at], reference.get(i + 1, j + 1, k + 1), 1e-13) << "at (" << i + 1 << ", " << j + 1 << ", " << k + 1 << ")";
+                        ASSERT_NEAR(production.cells[at], reference.get(i + 1, j + 1, k + 1), kInterpolationTolerance) << "at (" << i + 1 << ", " << j + 1 << ", " << k + 1 << ")";
                     }
             EXPECT_EQ(compared + undefined, production.cells.size());
             if (quantity != Quantity::Pressure) EXPECT_EQ(undefined, 0u) << "the original's search stays inside its arrays for every point of this field";

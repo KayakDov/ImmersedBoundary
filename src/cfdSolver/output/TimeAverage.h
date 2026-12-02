@@ -7,10 +7,31 @@
 #ifndef CFDSOLVER_TIMEAVERAGE_H
 #define CFDSOLVER_TIMEAVERAGE_H
 
+#include <cmath>
 #include <vector>
 
 #include "../fields/FlowFields.h"
 #include "FieldFiles.h"
+
+/**
+ * @ingroup cfd_solver
+ * @brief The angle of a Fourier mode at a time, in the number type of the run.
+ *
+ * The product of the frequency and the time is formed in double precision. A single precision run then takes it modulo a whole turn
+ * before it narrows it: a 32-bit number that is large cannot say where in the turn it is, so the cosine and sine of the narrowed
+ * product would be wrong long before the run is. A double precision run keeps the product as it is, which is what the original does.
+ *
+ * @tparam Real The number type of the run.
+ * @param frequency The angular frequency of the mode.
+ * @param time The simulated time, in double precision.
+ * @return The angle frequency * time, which for single precision is between 0 and a whole turn.
+ */
+template<typename Real>
+Real fourierAngle(double frequency, double time) {
+    const double angle = frequency * time;
+    if constexpr (sizeof(Real) == 4) return (Real)std::fmod(angle, 6.283185307179586476925286766559);
+    else return (Real)angle;
+}
 
 /**
  * @ingroup cfd_solver
@@ -31,9 +52,10 @@ public:
 
     /**
      * @brief Adds one time step's contribution, after the step has completed.
-     * @param elapsedTime Simulated time at the end of the step.
+     * @param elapsedTime Simulated time at the end of the step. Always double precision: a single precision clock cannot add a small
+     * time step to a large time correctly, and the Fourier angles are worked out from it.
      */
-    void accumulate(Real elapsedTime);
+    void accumulate(double elapsedTime);
 
     /**
      * @brief Ends the averaging: writes Vx_av.dat, Vy_av.dat, Vz_av.dat, Tmpr_av.dat, Amplitudes.dat,

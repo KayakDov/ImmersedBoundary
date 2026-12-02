@@ -23,7 +23,7 @@ variable of Alex's Fortran program that the setting replaces.
 - [Mesh spacing](#section-mesh) (`mesh`)
 - [Time averages and Fourier modes](#section-time_averaging) (`time_averaging`)
 - [Checks and diagnostics](#section-diagnostics) (`diagnostics`)
-- [History probe](#section-history_probe) (`history_probe`)
+- [History probes](#section-history_probe) (`history_probe`)
 - [Restart and checkpoints](#section-restart) (`restart`)
 - [Output files](#section-output) (`output`)
 - [GPU placement](#section-gpu) (`gpu`)
@@ -252,10 +252,27 @@ Kept so that every number of a Conv.dat has a place in the file. Changing it cha
 
 A report gives the step number, the time step, the clock, the end time and the five residuals RNSx, RNSy, RNSz, RTmpr and RDP, in the format of the original's progress lines. The original's Iprint also carried the restart choice in its sign (negative: read initial values from a file); here that is the separate setting resume_from_this_restart_file.
 
+### `numerics.floating_point_precision`
+
+**Whether the run computes with 64-bit (double) or 32-bit (single) numbers.**
+
+- Type: one of "double", "single"
+- Default: `"double"`
+- Fortran: None. The original is double precision throughout (its constants are written like 1.85D7) and has no single precision mode.
+- Choices:
+  - "double" (also "double_precision" "64_bit"): 64-bit numbers, about 16 significant digits. What the original uses everywhere.
+  - "single" (also "single_precision" "32_bit" "float"): 32-bit numbers, about 7 significant digits. About half the memory and often much faster, with less accuracy.
+
+Double is what the original uses everywhere, and every comparison with the original's results assumes it. Single keeps about 7 significant digits instead of about 16. It needs about half the memory for the fields and the solvers, so a larger grid fits on a GPU, and it can be much faster on GPUs that do 64-bit arithmetic slowly, as most graphics cards do. The price is accuracy: rounding errors of about one part in ten million enter every step, so the residuals cannot be expected to fall much below 1e-6, a stop_early_when_largest_residual_is_below threshold near or below that may never be reached, the conservation checks show errors of that size instead of the tiny ones of double precision, and a flow that is sensitive to small disturbances, such as one at a high Grashof number or a long run, can drift away from the double precision result. A mesh with very narrow cells, such as the strong clustering of the original's default settings, can cost more digits than that, because the narrowest cells make the equations for the pressure and the temperature stiffer. Run a case in both precisions on a coarse grid or a short time and compare them before relying on single precision.
+
+Some things do not change with the precision. The mesh is worked out in double precision and then rounded, so both precisions run on the same mesh to 7 digits. The clock and the Fourier angles are always computed in double precision, because a 32-bit clock stops advancing correctly once the step is small next to the time. Conv.ddd is always written with 8-byte numbers, as the original's Fortran reads it. Conv.out says when a run is in single precision.
+
+checkpoint.cfdc is written in the run's precision, and a run of either precision can resume from a checkpoint of the other: the numbers are converted when the file is read. A single precision checkpoint keeps its clock in 32 bits too, so a run resumed from it starts its clock right to about 7 digits, and the run then keeps it in double precision again.
+
 <a id="section-initial_conditions"></a>
 ## Values of a fresh start (`initial_conditions`)
 
-What the fields hold at the start of a run that does not resume from a restart file. A run that resumes ignores this section.
+What the fields hold at the start of a run that does not resume from a restart file: a constant for each field, and optionally a text file that gives some or all of the fields cell by cell. A run that resumes takes every field from its restart file, so it cannot also name a file here, and it ignores the constants.
 
 ### `initial_conditions.initial_temperature_deviation_everywhere`
 
@@ -265,7 +282,7 @@ What the fields hold at the start of a run that does not resume from a restart f
 - Default: `1e-06`
 - Fortran: `Tmpr = 1.D-06` in init_3D.f90
 
-The original starts from 1e-6, a small value that keeps the first relative residuals finite and lets the flow develop from a tiny perturbation. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh; a run that resumes from a restart file takes its fields from the file.
+The original starts from 1e-6, a small value that keeps the first relative residuals finite and lets the flow develop from a tiny perturbation. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh, and only for a field that the file named by read_initial_fields_from_this_file does not set; a run that resumes from a restart file takes its fields from the file.
 
 ### `initial_conditions.initial_x_velocity_everywhere`
 
@@ -275,7 +292,7 @@ The original starts from 1e-6, a small value that keeps the first relative resid
 - Default: `1e-05`
 - Fortran: `VMx = 10.D-06` in init_3D.f90
 
-The original starts from 10e-6, ten times the others, which gives the flow a small preferred direction. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh; a run that resumes from a restart file takes its fields from the file.
+The original starts from 10e-6, ten times the others, which gives the flow a small preferred direction. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh, and only for a field that the file named by read_initial_fields_from_this_file does not set; a run that resumes from a restart file takes its fields from the file.
 
 ### `initial_conditions.initial_y_velocity_everywhere`
 
@@ -285,7 +302,7 @@ The original starts from 10e-6, ten times the others, which gives the flow a sma
 - Default: `1e-06`
 - Fortran: `VMy = 1.D-06` in init_3D.f90
 
-The original starts from 1e-6. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh; a run that resumes from a restart file takes its fields from the file.
+The original starts from 1e-6. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh, and only for a field that the file named by read_initial_fields_from_this_file does not set; a run that resumes from a restart file takes its fields from the file.
 
 ### `initial_conditions.initial_z_velocity_everywhere`
 
@@ -295,7 +312,7 @@ The original starts from 1e-6. The same constant is put in both time levels the 
 - Default: `1e-06`
 - Fortran: `VMz = 1.D-06` in init_3D.f90
 
-The original starts from 1e-6. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh; a run that resumes from a restart file takes its fields from the file.
+The original starts from 1e-6. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh, and only for a field that the file named by read_initial_fields_from_this_file does not set; a run that resumes from a restart file takes its fields from the file.
 
 ### `initial_conditions.initial_pressure_everywhere`
 
@@ -305,7 +322,39 @@ The original starts from 1e-6. The same constant is put in both time levels the 
 - Default: `1e-06`
 - Fortran: `Prs = 1.D-06` in init_3D.f90
 
-The original starts from 1e-6. The pressure is determined only up to a constant, so this value has no effect on the velocity or temperature. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh; a run that resumes from a restart file takes its fields from the file.
+The original starts from 1e-6. The pressure is determined only up to a constant, so this value has no effect on the velocity or temperature. The same constant is put in both time levels the second-order scheme keeps, so the first step sees a flow that has not changed. It is used only by a run that starts fresh, and only for a field that the file named by read_initial_fields_from_this_file does not set; a run that resumes from a restart file takes its fields from the file.
+
+### `initial_conditions.read_initial_fields_from_this_file`
+
+**A text file that sets the starting temperature deviation, velocities or pressure cell by cell, or null to start every field from the constants above.**
+
+- Type: text in quotes, or null for "not set"
+- Default: `null (not set)`
+- Fortran: None. The original starts from the constants of init_3D.f90, or from Conv.ddd.
+- Cost: The file is read twice: when the configuration is loaded, to check it, and at the start of the run. Reading takes a fraction of a second for every million values, so about a second for the five fields of a 100 x 100 x 100 grid. Host memory: the fields that the file sets, in the run's precision, until they are copied to the GPUs.
+
+Use it to start from a flow that you have made yourself: a chosen disturbance, a field from another program, or the fields of an earlier run that you have edited. Each field that the file sets replaces the constant of that field; a field that the file leaves out starts from its constant. The file cannot be combined with restart.resume_from_this_restart_file, which already holds every field, and the program refuses the combination.
+
+The file has one section for each field it sets. A section begins with the field's name, and the field's values follow, on the same line or the lines after it, one value for each cell inside the walls, separated by spaces, tabs, commas or line ends. The names are temperature_deviation, x_velocity, y_velocity, z_velocity and pressure, in any case of letters; the original's variable names are accepted too (tmpr, vmx, vmy, vmz and prs), and so are velocity_x, velocity_y and velocity_z. The sections come in any order, each at most once. A # begins a comment that runs to the end of the line, and a number may be written with a Fortran exponent, as in 1.0D-06.
+
+The values run with x fastest, then y, then z, which is the order of the original's arrays, whose first index runs fastest: first the cells along x at the smallest y and z, then the next row along y, then the next plane along z. With Nx, Ny and Nz the grid.grid_length_x, grid.grid_length_y and grid.grid_length_z of this run, the temperature deviation and the pressure have a value at the centre of each of (Nx+1) x (Ny+1) x (Nz+1) cells. A velocity component has one value fewer along its own axis, because it lives on the faces between the cells: the x velocity has Nx x (Ny+1) x (Nz+1) values, the y velocity (Nx+1) x Ny x (Nz+1), and the z velocity (Nx+1) x (Ny+1) x Nz. Number the grid lines along an axis from 0 at the wall where the axis begins, as the file of mesh.read_grid_line_positions_from_this_file does: then the k-th value along an axis, counting from 1, lies at the centre of the cell between grid lines k-1 and k, except for a velocity component along its own axis, whose k-th value lies on grid line k. The mesh tables that Conv.out holds (output.print_mesh_tables_to_conv_out) give the positions. The wall layers of the original's arrays are not in the file; the velocity on the faces at the walls is zero.
+
+The temperature is the deviation from the conduction profile 1 - x/aspect_ratio, with x the position of the cell centre, which is how the program holds it and what the original's Tmpr is. To start from a temperature T, give T - (1 - x/aspect_ratio) at each cell. The pressure enters the first step through its gradient, which a constant does not have, so give a pressure that goes with the velocity you give, or leave it out.
+
+Both time levels that the second-order scheme keeps start from the file's values, as they do from a constant, so the first step sees a flow that has not changed. The velocity does not have to satisfy the continuity equation exactly: the original's constants do not either, and the pressure correction of every step brings the velocity onto one that does.
+
+The program reads the file when it loads the configuration, so --check-config reports a word that is neither a number nor a field's name, a value that is not a finite number, a field that is given twice, and a field with too many or too few values, naming the number that the grid needs and the line the trouble is on. In single precision (numerics.floating_point_precision) the values are rounded to 32 bits as they are read, and a number too large for 32 bits is refused. Relative paths are relative to the folder the program is started from.
+
+Example of the layout, on a grid of 2 x 1 x 1 intervals, which is smaller than the program accepts (each number of intervals must be at least 2) and is used only to keep the example short. The temperature deviation has 3 x 2 x 2 = 12 values and the x velocity has 2 x 2 x 2 = 8:
+
+    # the temperature deviation, with x running fastest
+    temperature_deviation
+      0.001 0.002 0.003   # y = 1, z = 1
+      0.004 0.005 0.006   # y = 2, z = 1
+      0.007 0.008 0.009   # y = 1, z = 2
+      0.010 0.011 0.012   # y = 2, z = 2
+    x_velocity
+      0 0 0 0 0 0 0 0
 
 <a id="section-temperature"></a>
 ## Temperature equation (`temperature`)
@@ -570,7 +619,7 @@ MeshStretch.f90 holds `X = X - a * Sin(2 Pi X)` (and the same for Y with b and Z
 - Default: `0.12`
 - Fortran: a = 0.12D0 in MeshStretch.f90
 
-The constant a that the original's commented sine line would use, 0.12. Its magnitude must stay below 1/(2 pi), about 0.159.
+The constant a that the original's commented sine line would use, 0.12. Its magnitude must stay below 1/(2 pi times the number of waves), about 0.159 for one wave.
 
 ### `mesh.sine_distortion_amplitude_along_y`
 
@@ -580,7 +629,7 @@ The constant a that the original's commented sine line would use, 0.12. Its magn
 - Default: `0.12`
 - Fortran: b = 0.12D0 in MeshStretch.f90
 
-The constant b that the original's commented sine line would use, 0.12. Its magnitude must stay below 1/(2 pi), about 0.159.
+The constant b that the original's commented sine line would use, 0.12. Its magnitude must stay below 1/(2 pi times the number of waves), about 0.159 for one wave.
 
 ### `mesh.sine_distortion_amplitude_along_z`
 
@@ -590,7 +639,51 @@ The constant b that the original's commented sine line would use, 0.12. Its magn
 - Default: `0.12`
 - Fortran: c = 0.12D0 in MeshStretch.f90
 
-The constant c that the original's commented sine line would use, 0.12. Its magnitude must stay below 1/(2 pi), about 0.159.
+The constant c that the original's commented sine line would use, 0.12. Its magnitude must stay below 1/(2 pi times the number of waves), about 0.159 for one wave.
+
+### `mesh.sine_distortion_number_of_waves_along_x`
+
+**Whole waves of the sine law along x; used only when the sine law is on.**
+
+- Type: whole number, at least 1
+- Default: `1`
+- Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
+
+The wavelength of the sine law is the length of the x axis divided by this number, so 1, the original's `Sin(2 Pi X)`, is one wave across the whole axis and 2 is two waves, each half as long. The number is whole so that the law leaves both walls where they are. The magnitude of the amplitude must stay below 1/(2 pi times this number), or the grid lines cross and the file is rejected.
+
+### `mesh.sine_distortion_number_of_waves_along_y`
+
+**Whole waves of the sine law along y; used only when the sine law is on.**
+
+- Type: whole number, at least 1
+- Default: `1`
+- Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
+
+The wavelength of the sine law is the length of the y axis divided by this number, so 1, the original's `Sin(2 Pi X)`, is one wave across the whole axis and 2 is two waves, each half as long. The number is whole so that the law leaves both walls where they are. The magnitude of the amplitude must stay below 1/(2 pi times this number), or the grid lines cross and the file is rejected.
+
+### `mesh.sine_distortion_number_of_waves_along_z`
+
+**Whole waves of the sine law along z; used only when the sine law is on.**
+
+- Type: whole number, at least 1
+- Default: `1`
+- Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
+
+The wavelength of the sine law is the length of the z axis divided by this number, so 1, the original's `Sin(2 Pi X)`, is one wave across the whole axis and 2 is two waves, each half as long. The number is whole so that the law leaves both walls where they are. The magnitude of the amplitude must stay below 1/(2 pi times this number), or the grid lines cross and the file is rejected.
+
+### `mesh.read_grid_line_positions_from_this_file`
+
+**A text file that gives the position of every grid line, or null to use the mesh laws of this section.**
+
+- Type: text in quotes, or null for "not set"
+- Default: `null (not set)`
+- Fortran: None. The original builds its mesh with the tanh law of MeshStretch.f90 and has no way to read one.
+
+When a file is named, the grid lines are exactly the positions in it, and every other setting of this section is ignored. The file has a section for each axis, which begins with a line that holds the axis's letter, x, y or z. The positions of that axis follow, in increasing order, separated by spaces, commas or line ends: the original's X, Y or Z, which are the cell corners including both walls. The first is 0, the last is the length of the axis (physics.aspect_ratio along x, physics.width_ratio along y, 1 along z), and there are intervals + 2 of them, where the intervals are grid.grid_length_x, grid_length_y or grid_length_z. A # begins a comment. The program checks all of this when it reads the file, and --check-config does so too.
+
+Restarting with another grid (restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs) is not available with this setting, because the lines of the file's own grid are not known.
+
+Relative paths are relative to the folder the program is started from.
 
 <a id="section-time_averaging"></a>
 ## Time averages and Fourier modes (`time_averaging`)
@@ -683,9 +776,9 @@ The original checks at every step, which is the default of 1. With a larger numb
 In Conv.dat 0 means both, a negative number temperature only and a positive number flow only. The original prints which, and then solves both whatever the value.
 
 <a id="section-history_probe"></a>
-## History probe (`history_probe`)
+## History probes (`history_probe`)
 
-The point of the cavity whose temperature and velocities History.dat records at every step.
+The point of the cavity whose temperature and z velocity History.dat records at every step, and, if wanted, more points that have History files of their own.
 
 ### `history_probe.x_position_of_probe`
 
@@ -697,6 +790,8 @@ The point of the cavity whose temperature and velocities History.dat records at 
 
 The probe is the grid cell whose centre is nearest this position (the cells at the walls are not candidates), and History.dat records the z velocity and the temperature deviation there at every step. Positions are in the units of the cavity, which spans 0 to the aspect ratio along x, 0 to the width ratio along y and 0 to 1 along z. A null position is the middle cell, number (N+2)/2 of the grid along that axis, which is where the original puts the probe along y and z. The original's x position is 0.05, which is the default.
 
+The temperature is read at the centre of that cell and the z velocity at the face above it, as the original reads both with the one index. The z velocity is stored on the faces between cells, one fewer than there are cells along z, so the top cell has no face above it; a probe whose nearest cell is the top one reads the z velocity of the face below it.
+
 ### `history_probe.y_position_of_probe`
 
 **Where along y History.dat samples the flow; null is the middle cell.**
@@ -707,6 +802,8 @@ The probe is the grid cell whose centre is nearest this position (the cells at t
 
 The probe is the grid cell whose centre is nearest this position (the cells at the walls are not candidates), and History.dat records the z velocity and the temperature deviation there at every step. Positions are in the units of the cavity, which spans 0 to the aspect ratio along x, 0 to the width ratio along y and 0 to 1 along z. A null position is the middle cell, number (N+2)/2 of the grid along that axis, which is where the original puts the probe along y and z.
 
+The temperature is read at the centre of that cell and the z velocity at the face above it, as the original reads both with the one index. The z velocity is stored on the faces between cells, one fewer than there are cells along z, so the top cell has no face above it; a probe whose nearest cell is the top one reads the z velocity of the face below it.
+
 ### `history_probe.z_position_of_probe`
 
 **Where along z History.dat samples the flow; null is the middle cell.**
@@ -716,6 +813,53 @@ The probe is the grid cell whose centre is nearest this position (the cells at t
 - Fortran: k_z_write = Nz2 / 2 in Solution_time_Q2D.f90
 
 The probe is the grid cell whose centre is nearest this position (the cells at the walls are not candidates), and History.dat records the z velocity and the temperature deviation there at every step. Positions are in the units of the cavity, which spans 0 to the aspect ratio along x, 0 to the width ratio along y and 0 to 1 along z. A null position is the middle cell, number (N+2)/2 of the grid along that axis, which is where the original puts the probe along y and z.
+
+The temperature is read at the centre of that cell and the z velocity at the face above it, as the original reads both with the one index. The z velocity is stored on the faces between cells, one fewer than there are cells along z, so the top cell has no face above it; a probe whose nearest cell is the top one reads the z velocity of the face below it.
+
+### `history_probe.x_positions_of_extra_probes`
+
+**The x positions of extra history probes, one entry per probe, each with a History file of its own. Empty by default.**
+
+- Type: list of numbers
+- Default: `[]`
+- Fortran: None. The original has the one probe, which is set by x_position_of_probe, y_position_of_probe and z_position_of_probe above.
+- Cost: Each extra probe adds two single-number copies on the GPUs to the reads of every recorded step, which are done together with the ones that History.dat and Serie.dat need, so the cost does not depend on the grid, and one line of text in its file; a probe adds no array.
+
+This list is for x. A run can sample the flow at more points than the one that History.dat holds. The three settings x_positions_of_extra_probes, y_positions_of_extra_probes and z_positions_of_extra_probes are three lists, and entry k of each is the position of extra probe k. For example, x_positions_of_extra_probes = [0.2, 0.5] with z_positions_of_extra_probes = [0.1, 0.9] puts probe 1 at x = 0.2, z = 0.1 and probe 2 at x = 0.5, z = 0.9, both at the middle of y, because the list for y is empty. An empty list, which is the default, puts every extra probe at the middle cell along its axis, number (N+2)/2 of the grid; unlike the probe above, an extra probe has no default of x = 0.05. The lists that are not empty must all be as long as each other.
+
+Each extra probe is found and read as the probe above is, which the documentation of x_position_of_probe, y_position_of_probe and z_position_of_probe gives in full, including what is read in the top cell. Positions must lie inside the cavity: 0 to the aspect ratio along x, 0 to the width ratio along y and 0 to 1 along z. Each probe writes a file of its own, History_extra_1.dat for entry 1 of the lists, History_extra_2.dat for entry 2, and so on, in the folder of History.dat. A line has the same form as a line of History.dat, the clock, the z velocity and the temperature, and, as for History.dat, each run adds its lines to the end of what an earlier run left. The files are written exactly when History.dat is: while output.write_serie_dat_and_history_dat is on, and at the steps that output.write_serie_dat_and_history_dat_every_this_many_time_steps chooses. At the start of a run the terminal and Conv.out say which cell every probe, History.dat's too, reads, and where its centre is.
+
+At most 100 extra probes are allowed, because each keeps its file open for the whole run and an operating system allows a program only so many open files. Every file that was asked for is opened at the start of the run, so a mistake shows then and not after hours of computing.
+
+### `history_probe.y_positions_of_extra_probes`
+
+**The y positions of extra history probes, one entry per probe, each with a History file of its own. Empty by default.**
+
+- Type: list of numbers
+- Default: `[]`
+- Fortran: None. The original has the one probe, which is set by x_position_of_probe, y_position_of_probe and z_position_of_probe above.
+- Cost: Each extra probe adds two single-number copies on the GPUs to the reads of every recorded step, which are done together with the ones that History.dat and Serie.dat need, so the cost does not depend on the grid, and one line of text in its file; a probe adds no array.
+
+This list is for y. A run can sample the flow at more points than the one that History.dat holds. The three settings x_positions_of_extra_probes, y_positions_of_extra_probes and z_positions_of_extra_probes are three lists, and entry k of each is the position of extra probe k. For example, x_positions_of_extra_probes = [0.2, 0.5] with z_positions_of_extra_probes = [0.1, 0.9] puts probe 1 at x = 0.2, z = 0.1 and probe 2 at x = 0.5, z = 0.9, both at the middle of y, because the list for y is empty. An empty list, which is the default, puts every extra probe at the middle cell along its axis, number (N+2)/2 of the grid; unlike the probe above, an extra probe has no default of x = 0.05. The lists that are not empty must all be as long as each other.
+
+Each extra probe is found and read as the probe above is, which the documentation of x_position_of_probe, y_position_of_probe and z_position_of_probe gives in full, including what is read in the top cell. Positions must lie inside the cavity: 0 to the aspect ratio along x, 0 to the width ratio along y and 0 to 1 along z. Each probe writes a file of its own, History_extra_1.dat for entry 1 of the lists, History_extra_2.dat for entry 2, and so on, in the folder of History.dat. A line has the same form as a line of History.dat, the clock, the z velocity and the temperature, and, as for History.dat, each run adds its lines to the end of what an earlier run left. The files are written exactly when History.dat is: while output.write_serie_dat_and_history_dat is on, and at the steps that output.write_serie_dat_and_history_dat_every_this_many_time_steps chooses. At the start of a run the terminal and Conv.out say which cell every probe, History.dat's too, reads, and where its centre is.
+
+At most 100 extra probes are allowed, because each keeps its file open for the whole run and an operating system allows a program only so many open files. Every file that was asked for is opened at the start of the run, so a mistake shows then and not after hours of computing.
+
+### `history_probe.z_positions_of_extra_probes`
+
+**The z positions of extra history probes, one entry per probe, each with a History file of its own. Empty by default.**
+
+- Type: list of numbers
+- Default: `[]`
+- Fortran: None. The original has the one probe, which is set by x_position_of_probe, y_position_of_probe and z_position_of_probe above.
+- Cost: Each extra probe adds two single-number copies on the GPUs to the reads of every recorded step, which are done together with the ones that History.dat and Serie.dat need, so the cost does not depend on the grid, and one line of text in its file; a probe adds no array.
+
+This list is for z. A run can sample the flow at more points than the one that History.dat holds. The three settings x_positions_of_extra_probes, y_positions_of_extra_probes and z_positions_of_extra_probes are three lists, and entry k of each is the position of extra probe k. For example, x_positions_of_extra_probes = [0.2, 0.5] with z_positions_of_extra_probes = [0.1, 0.9] puts probe 1 at x = 0.2, z = 0.1 and probe 2 at x = 0.5, z = 0.9, both at the middle of y, because the list for y is empty. An empty list, which is the default, puts every extra probe at the middle cell along its axis, number (N+2)/2 of the grid; unlike the probe above, an extra probe has no default of x = 0.05. The lists that are not empty must all be as long as each other.
+
+Each extra probe is found and read as the probe above is, which the documentation of x_position_of_probe, y_position_of_probe and z_position_of_probe gives in full, including what is read in the top cell. Positions must lie inside the cavity: 0 to the aspect ratio along x, 0 to the width ratio along y and 0 to 1 along z. Each probe writes a file of its own, History_extra_1.dat for entry 1 of the lists, History_extra_2.dat for entry 2, and so on, in the folder of History.dat. A line has the same form as a line of History.dat, the clock, the z velocity and the temperature, and, as for History.dat, each run adds its lines to the end of what an earlier run left. The files are written exactly when History.dat is: while output.write_serie_dat_and_history_dat is on, and at the steps that output.write_serie_dat_and_history_dat_every_this_many_time_steps chooses. At the start of a run the terminal and Conv.out say which cell every probe, History.dat's too, reads, and where its centre is.
+
+At most 100 extra probes are allowed, because each keeps its file open for the whole run and an operating system allows a program only so many open files. Every file that was asked for is opened at the start of the run, so a mistake shows then and not after hours of computing.
 
 <a id="section-restart"></a>
 ## Restart and checkpoints (`restart`)
@@ -880,6 +1024,23 @@ The original prints ` Initial: Nu= ... Ekin= ...` to the screen after setting up
 - Cost: One host copy of every field, and file writing, at the end of the run.
 
 The original has these six writes in its source, in Solution_time_Q2D.f90 after the time loop, with the matching Open statements in ConvMain_3D_Q2D.f90, but the writes are commented out, so its runs leave the files empty. Turning this on runs them: Tecplot point files of the whole fields, with the conduction profile added to the temperature and the wall values included. They are large for large grids.
+
+### `output.write_tecplot_field_snapshots_every_this_many_time_steps`
+
+**During the run, write Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat into a new folder every this many steps; 0 writes none.**
+
+- Type: whole number, at least 0
+- Default: `0`
+- Fortran: None. The original writes these files only after the time loop, in lines that are commented out.
+- Cost: Each snapshot copies every field to the host, waits for the files to be written, and writes about 54 bytes for each grid point of each of the six fields: about 350 MB for a 100 x 100 x 100 grid. Choose the number so that the snapshots fit on the disk: a snapshot every 100 steps of a run of 100000 steps on that grid is about 350 GB. If the disk fills, the run stops with a message that names the file that could not be written completely.
+
+With a number above 0, the program writes the six Tecplot point files of write_tecplot_field_snapshots_at_end_of_run, with the conduction profile added to the temperature and the wall values included, into a folder of their own after every time step whose number is a multiple of this setting. Use it to follow a flow as it develops, to make a movie of it, or to see when it turns unsteady. 0, the default, writes none, and a run is then exactly what it was. The original has no such output: its six writes come once, after the time loop, and are commented out.
+
+The number of a step is the clock divided by numerics.time_step_size, rounded. A run that starts from rest numbers its steps 1, 2, 3 and so on, as the Istp of the progress lines does, and a run that resumes from a restart file continues the count from its clock. With 500 here, a run from rest writes after steps 500, 1000, 1500 and so on, and so does a run that resumes at step 730, whose first snapshot comes after step 1000. The folders are named snapshot_step_ and the number in eight digits, so that they sort in time order: snapshot_step_00000500, snapshot_step_00001000. They are in output.output_directory, and each holds Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat. The terminal and Conv.out say, for each snapshot, the step, the clock and the folder.
+
+A folder that exists already is written into again and its six files are replaced, as a new run in the same directory replaces the other files of an earlier run. A run that starts its clock again at zero, which is a fresh run or a resumed one with restart.reset_clock_to_zero_after_reading, therefore replaces the snapshots of an earlier run that have the same numbers; give it another output.output_directory to keep them. Changing numerics.time_step_size when you resume changes what a step number means, with the same effect.
+
+The six files that write_tecplot_field_snapshots_at_end_of_run writes when the run ends are not changed by this setting: they stay in output.output_directory itself, beside the folders. When the last step of a run is one of the snapshots, its folder and those files hold the same fields.
 
 ### `output.write_steady_state_ddd_at_end_of_run`
 

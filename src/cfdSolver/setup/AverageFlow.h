@@ -35,6 +35,13 @@ public:
     template<typename Real>
     static void run(const SimulationConfig& config, const Mesh<Real>& mesh, Real gravitationalScale, const HostFlow<Real>& flow,
                     const RunLog& log);
+
+    /**
+     * @brief Finds the length of the two files that run() writes, Psi_Yaverage.dat and Tmpr_Yaverage.dat.
+     * @param intervals The grid intervals (Nx, Ny, Nz); the files have a point for each of (Nx+3) by (Nz+3) positions.
+     * @return The two lengths added, in bytes; exact unless a number is negative with a three-digit exponent, as Tecplot::scalarFileBytes() says.
+     */
+    static uint64_t fileBytes(const XYZ<int>& intervals);
 };
 
 #endif //CFDSOLVER_AVERAGEFLOW_H

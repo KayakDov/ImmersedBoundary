@@ -70,6 +70,13 @@ public:
     static uint64_t largestRecordBytes(const XYZ<int>& intervals);
 
     /**
+     * @brief Finds the length that a Conv.ddd of a grid has: the ten records of the table above, each with its two markers.
+     * @param intervals The grid intervals (Nx, Ny, Nz).
+     * @return The length in bytes of the file write() makes for this grid, whatever precision the run computes in, since the numbers are always 8 bytes.
+     */
+    static uint64_t fileBytes(const XYZ<int>& intervals);
+
+    /**
      * @brief Works out the grid from the lengths of a file's first five records.
      * @param recordBytes Lengths in bytes of the velocity x, y, z, temperature and pressure records.
      * @return The grid intervals those lengths belong to, or nothing if no grid has these five lengths.

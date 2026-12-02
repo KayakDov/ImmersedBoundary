@@ -15,6 +15,8 @@
 
 #include "SimulationConfigSchema.h"
 #include "setup/ConvDdd.h"
+#include "setup/GridLineFile.h"
+#include "setup/InitialFieldsFile.h"
 
 namespace config_schema {
 
@@ -383,11 +385,65 @@ std::vector<std::string> crossCheck(const SimulationConfig& config) {
                  << " along " << axisLetters[axis] << ".";
             problems.push_back(text.str());
         }
-        if (config.meshSineDistortionEnabled && std::fabs(config.meshSineAmplitude[axis]) >= 1.0 / (2.0 * kPi)) {
+        const std::vector<double>& extraPositions = config.extraHistoryProbePositions[axis];
+        for (size_t probe = 0; probe < extraPositions.size(); ++probe) {
+            if (extraPositions[probe] >= 0.0 && extraPositions[probe] <= lengths[axis]) continue;
+            std::ostringstream text;
+            text << "history_probe." << axisLetters[axis] << "_positions_of_extra_probes has " << extraPositions[probe] << " as entry " << probe + 1
+                 << ", outside the cavity, which spans 0 to " << lengths[axis] << " along " << axisLetters[axis] << ".";
+            problems.push_back(text.str());
+        }
+        const double largestAmplitude = 1.0 / (2.0 * kPi * config.meshSineWaves[axis]);
+        if (!config.meshGridLinesFile && config.meshSineDistortionEnabled && std::fabs(config.meshSineAmplitude[axis]) >= largestAmplitude) {
             std::ostringstream text;
             text << "mesh.sine_distortion_amplitude_along_" << axisLetters[axis] << " is " << config.meshSineAmplitude[axis]
-                 << "; its magnitude must stay below 1/(2 pi) = " << 1.0 / (2.0 * kPi) << " or the grid lines cross and the mesh folds over.";
+                 << "; with " << config.meshSineWaves[axis] << " wave(s) its magnitude must stay below 1/(2 pi * " << config.meshSineWaves[axis]
+                 << ") = " << largestAmplitude << " or the grid lines cross and the mesh folds over.";
             problems.push_back(text.str());
+        }
+    }
+
+    const size_t extraProbes = config.extraHistoryProbeCount();
+    std::string listedLengths;
+    bool listsDiffer = false;
+    for (size_t axis = 0; axis < 3; ++axis) {
+        const size_t length = config.extraHistoryProbePositions[axis].size();
+        if (length == 0) continue;
+        listsDiffer = listsDiffer || length != extraProbes;
+        listedLengths += (listedLengths.empty() ? "" : ", ") + std::string("history_probe.") + axisLetters[axis] + "_positions_of_extra_probes has " +
+                         std::to_string(length) + (length == 1 ? " entry" : " entries");
+    }
+    if (listsDiffer)
+        problems.push_back("The lists of extra history probe positions must be as long as each other, because entry k of each is the position of extra probe k "
+                           "(a list that is empty puts every extra probe at the middle cell along its axis), but " + listedLengths + ".");
+    if (extraProbes > kMaxExtraHistoryProbes)
+        problems.push_back("The lists of extra history probe positions give " + std::to_string(extraProbes) + " extra probes, but at most " +
+                           std::to_string(kMaxExtraHistoryProbes) + " are allowed, because each keeps its own file open for the whole run and an operating system allows a program only so many open files.");
+    if (extraProbes > 0 && !config.writeSerieAndHistory)
+        problems.push_back("The lists of extra history probe positions give " + std::to_string(extraProbes) + (extraProbes == 1 ? " extra probe" : " extra probes") +
+                           ", but output.write_serie_dat_and_history_dat is off, and the History files of the extra probes are written only while it is on.");
+
+    if (config.meshGridLinesFile) {
+        try {
+            grid_line_file::read(*config.meshGridLinesFile, config.gridIntervals, lengths);
+        } catch (const std::exception& error) {
+            problems.push_back(std::string("mesh.read_grid_line_positions_from_this_file: ") + error.what());
+        }
+        if (config.interpolateRestartOntoThisGrid)
+            problems.push_back("restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs is on, but mesh.read_grid_line_positions_from_this_file is set, "
+                               "and the grid lines of the restart file's own grid are not known.");
+    }
+
+    if (config.initialFieldsFile) {
+        if (config.restartFile)
+            problems.push_back("initial_conditions.read_initial_fields_from_this_file and restart.resume_from_this_restart_file are both set, but a run that resumes takes "
+                               "every field from its restart file, so nothing is left for the initial fields file to set. Set one of them to null.");
+        try {
+            const StaggeredGrid grid(config);
+            if (config.precision == Precision::Single) initial_fields_file::check<float>(*config.initialFieldsFile, grid);
+            else initial_fields_file::check<double>(*config.initialFieldsFile, grid);
+        } catch (const std::exception& error) {
+            problems.push_back(std::string("initial_conditions.read_initial_fields_from_this_file: ") + error.what());
         }
     }
 

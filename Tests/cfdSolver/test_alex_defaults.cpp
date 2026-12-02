@@ -204,12 +204,16 @@ std::vector<Row> theOriginalsBehaviour() {
          main + ":53 reads Eps from Conv.dat; lines 67 and 72 print it and nothing uses it", {"Eps"}, {}},
         {"numerics.print_every_n_steps", Kind::ReadFromConvDat, convDatWholeNumber("Iprint"),
          main + ":56 reads Iprint from Conv.dat; " + time + ":93 to :103 print every Iprint steps", {"Iprint"}, {}},
+        {"numerics.floating_point_precision", Kind::NothingLikeItThere, constant("double"),
+         "the original is double precision throughout (constants like 1.85D7) and has no single precision mode", {}, {}},
 
         {"initial_conditions.initial_temperature_deviation_everywhere", Kind::DecidedBySource, constant(1e-6), init + ":45 `Tmpr = 1.D-06`", {}, {}},
         {"initial_conditions.initial_x_velocity_everywhere", Kind::DecidedBySource, constant(10e-6), init + ":41 `VMx = 10.D-06`", {}, {}},
         {"initial_conditions.initial_y_velocity_everywhere", Kind::DecidedBySource, constant(1e-6), init + ":42 `VMy = 1.D-06`", {}, {}},
         {"initial_conditions.initial_z_velocity_everywhere", Kind::DecidedBySource, constant(1e-6), init + ":43 `VMz = 1.D-06`", {}, {}},
         {"initial_conditions.initial_pressure_everywhere", Kind::DecidedBySource, constant(1e-6), init + ":44 `Prs = 1.D-06`", {}, {}},
+        {"initial_conditions.read_initial_fields_from_this_file", Kind::NothingLikeItThere, constant(nullptr),
+         "the original starts from the constants above, or from Conv.ddd, and cannot read a field cell by cell from a text file", {}, {}},
 
         {"temperature.solve_as_stationary_without_time_derivative", Kind::ReadFromConvDat, onWhenZero("Istat"),
          main + ":57 reads Istat from Conv.dat; :92 to :96 take the stationary equation when Istat is 0", {"Istat"}, {}},
@@ -236,6 +240,10 @@ std::vector<Row> theOriginalsBehaviour() {
         {"mesh.sine_distortion_amplitude_along_x", Kind::DecidedBySource, constant(0.12), mesh + ":18 `a = 0.12D0`", {}, {}},
         {"mesh.sine_distortion_amplitude_along_y", Kind::DecidedBySource, constant(0.12), mesh + ":19 `b = 0.12D0`", {}, {}},
         {"mesh.sine_distortion_amplitude_along_z", Kind::DecidedBySource, constant(0.12), mesh + ":20 `c = 0.12D0`", {}, {}},
+        {"mesh.sine_distortion_number_of_waves_along_x", Kind::NothingLikeItThere, constant(1), "the commented sine line has one wave, Sin(2 Pi X), and no setting for another", {}, {}},
+        {"mesh.sine_distortion_number_of_waves_along_y", Kind::NothingLikeItThere, constant(1), "the commented sine line has one wave, Sin(2 Pi Y), and no setting for another", {}, {}},
+        {"mesh.sine_distortion_number_of_waves_along_z", Kind::NothingLikeItThere, constant(1), "the commented sine line has one wave, Sin(2 Pi Z), and no setting for another", {}, {}},
+        {"mesh.read_grid_line_positions_from_this_file", Kind::NothingLikeItThere, constant(nullptr), "the original builds its mesh with the tanh law and cannot read one", {}, {}},
 
         {"time_averaging.accumulate_time_averages_and_fourier_modes", Kind::ReadFromConvDat, onWhenZero("I_Fourier"),
          main + ":62 reads I_Fourier from Conv.dat; " + time + ":88 and :130 act only when it is 0", {"I_Fourier"}, {}},
@@ -263,6 +271,12 @@ std::vector<Row> theOriginalsBehaviour() {
         {"history_probe.x_position_of_probe", Kind::DecidedBySource, constant(0.05), time + ":37 takes the cell centre nearest x = 0.05", {}, {}},
         {"history_probe.y_position_of_probe", Kind::DecidedBySource, constant(nullptr), time + ":35 `j_y_write = Ny2 / 2`: the middle cell", {}, {}},
         {"history_probe.z_position_of_probe", Kind::DecidedBySource, constant(nullptr), time + ":34 `k_z_write = Nz2 / 2`: the middle cell", {}, {}},
+        {"history_probe.x_positions_of_extra_probes", Kind::NothingLikeItThere, constant(json::array()),
+         "the original has the one probe, which the three settings above decide, and no way to ask for more", {}, {}},
+        {"history_probe.y_positions_of_extra_probes", Kind::NothingLikeItThere, constant(json::array()),
+         "the original has the one probe, which the three settings above decide, and no way to ask for more", {}, {}},
+        {"history_probe.z_positions_of_extra_probes", Kind::NothingLikeItThere, constant(json::array()),
+         "the original has the one probe, which the three settings above decide, and no way to ask for more", {}, {}},
 
         {"restart.resume_from_this_restart_file", Kind::ReadFromConvDat,
          [](const ConvDat& conv) {
@@ -286,6 +300,7 @@ std::vector<Row> theOriginalsBehaviour() {
         {"output.write_wall_clock_seconds_to_cpu_dat", Kind::DecidedBySource, constant(false), main + ":45 opens Cpu.dat and nothing writes to unit 77", {}, {}},
         {"output.print_initial_nusselt_and_kinetic_energy", Kind::DecidedBySource, constant(true), time + ":60 prints Initial: Nu= and Ekin=", {}, {}},
         {"output.write_tecplot_field_snapshots_at_end_of_run", Kind::DecidedBySource, constant(false), time + ":122 to :128 are comments", {}, {}},
+        {"output.write_tecplot_field_snapshots_every_this_many_time_steps", Kind::NothingLikeItThere, constant(0), "the original writes its six field files once, after the time loop, and those lines are comments", {}, {}},
         {"output.write_steady_state_ddd_at_end_of_run", Kind::DecidedBySource, constant(false), main + ":162 to :166 `Write (4)` are comments", {}, {}},
         {"output.write_pres_av_dat_pressure_average", Kind::DecidedBySource, constant(false), time + ":211 `Call Point_Write (... 61, 'Prs')` is a comment", {}, {}},
         {"output.add_conduction_profile_to_y_averaged_temperature", Kind::DecidedBySource, constant(false), "Yaverage.f90:25 to :27 are comments", {}, {}},

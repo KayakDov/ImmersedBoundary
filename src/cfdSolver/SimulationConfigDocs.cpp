@@ -28,6 +28,19 @@ std::string withoutTrailingSpaces(std::string text) {
     return text;
 }
 
+/// @return Whether every line of the paragraph that is not empty begins with four spaces, which marks an example to be shown as it is written.
+bool isPreformatted(const std::string& paragraph) {
+    std::istringstream lines(paragraph);
+    std::string line;
+    bool any = false;
+    while (std::getline(lines, line)) {
+        if (withoutTrailingSpaces(line).empty()) continue;
+        if (line.compare(0, 4, "    ") != 0) return false;
+        any = true;
+    }
+    return any;
+}
+
 /// @return The kind of value the setting takes, in words, with its range or choices.
 std::string typeDescription(const Setting& setting) {
     std::string text;
@@ -163,17 +176,23 @@ std::string wrapText(const std::string& text, size_t width, const std::string& i
         size_t end = all.find("\n\n", start);
         paragraph = all.substr(start, end == std::string::npos ? std::string::npos : end - start);
         start = end == std::string::npos ? all.size() + 1 : end + 2;
-        std::istringstream words(paragraph);
-        std::string word, line;
         std::ostringstream block;
-        while (words >> word) {
-            if (!line.empty() && indent.size() + line.size() + 1 + word.size() > width) {
-                block << withoutTrailingSpaces(indent + line) << "\n";
-                line.clear();
+        if (isPreformatted(paragraph)) {
+            std::istringstream lines(paragraph);
+            std::string row;
+            while (std::getline(lines, row)) block << withoutTrailingSpaces(indent + row) << "\n";
+        } else {
+            std::istringstream words(paragraph);
+            std::string word, line;
+            while (words >> word) {
+                if (!line.empty() && indent.size() + line.size() + 1 + word.size() > width) {
+                    block << withoutTrailingSpaces(indent + line) << "\n";
+                    line.clear();
+                }
+                line += (line.empty() ? "" : " ") + word;
             }
-            line += (line.empty() ? "" : " ") + word;
+            if (!line.empty()) block << withoutTrailingSpaces(indent + line) << "\n";
         }
-        if (!line.empty()) block << withoutTrailingSpaces(indent + line) << "\n";
         if (block.str().empty()) continue;
         if (!firstParagraph) out << withoutTrailingSpaces(indent) << "\n";
         out << block.str();

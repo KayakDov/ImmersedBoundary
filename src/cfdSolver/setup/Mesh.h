@@ -8,6 +8,7 @@
 #define CFDSOLVER_MESH_H
 
 #include <cmath>
+#include <utility>
 #include <vector>
 
 #include "../SimulationConfig.h"
@@ -38,13 +39,16 @@ struct AxisLaw {
     bool clusterTowardsWalls; ///< Whether the tanh law is applied.
     bool sineDistortion;      ///< Whether the sine law is applied before the tanh law.
     Real sineAmplitude;       ///< Amplitude a, b or c of the sine law, `X = X - a Sin(2 Pi X)`.
+    int sineWaves;            ///< Whole waves of the sine law along the axis; 1 is the original's `Sin(2 Pi X)`, and the wavelength is the axis length over this.
 
     /// @param stretchFactor Strength of the tanh clustering.
     /// @param clusterTowardsWalls Whether the tanh law is applied.
     /// @param sineDistortion Whether the sine law is applied.
     /// @param sineAmplitude Amplitude of the sine law.
-    AxisLaw(Real stretchFactor, bool clusterTowardsWalls, bool sineDistortion, Real sineAmplitude)
-        : stretchFactor(stretchFactor), clusterTowardsWalls(clusterTowardsWalls), sineDistortion(sineDistortion), sineAmplitude(sineAmplitude) {}
+    /// @param sineWaves Whole waves of the sine law along the axis.
+    AxisLaw(Real stretchFactor, bool clusterTowardsWalls, bool sineDistortion, Real sineAmplitude, int sineWaves)
+        : stretchFactor(stretchFactor), clusterTowardsWalls(clusterTowardsWalls), sineDistortion(sineDistortion), sineAmplitude(sineAmplitude),
+          sineWaves(sineWaves) {}
 };
 
 /// @return Cell-corner positions of an axis of length `scale`: uniform, then bent and clustered as `law` says.
@@ -55,7 +59,7 @@ std::vector<Real> stretchedNodes(int n, Real scale, const AxisLaw<Real>& law) {
     for (size_t i = 1; i < node.size(); ++i) node[i] = node[i - 1] + uniformStep;
     if (law.sineDistortion) {
         const Real pi = Real(4) * std::atan(Real(1));
-        for (Real& position : node) position = position - law.sineAmplitude * std::sin(Real(2) * pi * position);
+        for (Real& position : node) position = position - law.sineAmplitude * std::sin(Real(2) * pi * Real(law.sineWaves) * position);
     }
     if (!law.clusterTowardsWalls) {
         for (Real& position : node) position = scale * position;
@@ -94,6 +98,23 @@ std::vector<Real> conductionProfileAlong(const std::vector<Real>& centres, Real 
 
 /**
  * @ingroup cfd_solver
+ * @brief Builds one axis of the mesh from the positions of its grid lines.
+ * @param node Cell-corner positions, 0 to `scale`, the original's X.
+ * @param scale Length of the axis.
+ * @return The axis's positions and spacings.
+ */
+template<typename Real>
+AxisSpacing<Real> spacingOfNodes(std::vector<Real> node, Real scale) {
+    AxisSpacing<Real> axis;
+    axis.node = std::move(node);
+    axis.nodeHalf = cellCentres(axis.node, scale);
+    axis.hFull = gapsBetween(axis.node);
+    axis.hHalf = gapsBetween(axis.nodeHalf);
+    return axis;
+}
+
+/**
+ * @ingroup cfd_solver
  * @brief Builds one axis of the mesh.
  * @param n Intervals along the axis (Nx, Ny or Nz).
  * @param scale Length of the axis.
@@ -102,12 +123,7 @@ std::vector<Real> conductionProfileAlong(const std::vector<Real>& centres, Real 
  */
 template<typename Real>
 AxisSpacing<Real> computeAxisSpacing(int n, Real scale, const AxisLaw<Real>& law) {
-    AxisSpacing<Real> axis;
-    axis.node = stretchedNodes(n, scale, law);
-    axis.nodeHalf = cellCentres(axis.node, scale);
-    axis.hFull = gapsBetween(axis.node);
-    axis.hHalf = gapsBetween(axis.nodeHalf);
-    return axis;
+    return spacingOfNodes(stretchedNodes(n, scale, law), scale);
 }
 
 /**
@@ -120,7 +136,7 @@ AxisSpacing<Real> computeAxisSpacing(int n, Real scale, const AxisLaw<Real>& law
  */
 template<typename Real>
 AxisSpacing<Real> computeAxisSpacing(int n, Real scale, Real stretchFactor) {
-    return computeAxisSpacing(n, scale, AxisLaw<Real>(stretchFactor, true, false, Real(0)));
+    return computeAxisSpacing(n, scale, AxisLaw<Real>(stretchFactor, true, false, Real(0), 1));
 }
 
 /**
@@ -132,9 +148,11 @@ template<typename Real>
 class Mesh {
 public:
     /**
-     * @brief Builds the mesh.
-     * @param config Grid size, cavity ratios and stretching factor.
+     * @brief Builds the mesh: from the laws of MeshStretch.f90 and the mesh settings, or, if the configuration names a file of grid
+     * lines, from the positions in it.
+     * @param config Grid size, cavity ratios and mesh settings.
      * @return The mesh.
+     * @throws std::runtime_error if the grid line file is missing or does not fit the grid.
      */
     static Mesh generate(const SimulationConfig& config);
 

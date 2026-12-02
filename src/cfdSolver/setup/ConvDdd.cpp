@@ -147,6 +147,18 @@ uint64_t ConvDdd::largestRecordBytes(const XYZ<int>& intervals) {
     return most;
 }
 
+uint64_t ConvDdd::fileBytes(const XYZ<int>& intervals) {
+    constexpr uint64_t markersOfOneRecord = 2 * sizeof(uint32_t);
+    const std::array<XYZ<int>, 5> extents = recordExtents(intervals);
+    uint64_t bytes = markersOfOneRecord + sizeof(double);
+    for (size_t record = 0; record < extents.size(); ++record) {
+        const uint64_t oneRecord = markersOfOneRecord + cellCount(extents[record]) * sizeof(double);
+        const bool isRepeatedForTheOldLevel = record < 4;
+        bytes += isRepeatedForTheOldLevel ? 2 * oneRecord : oneRecord;
+    }
+    return bytes;
+}
+
 std::optional<XYZ<int>> ConvDdd::gridOfRecordSizes(const std::array<uint64_t, 5>& recordBytes) {
     std::array<uint64_t, 5> numbers{};
     for (size_t i = 0; i < 5; ++i) {

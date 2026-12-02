@@ -146,7 +146,7 @@ std::string renderReferenceMarkdown();
  */
 std::string renderResolvedSettings(const LoadedConfig& loaded);
 
-/// @return `text` wrapped to `width` columns, each line starting with `indent`; blank lines separate paragraphs.
+/// @return `text` wrapped to `width` columns, each line starting with `indent`; blank lines separate paragraphs. A paragraph whose every line begins with four spaces is an example and is kept as it is written.
 std::string wrapText(const std::string& text, size_t width, const std::string& indent);
 
 } // namespace config_schema

@@ -164,5 +164,14 @@ void AverageFlow::run(const SimulationConfig& config, const Mesh<Real>& mesh, Re
     writeTecplot2D(log.path("Tmpr_Yaverage.dat"), averaged.temperature, mesh.centres().x, mesh.centres().z, "Tmpr");
 }
 
+uint64_t AverageFlow::fileBytes(const XYZ<int>& intervals) {
+    const uint64_t points = (uint64_t)(intervals.x + 3) * (uint64_t)(intervals.z + 3);
+    const auto textLength = [](auto... arguments) { return (uint64_t)std::snprintf(nullptr, 0, arguments...); };
+    const uint64_t zone = textLength("ZONE F=POINT, I=%4d, J=%4d\n", intervals.x + 3, intervals.z + 3);
+    const uint64_t onePoint = textLength("%12.5E %12.5E %12.5E\n", 1.0, 1.0, 1.0);
+    const auto file = [&](const char* name) { return textLength(" VARIABLES = \"R\",\"Z\",\"%s\"\n", name) + zone + onePoint * points; };
+    return file("Psi") + file("Tmpr");
+}
+
 template void AverageFlow::run<double>(const SimulationConfig&, const Mesh<double>&, double, const HostFlow<double>&, const RunLog&);
 template void AverageFlow::run<float>(const SimulationConfig&, const Mesh<float>&, float, const HostFlow<float>&, const RunLog&);

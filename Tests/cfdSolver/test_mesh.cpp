@@ -8,8 +8,13 @@
  */
 #include <gtest/gtest.h>
 #include "setup/Mesh.h"
+#include "setup/GridLineFile.h"
 #include "CfdTestHelpers.h"
 #include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <vector>
 
 namespace {
@@ -108,6 +113,24 @@ SimulationConfig distinctAxesConfig() {
     return config;
 }
 
+/**
+ * @brief Expects two lists of mesh numbers to agree to the project's tolerance, cfdtest::IsClose, element by element.
+ *
+ * The mesh of Mesh::generate and the mesh of computeAxisSpacing are two compiled copies of one formula. A compiler whose default
+ * floating-point model lets it fuse multiplications with additions, reorder arithmetic and call vector versions of the maths functions
+ * (the default `-fp-model=fast` of Intel's icpx) may round the copies differently in the last digit, so it does not promise equal bits.
+ * An axis given another size, length or clustering strength differs by many orders of magnitude more than the tolerance.
+ * @param what Names the numbers in the message of a failure.
+ * @param actual The numbers of Mesh::generate.
+ * @param expected The numbers of computeAxisSpacing.
+ */
+void expectSameNumbers(const std::string& what, const std::vector<double>& actual, const std::vector<double>& expected) {
+    ASSERT_EQ(actual.size(), expected.size()) << what;
+    cfdtest::MismatchCollector mismatches(what);
+    for (size_t i = 0; i < actual.size(); ++i) mismatches.Check(expected[i], actual[i]);
+    mismatches.Finish();
+}
+
 } // namespace
 
 TEST(MeshTest, GenerateAppliesEachAxisItsOwnSizeAndLength) {
@@ -116,18 +139,18 @@ TEST(MeshTest, GenerateAppliesEachAxisItsOwnSizeAndLength) {
     const AxisSpacing<double> x = computeAxisSpacing<double>(config.gridIntervals.x, config.aspectRatio, config.meshStretchingFactor);
     const AxisSpacing<double> y = computeAxisSpacing<double>(config.gridIntervals.y, config.widthRatio, config.meshStretchingFactor);
     const AxisSpacing<double> z = computeAxisSpacing<double>(config.gridIntervals.z, 1.0, config.meshStretchingFactor);
-    EXPECT_EQ(mesh.cellWidths().x, x.hFull);
-    EXPECT_EQ(mesh.cellWidths().y, y.hFull);
-    EXPECT_EQ(mesh.cellWidths().z, z.hFull);
-    EXPECT_EQ(mesh.centreGaps().x, x.hHalf);
-    EXPECT_EQ(mesh.centreGaps().y, y.hHalf);
-    EXPECT_EQ(mesh.centreGaps().z, z.hHalf);
-    EXPECT_EQ(mesh.centres().x, x.nodeHalf);
-    EXPECT_EQ(mesh.centres().y, y.nodeHalf);
-    EXPECT_EQ(mesh.centres().z, z.nodeHalf);
-    EXPECT_EQ(mesh.nodes().x, x.node);
-    EXPECT_EQ(mesh.nodes().y, y.node);
-    EXPECT_EQ(mesh.nodes().z, z.node);
+    expectSameNumbers("cell widths along x", mesh.cellWidths().x, x.hFull);
+    expectSameNumbers("cell widths along y", mesh.cellWidths().y, y.hFull);
+    expectSameNumbers("cell widths along z", mesh.cellWidths().z, z.hFull);
+    expectSameNumbers("centre gaps along x", mesh.centreGaps().x, x.hHalf);
+    expectSameNumbers("centre gaps along y", mesh.centreGaps().y, y.hHalf);
+    expectSameNumbers("centre gaps along z", mesh.centreGaps().z, z.hHalf);
+    expectSameNumbers("cell centres along x", mesh.centres().x, x.nodeHalf);
+    expectSameNumbers("cell centres along y", mesh.centres().y, y.nodeHalf);
+    expectSameNumbers("cell centres along z", mesh.centres().z, z.nodeHalf);
+    expectSameNumbers("cell corners along x", mesh.nodes().x, x.node);
+    expectSameNumbers("cell corners along y", mesh.nodes().y, y.node);
+    expectSameNumbers("cell corners along z", mesh.nodes().z, z.node);
 }
 
 TEST(MeshTest, ConductionProfileIsOneMinusPositionOverAspectRatioAtEveryCellCentreAlongX) {
@@ -146,4 +169,166 @@ TEST(MeshTest, ConductionProfileInSinglePrecisionUsesTheSameFormula) {
     const Mesh<float> mesh = Mesh<float>::generate(config);
     for (size_t i = 0; i < mesh.conductionProfile().size(); ++i)
         EXPECT_NEAR(mesh.conductionProfile()[i], 1.0f - mesh.centres().x[i] / (float)config.aspectRatio, 1e-6) << "index " << i;
+}
+
+namespace {
+
+/// @brief The sine law of MeshStretch.f90 with `waves` waves, written out again: the node at X of n + 1 equal steps is moved to
+/// X - a sin(2 pi waves X), on an axis of length `scale`, with no tanh law.
+std::vector<double> ReferenceSineNodes(int n, double scale, double amplitude, int waves) {
+    const double pi = 4.0 * std::atan(1.0);
+    std::vector<double> node(n + 2);
+    for (int i = 0; i < n + 2; ++i) {
+        const double x = double(i) / double(n + 1);
+        node[i] = scale * (x - amplitude * std::sin(2.0 * pi * waves * x));
+    }
+    return node;
+}
+
+/// @brief A file in the temporary directory that is removed when the object goes.
+class MeshTestFile {
+public:
+    /// @param name The file's name inside the temporary directory.
+    /// @param text What the file holds.
+    MeshTestFile(const std::string& name, const std::string& text) : path_(testing::TempDir() + name) {
+        std::ofstream file(path_, std::ios::binary);
+        file << text;
+    }
+    ~MeshTestFile() { std::remove(path_.c_str()); }
+    MeshTestFile(const MeshTestFile&) = delete;
+    MeshTestFile& operator=(const MeshTestFile&) = delete;
+
+    /// @return The file's path.
+    const std::string& path() const { return path_; }
+
+private:
+    std::string path_;
+};
+
+/// @return The positions of an axis as text, one to a line.
+std::string LinesOf(const std::vector<double>& positions) {
+    std::ostringstream text;
+    text.precision(17);
+    for (double position : positions) text << position << "\n";
+    return text.str();
+}
+
+} // namespace
+
+TEST(MeshTest, OneSineWaveIsTheOriginalsCommentedLaw) {
+    for (const int n : {4, 9}) {
+        const AxisSpacing<double> axis = computeAxisSpacing<double>(n, 1.7, AxisLaw<double>(10.0, false, true, 0.12, 1));
+        const std::vector<double> expected = ReferenceSineNodes(n, 1.7, 0.12, 1);
+        ASSERT_EQ(axis.node.size(), expected.size());
+        for (size_t i = 0; i < expected.size(); ++i) EXPECT_NEAR(axis.node[i], expected[i], 1e-14) << "n " << n << " node " << i;
+    }
+}
+
+TEST(MeshTest, SeveralSineWavesRepeatTheDistortionAndLeaveBothWallsWhereTheyAre) {
+    const int n = 11;
+    const AxisSpacing<double> axis = computeAxisSpacing<double>(n, 1.0, AxisLaw<double>(10.0, false, true, 0.04, 3));
+    const std::vector<double> expected = ReferenceSineNodes(n, 1.0, 0.04, 3);
+    for (size_t i = 0; i < expected.size(); ++i) EXPECT_NEAR(axis.node[i], expected[i], 1e-14) << "node " << i;
+    EXPECT_NEAR(axis.node.front(), 0.0, 1e-15);
+    EXPECT_NEAR(axis.node.back(), 1.0, 1e-14);
+    for (size_t i = 1; i < axis.node.size(); ++i) EXPECT_GT(axis.node[i], axis.node[i - 1]) << "node " << i;
+    /// A third of the axis later the distortion is the same, which is what a wavelength of a third of the axis means.
+    for (size_t i = 0; i + 4 < axis.node.size(); ++i) {
+        const double distortion = axis.node[i] - double(i) / double(n + 1);
+        if (i + 4 < axis.node.size() && (n + 1) % 3 == 0) {
+            const size_t later = i + (size_t)(n + 1) / 3;
+            if (later < axis.node.size()) EXPECT_NEAR(axis.node[later] - double(later) / double(n + 1), distortion, 1e-14) << "node " << i;
+        }
+    }
+}
+
+TEST(MeshTest, TheSineWaveCountOfEachAxisReachesTheMesh) {
+    SimulationConfig config = distinctAxesConfig();
+    config.meshSineDistortionEnabled = true;
+    config.meshTanhClusteringEnabled = false;
+    config.meshSineAmplitude = XYZ<double>(0.05, 0.05, 0.05);
+    config.meshSineWaves = XYZ<int>(1, 2, 3);
+    const Mesh<double> mesh = Mesh<double>::generate(config);
+    const XYZ<double> lengths(config.aspectRatio, config.widthRatio, 1.0);
+    for (size_t axis = 0; axis < 3; ++axis) {
+        const std::vector<double> expected = ReferenceSineNodes(config.gridIntervals[axis], lengths[axis], 0.05, config.meshSineWaves[axis]);
+        ASSERT_EQ(mesh.nodes()[axis].size(), expected.size());
+        for (size_t i = 0; i < expected.size(); ++i) EXPECT_NEAR(mesh.nodes()[axis][i], expected[i], 1e-14) << "axis " << axis << " node " << i;
+    }
+}
+
+TEST(MeshTest, AGridLineFileGivesTheMeshItsExactPositions) {
+    SimulationConfig config = distinctAxesConfig();
+    const XYZ<std::vector<double>> expected(computeAxisSpacing<double>(5, config.aspectRatio, 2.0).node, computeAxisSpacing<double>(7, config.widthRatio, 6.0).node,
+                                            computeAxisSpacing<double>(4, 1.0, 9.0).node);
+    const MeshTestFile file("cfd_mesh_test_lines.txt", "# any spacing at all\nx\n" + LinesOf(expected.x) + "Y\n" + LinesOf(expected.y) + "z\n" + LinesOf(expected.z));
+    config.meshGridLinesFile = file.path();
+    const Mesh<double> mesh = Mesh<double>::generate(config);
+    for (size_t axis = 0; axis < 3; ++axis) {
+        EXPECT_EQ(mesh.nodes()[axis], expected[axis]) << "axis " << axis;
+        const AxisSpacing<double> rebuilt = spacingOfNodes<double>(expected[axis], axis == 0 ? config.aspectRatio : axis == 1 ? config.widthRatio : 1.0);
+        EXPECT_EQ(mesh.cellWidths()[axis], rebuilt.hFull) << "axis " << axis;
+        EXPECT_EQ(mesh.centreGaps()[axis], rebuilt.hHalf) << "axis " << axis;
+        EXPECT_EQ(mesh.centres()[axis], rebuilt.nodeHalf) << "axis " << axis;
+    }
+    EXPECT_NE(mesh.nodes().x, Mesh<double>::generate(distinctAxesConfig()).nodes().x) << "the file's x differs from the tanh law's";
+}
+
+TEST(MeshTest, AGridLineFileOfTheTanhLawsOwnPositionsGivesTheMeshTheLawGives) {
+    SimulationConfig config = distinctAxesConfig();
+    const Mesh<double> byLaw = Mesh<double>::generate(config);
+    const MeshTestFile file("cfd_mesh_test_law_lines.txt", "x\n" + LinesOf(byLaw.nodes().x) + "y\n" + LinesOf(byLaw.nodes().y) + "z\n" + LinesOf(byLaw.nodes().z));
+    config.meshGridLinesFile = file.path();
+    config.meshStretchingFactor = 1.0; /// ignored once a file is named
+    const Mesh<double> byFile = Mesh<double>::generate(config);
+    for (size_t axis = 0; axis < 3; ++axis) {
+        EXPECT_EQ(byFile.nodes()[axis], byLaw.nodes()[axis]);
+        EXPECT_EQ(byFile.cellWidths()[axis], byLaw.cellWidths()[axis]);
+        EXPECT_EQ(byFile.centreGaps()[axis], byLaw.centreGaps()[axis]);
+        EXPECT_EQ(byFile.centres()[axis], byLaw.centres()[axis]);
+    }
+    EXPECT_EQ(byFile.conductionProfile(), byLaw.conductionProfile());
+}
+
+TEST(MeshTest, AGridLineFileGivesTheSinglePrecisionMeshToo) {
+    SimulationConfig config = distinctAxesConfig();
+    const Mesh<double> byLaw = Mesh<double>::generate(config);
+    const MeshTestFile file("cfd_mesh_test_float_lines.txt", "x\n" + LinesOf(byLaw.nodes().x) + "y\n" + LinesOf(byLaw.nodes().y) + "z\n" + LinesOf(byLaw.nodes().z));
+    config.meshGridLinesFile = file.path();
+    const Mesh<float> mesh = Mesh<float>::generate(config);
+    for (size_t axis = 0; axis < 3; ++axis) {
+        ASSERT_EQ(mesh.nodes()[axis].size(), byLaw.nodes()[axis].size());
+        for (size_t i = 0; i < byLaw.nodes()[axis].size(); ++i) EXPECT_FLOAT_EQ(mesh.nodes()[axis][i], (float)byLaw.nodes()[axis][i]);
+    }
+}
+
+/**
+ * The single precision mesh is the double precision mesh with each number rounded, whether the grid lines come from the laws or from
+ * a file. The widths of narrow cells are differences of positions, and differences of 32-bit positions would keep few digits of them.
+ */
+TEST(MeshTest, TheSinglePrecisionMeshIsTheDoublePrecisionMeshRoundedWhetherItComesFromTheLawsOrFromAFile) {
+    SimulationConfig config = distinctAxesConfig();
+    config.meshStretchingFactor = 8.0;
+    const Mesh<double> exactByLaw = Mesh<double>::generate(config);
+    const MeshTestFile file("cfd_mesh_test_rounded_lines.txt", "x\n" + LinesOf(exactByLaw.nodes().x) + "y\n" + LinesOf(exactByLaw.nodes().y) + "z\n" + LinesOf(exactByLaw.nodes().z));
+    SimulationConfig fromFile = config;
+    fromFile.meshGridLinesFile = file.path();
+    const Mesh<double> exactByFile = Mesh<double>::generate(fromFile);
+
+    const auto expectRounded = [](const char* what, const XYZ<std::vector<double>>& exact, const XYZ<std::vector<float>>& rounded) {
+        for (size_t axis = 0; axis < 3; ++axis) {
+            ASSERT_EQ(exact[axis].size(), rounded[axis].size()) << what << ", axis " << axis;
+            for (size_t i = 0; i < exact[axis].size(); ++i) ASSERT_EQ((float)exact[axis][i], rounded[axis][i]) << what << ", axis " << axis << ", index " << i;
+        }
+    };
+    const Mesh<float> byLaw = Mesh<float>::generate(config);
+    expectRounded("cell widths by law", exactByLaw.cellWidths(), byLaw.cellWidths());
+    expectRounded("centre gaps by law", exactByLaw.centreGaps(), byLaw.centreGaps());
+    expectRounded("centres by law", exactByLaw.centres(), byLaw.centres());
+    expectRounded("nodes by law", exactByLaw.nodes(), byLaw.nodes());
+    const Mesh<float> byFile = Mesh<float>::generate(fromFile);
+    expectRounded("cell widths by file", exactByFile.cellWidths(), byFile.cellWidths());
+    expectRounded("centre gaps by file", exactByFile.centreGaps(), byFile.centreGaps());
+    expectRounded("centres by file", exactByFile.centres(), byFile.centres());
+    expectRounded("nodes by file", exactByFile.nodes(), byFile.nodes());
 }

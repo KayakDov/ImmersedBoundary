@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "SpeedMeasurement.h"
 #include "TimeStepper.h"
 #include "fields/StaggeredGrid.h"
 #include "output/FieldFiles.h"
@@ -23,6 +24,7 @@
 #include "setup/ConvDdd.h"
 #include "setup/DeviceMesh.h"
 #include "setup/GpuSolverSetup.h"
+#include "setup/InitialFieldsFile.h"
 #include "setup/RestartFile.h"
 
 /**
@@ -36,7 +38,7 @@ public:
     /**
      * @brief Builds the mesh, the fields and their solvers.
      * @param config The run's configuration.
-     * @throws std::runtime_error if the configuration asks for an unusable GPU assignment.
+     * @throws std::runtime_error if the configuration puts a field on a GPU that this computer lacks; the message names those GPUs and the settings to change. Nothing has been made by then.
      */
     explicit CfdSimulation(SimulationConfig config);
 
@@ -44,8 +46,8 @@ public:
     CfdSimulation& operator=(const CfdSimulation&) = delete;
 
     /**
-     * @brief Sets the starting flow: the original's small constants, or the restart file named by the configuration. Call once, before run().
-     * @throws std::runtime_error if the restart file cannot be read, is damaged, or is for another grid and interpolation is not allowed.
+     * @brief Sets the starting flow: the restart file named by the configuration, or else the original's small constants, with the fields that the initial fields file sets taken from it. Call once, before run().
+     * @throws std::runtime_error if the restart file or the initial fields file cannot be read, is damaged, or is for another grid and interpolation is not allowed.
      */
     void initialize();
 
@@ -55,18 +57,40 @@ public:
      */
     void run();
 
+    /**
+     * @brief Takes steps of the time scheme and times them, as a rehearsal of a run: it writes nothing and prints nothing. Call once, after initialize(), instead of run().
+     *
+     * Each step does the work that a run's step does on the GPUs: the time scheme, the quantities of Serie.dat and History.dat where the run records them, and the
+     * accumulation of the time averages where they are on. It makes no conservation check, which prints its findings and takes longer than an ordinary step.
+     * It waits for every GPU to be idle before the clock is read.
+     * The flow it leaves is that of a run that has taken the steps, which is no use for anything else.
+     * @param plan How many steps to take, and how many of them to time.
+     * @return The times of the steps; `setupSeconds` is left at zero for the caller, who knows how long setting up took.
+     * @throws std::invalid_argument if the plan asks for no timed step, or for fewer at most than at least, or for a negative number of steps or seconds.
+     */
+    resource_estimate::SpeedMeasurement timeSteps(const resource_estimate::SpeedPlan& plan);
+
+    /// @return How many steps this object has taken: those of run(), or the warm-up and timed steps of timeSteps().
+    int stepsTaken() const { return iteration_; }
+
 private:
     /// @brief Why a run ended.
     enum class StopReason { Converged, EndTimeReached, StepLimit };
 
-    Residuals<Real> step(RunLog& log, Real endTime);
-    std::optional<StopReason> stopReason(const Residuals<Real>& residuals, Real endTime) const;
+    Residuals<Real> advanceFlow(bool makeConservationCheck);
+    void rehearseStep();
+    Residuals<Real> step(RunLog& log, const FieldFiles<Real>& files, double endTime);
+    std::optional<StopReason> stopReason(const Residuals<Real>& residuals, double endTime) const;
     void finishRun(const RunLog& log, const FieldFiles<Real>& files, StopReason reason);
     void startFresh();
+    void noteInitialFieldsFile(const initial_fields_file::Contents<Real>& file);
     void recordSerie(RunLog& log);
-    void reportIteration(const RunLog& log, const Residuals<Real>& residuals, Real endTime) const;
+    void reportIteration(const RunLog& log, const Residuals<Real>& residuals, double endTime) const;
     void reportFinal(const RunLog& log);
+    void reportSinglePrecision(const RunLog& log) const;
+    void reportHistoryProbes(const RunLog& log) const;
     void writeCheckpoint(const RunLog& log) const;
+    void writeSnapshot(const RunLog& log, const FieldFiles<Real>& files, long long stepNumber) const;
 
     SimulationConfig config_;
     StaggeredGrid grid_;
@@ -78,9 +102,29 @@ private:
     FlowMonitor<Real> monitor_;
     std::optional<ConservationCheck<Real>> conservationCheck_;
     std::optional<TimeAverage<Real>> timeAverage_;
-    Real elapsedTime_ = Real(0);
+    double elapsedTime_ = 0.0; ///< The clock. Double precision in every run: a single precision clock, adding a small step to a large time, loses a noticeable part of every step.
     int iteration_ = 0;
-    std::vector<std::string> restartNotes_; ///< What initialize() read from the restart file and changed, for Conv.out.
+    long long stepNumberAtStart_ = 0; ///< The clock at the start of run(), divided by the time step and rounded: the number of the step before the first one, which continues the count of a run that resumes.
+    std::vector<std::string> startNotes_; ///< What initialize() read from the restart file or the initial fields file and changed, for Conv.out.
 };
+
+/**
+ * @ingroup cfd_solver
+ * @brief Runs one simulation start to finish in the precision that the configuration names.
+ * @param config The run's configuration; its `precision` chooses between CfdSimulation<double> and CfdSimulation<float>.
+ * @throws std::runtime_error if the run cannot be set up, read or written.
+ */
+void runSimulation(const SimulationConfig& config);
+
+/**
+ * @ingroup cfd_solver
+ * @brief Rehearses a run: builds what a run builds, sets the starting flow, takes a few steps and times them. Creates no folder and writes no file.
+ * @param config The run's configuration; its `precision` chooses between CfdSimulation<double> and CfdSimulation<float>.
+ * @param plan How many steps to take, and how many of them to time.
+ * @return What was measured, with the seconds that setting up took.
+ * @throws std::runtime_error if the run cannot be set up or started, for the reasons that runSimulation() would fail to.
+ * @throws std::invalid_argument if the plan is not one that CfdSimulation::timeSteps() accepts.
+ */
+resource_estimate::SpeedMeasurement measureSpeed(const SimulationConfig& config, const resource_estimate::SpeedPlan& plan);
 
 #endif //CFDSOLVER_CFDSIMULATION_H

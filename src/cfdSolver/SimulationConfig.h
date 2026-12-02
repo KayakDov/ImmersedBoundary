@@ -23,6 +23,7 @@
 #ifndef CFDSOLVER_SIMULATIONCONFIG_H
 #define CFDSOLVER_SIMULATIONCONFIG_H
 
+#include <algorithm>
 #include <optional>
 #include <set>
 #include <string>
@@ -40,6 +41,12 @@ enum class RestartFormat {
     AlexConvDdd     ///< The original's Conv.ddd: ten Fortran unformatted records and the clock.
 };
 
+/// @brief The floating-point type a run computes with.
+enum class Precision {
+    Double, ///< 64-bit numbers, which the original uses throughout.
+    Single  ///< 32-bit numbers: about half the memory, and faster on GPUs that do 64-bit arithmetic slowly.
+};
+
 /**
  * @ingroup cfd_solver
  * @brief Where and how one field is solved.
@@ -48,6 +55,9 @@ struct FieldGpuConfig {
     int device = 0;                 ///< GPU index, numbered as nvidia-smi does.
     bool useThomasAlgorithm = true; ///< Thomas algorithm along y, in place of a full 3D eigendecomposition.
 };
+
+/// @brief The most extra history probes a run can have. Each keeps a file open for the whole run, and an operating system allows a program only so many open files, often about a thousand.
+constexpr size_t kMaxExtraHistoryProbes = 100;
 
 /**
  * @ingroup cfd_solver
@@ -73,6 +83,7 @@ struct SimulationConfig {
     double timeStep = 1e-4;       ///< Htime.
     double runDuration = 0.1;     ///< Simulated time this run adds.
     int printEvery = 1000;        ///< Iterations between progress reports; Iprint's magnitude.
+    Precision precision = Precision::Double; ///< The number type of the run. The original has only double precision.
 
     /// The original's commented-out `max(RDP, RNSx, RNSy, RNSz, RTmpr)` in Solution_time_Q2D.f90.
     bool includePressureCorrectionInConvergence = false;
@@ -92,6 +103,9 @@ struct SimulationConfig {
     double initialVelocityZ = 1e-6;
     double initialPressure = 1e-6;
 
+    /// A text file that sets some or all of the starting fields cell by cell, in place of the constants above for the fields it sets; absent to start every field from the constants. Not in the original.
+    std::optional<std::string> initialFieldsFile;
+
     bool timeAveragingEnabled = false; ///< I_Fourier: accumulate time averages and Fourier modes.
 
     /// Omega(1) to Omega(N_Fourier). The Conv.dat the original ships with has N_Fourier = 1 and Omega1 = 1.17114, so it reads that one frequency (its Omega2 line, 3.32, is beyond N_Fourier and never read). May be empty.
@@ -107,9 +121,14 @@ struct SimulationConfig {
     bool meshTanhClusteringEnabled = true;  ///< The tanh line of MeshStretch.f90, which the original leaves active.
     bool meshSineDistortionEnabled = false; ///< The commented `X = X - a * Sin(2 Pi X)` lines of MeshStretch.f90.
     XYZ<double> meshSineAmplitude{0.12, 0.12, 0.12}; ///< a, b, c of MeshStretch.f90.
+    XYZ<int> meshSineWaves{1, 1, 1}; ///< Whole waves of the sine law along each axis; the original's commented `Sin(2 Pi X)` has one.
+    std::optional<std::string> meshGridLinesFile; ///< A file of grid line positions that replaces every law above; absent to use the laws. Not in the original.
 
     /// Where History.dat samples the flow: i_x_write, j_y_write and k_z_write of Solution_time_Q2D.f90. An absent coordinate is the middle cell, (N+2)/2, as the original picks.
     XYZ<std::optional<double>> historyProbePosition{0.05, std::nullopt, std::nullopt};
+
+    /// Further probes, each with a History file of its own: extra probe k is at entry k of each of the three lists. An empty list puts every extra probe at the middle cell along its axis; the lists that are not empty are as long as each other (crossCheck() requires it). Not in the original, which has the one probe above.
+    XYZ<std::vector<double>> extraHistoryProbePositions{std::vector<double>{}, std::vector<double>{}, std::vector<double>{}};
 
     std::optional<std::string> restartFile; ///< Restart file to resume from; absent for a fresh start. Negative Iprint of Conv.dat, with Conv.ddd.
     RestartFormat restartFormat = RestartFormat::DetectFromFile; ///< Layout of restartFile.
@@ -122,6 +141,7 @@ struct SimulationConfig {
     bool writeSerieAndHistory = true; ///< Serie.dat and History.dat; costs two reductions and two probes per iteration.
     int serieEvery = 1;               ///< Steps between lines of Serie.dat and History.dat: the original's Nwrite, whose guard it comments out.
     bool writeFieldSnapshots = false; ///< Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat at the end of the run.
+    int snapshotEvery = 0;            ///< The same six files, written into a folder of their own after every step whose number is a multiple of this; 0 writes none. Not in the original.
     bool writeSteadyStateDdd = false; ///< The commented `Write (4)` lines of ConvMain_3D_Q2D.f90: SteadyState.ddd.
     bool writePressureAverage = false; ///< The commented Pres_av.dat write of Plot_Amplitude.
     bool writeCpuTime = false;         ///< Cpu.dat, which the original opens and never writes: the integration's wall-clock seconds. The "Time integration lasted" line goes to the screen whatever this says, as in the original.
@@ -139,6 +159,11 @@ struct SimulationConfig {
     double stretchingAlong(size_t axis) const {
         const std::optional<double>& own = meshStretchingFactorByAxis[axis];
         return own ? *own : meshStretchingFactor;
+    }
+
+    /// @return How many extra history probes there are: the length of the longest of the three position lists. crossCheck() requires every list that is not empty to be that long.
+    size_t extraHistoryProbeCount() const {
+        return std::max({extraHistoryProbePositions.x.size(), extraHistoryProbePositions.y.size(), extraHistoryProbePositions.z.size()});
     }
 
     /**

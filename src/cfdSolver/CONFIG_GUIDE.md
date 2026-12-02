@@ -25,8 +25,9 @@ name settings in `code` style, and a test checks that every name written that wa
    six physical numbers, the time to advance, and the boundary conditions of the temperature and the electric potential.
 3. Check it without running anything: `cfdSolver --check-config my_run.json`. It lists every mistake in one go, with
    the closest valid name for a misspelling, and otherwise prints every setting with its value and whether the file or
-   the default supplied it.
-4. Run it: `cfdSolver my_run.json`.
+   the default supplied it, and ends with what the run will need (see "What a run needs, and how long it takes").
+4. Find out how long it will take: `cfdSolver --measure-speed my_run.json`. Nothing is written.
+5. Run it: `cfdSolver my_run.json`.
 
 To find a setting, `cfdSolver --explain EpsCnv` prints the documentation of every setting whose name, summary or
 Fortran origin mentions `EpsCnv`. Any word works: a Fortran variable (`Iprint`), a file (`Cpu.dat`) or a subject
@@ -76,12 +77,13 @@ needs a line only where you want something different.
 | In the original | In the JSON | Default |
 |---|---|---|
 | `DGr = DGr / Hartmann`, commented out | `physics.divide_gravitational_scale_by_hartmann_number` | Off |
-| The sine law for the mesh in MeshStretch.f90, commented out | `mesh.apply_sine_distortion_before_tanh_clustering`, with `mesh.sine_distortion_amplitude_along_x`, `mesh.sine_distortion_amplitude_along_y` and `mesh.sine_distortion_amplitude_along_z` | Off, with the source's amplitude of 0.12 on each axis |
+| The sine law for the mesh in MeshStretch.f90, commented out | `mesh.apply_sine_distortion_before_tanh_clustering`, with `mesh.sine_distortion_amplitude_along_x`, `mesh.sine_distortion_amplitude_along_y` and `mesh.sine_distortion_amplitude_along_z`, and the number of waves across each axis in `mesh.sine_distortion_number_of_waves_along_x`, `mesh.sine_distortion_number_of_waves_along_y` and `mesh.sine_distortion_number_of_waves_along_z` | Off, with the source's amplitude of 0.12 and its one wave on each axis. The wavelength is the length of the axis divided by the number of waves, so the walls stay where they are |
 | The tanh clustering of grid lines, and the strength fixed in the source | `mesh.apply_tanh_clustering_towards_walls`, `mesh.tanh_clustering_strength_for_all_axes`, and one strength per axis that overrides it | On, with the source's strength of 10 on every axis |
 | The stopping test `max(RNSx, RNSy, RNSz, RTmpr) < EpsCnv`, and the variant with RDP in a comment | `numerics.stop_early_when_largest_residual_is_below` (0 never stops early), `numerics.include_pressure_correction_residual_in_stop_test` | The test as written, without RDP |
 | The time loop, which ends only at the end time or when the residuals fall below `EpsCnv`. `ItMax` is read and printed, and the loop never looks at it | `numerics.maximum_number_of_time_steps` holds the number, and `numerics.stop_run_when_maximum_number_of_time_steps_is_reached` makes it a limit | Off: no step limit, as in the original. Earlier versions of this program ended a run at `max_iterations` steps; a file that relied on that must now turn the switch on |
 | The constants in `Init` that every fresh run starts from | `initial_conditions.initial_temperature_deviation_everywhere`, `initial_conditions.initial_x_velocity_everywhere`, `initial_conditions.initial_y_velocity_everywhere`, `initial_conditions.initial_z_velocity_everywhere`, `initial_conditions.initial_pressure_everywhere` | The source's: 10e-6 for the x velocity and 1e-6 for the others |
 | The cell where History.dat samples the flow: `i_x_write`, `j_y_write` and `k_z_write` | `history_probe.x_position_of_probe`, `history_probe.y_position_of_probe`, `history_probe.z_position_of_probe` | x = 0.05 and the middle cell along y and z, as in the source |
+| More probes than the one above. The original has only that one | `history_probe.x_positions_of_extra_probes`, `history_probe.y_positions_of_extra_probes`, `history_probe.z_positions_of_extra_probes`: three lists, of which entry k of each places extra probe k | Empty lists: no extra probes. With them, extra probe k writes `History_extra_k.dat` in the form of History.dat, and a list that is empty puts every extra probe at the middle cell along its axis |
 | `Nwrite`, and the commented guard around the Serie.dat and History.dat lines | `output.write_serie_dat_and_history_dat`, `output.write_serie_dat_and_history_dat_every_this_many_time_steps` | On, every step |
 | The `Initial: Nu=` line that the original prints before the first step | `output.print_initial_nusselt_and_kinetic_energy` | On |
 | `PrMesh`, the mesh tables that the original writes to Conv.out | `output.print_mesh_tables_to_conv_out` | On |
@@ -91,14 +93,18 @@ needs a line only where you want something different.
 | Pres_av.dat, which the original opens and fills only through a commented line | `output.write_pres_av_dat_pressure_average` | Off |
 | The three commented lines in `Average_flow` that add the conduction profile | `output.add_conduction_profile_to_y_averaged_temperature` | Off |
 | The commented `Call Point_Write` lines that make Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat | `output.write_tecplot_field_snapshots_at_end_of_run` | Off |
+| The six fields while the run is going. The original writes them only after the time loop | `output.write_tecplot_field_snapshots_every_this_many_time_steps` | 0: none. With a number, the six files go into a folder `snapshot_step_<n>` of their own after every step whose number is a multiple of it |
 | The `Check` routine, which runs at every step when `Icheck` is 0 | `diagnostics.conservation_check_every_this_many_time_steps` | 1, every step |
 | The commented `Tstart = 0.d0` after the restart is read | `restart.reset_clock_to_zero_after_reading` | Off |
 | The program Mesh_Intrp.f90, which you ran by hand | `restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs` | Off |
 | `Conv.out`, which each run of the original replaces. Serie.dat, History.dat and Cpu.dat are the files that it appends to | `output.append_to_an_existing_conv_out_instead_of_replacing_it` | Off: each run starts a new Conv.out, as in the original. Serie.dat and History.dat always append, as in the original |
+| Grid lines that you place yourself. The original has only its two laws, in MeshStretch.f90 | `mesh.read_grid_line_positions_from_this_file`, the name of a text file with the position of every grid line along x, y and z | Null: the laws above. With a file, every other mesh setting is ignored, and the file cannot be combined with interpolating a restart file onto the grid |
+| Starting fields that you choose cell by cell. The original starts every field from the constants in `Init`, or from `Conv.ddd` | `initial_conditions.read_initial_fields_from_this_file`, the name of a text file with the value of every cell of any of the five starting fields | Null: every field starts from the constants above. With a file, the fields it names start from its values and the others from their constants. The file cannot be combined with `restart.resume_from_this_restart_file`, which brings every field with it |
+| The number type. The original is written in double precision, with constants like `1.85D7`, and has no single precision | `numerics.floating_point_precision`, "double" or "single". Single is about half the memory and half the checkpoint size, with about 7 digits instead of 16 | "double", which is the original's |
 | The files the original wrote into the folder it ran in | `output.output_directory` | The folder the program is run from |
 
 The original has nothing like a few of the settings, and the reference says "None" under each: the GPU that holds
-each field, the format of the restart file, and the output folder as a setting.
+each field, the format of the restart file, the output folder as a setting, the grid line file, the initial fields file, the snapshots while the run is going, and single precision.
 
 ## Continuing a run, and starting from a coarser one
 
@@ -138,9 +144,41 @@ eigendecomposition for the pressure and the potential. The original ran on the C
 original: by default the temperature, the x velocity and the pressure are on GPU 0 and the other three fields on GPU 1,
 and a machine with one GPU needs all six set to 0, as `example_config.json` does.
 
+## What a run needs, and how long it takes
+
+The settings fix how much memory and disk space a run takes, so the program can say so before it starts. `cfdSolver --check-config my_run.json`
+ends with:
+
+- **The memory of each GPU**, in the run's precision: the fields (the temperature and the velocities keep three copies of their
+  cells, the pressure and the electric potential two, and the pressure one more for its correction), the matrices of the solvers,
+  the mesh and, with time averaging on, the accumulators. Beside each GPU it says how much that GPU has free now and whether the
+  run fits. CUDA keeps a few hundred MiB on each GPU for itself, which `nvidia-smi` shows and the program does not count, so when the
+  report says a run fits with little to spare, leave room. A GPU that the file names and this computer lacks is reported as one that
+  cannot be checked here.
+- **The computer's memory**: the most the run holds at one moment, which is when a checkpoint is written.
+- **The disk space**: every file the run writes, with its size. Files whose length is fixed have their exact size; the text files
+  that grow by a line at a time (`Serie.dat`, `History.dat`, `Conv.out` and `Cpu.dat`) are given as an upper bound, marked "up to". A
+  folder that holds the files of an earlier run needs less, because the run replaces them.
+
+`cfdSolver --measure-speed my_run.json` says how long the run will take. It builds the run as `cfdSolver my_run.json` would,
+takes 3 steps to warm up, times from 3 to 20 steps (it stops once 10 seconds have been spent), and multiplies the mean time of a
+step by the number of steps the file asks for, adding the time of setting up. Nothing is written. The steps are taken in the precision
+that the run uses (`numerics.floating_point_precision`), and the report says which. The writing of the files, the printing, and the
+conservation checks are not in the time, and the report says so. The number of steps is `numerics.delta_t`
+divided by `numerics.time_step_size`, give or take a step. With `numerics.stop_run_when_maximum_number_of_time_steps_is_reached` on, it is
+at most `numerics.maximum_number_of_time_steps`. A run can end sooner if `numerics.stop_early_when_largest_residual_is_below` is set.
+
+The solvers of the Helmholtz and Poisson equations in each step are direct (an eigendecomposition, with the Thomas algorithm along y
+where `use_thomas_algorithm_instead_of_eigendecomposition_along_y` is on), so they have no tolerance or iteration limit to set. What
+the file can trade for memory and time is the grid, the precision, and the stopping value above.
+
+If the file puts a field on a GPU that this computer lacks, a run stops before it starts and says which GPUs, with the fields on
+them, and which setting to change.
+
 ## What is not in the program
 
 - Quasi-two-dimensional runs (Nz = 1). The program solves genuinely three-dimensional problems only; each of the three
   grid settings must be at least 2.
 - The listing Eigenvalues.dat, which the original's EVD_lap_Fi_3D.f90 has in a comment as a debugging aid.
 - The number of CPUs, `Ncpus`, which has no meaning on a GPU.
+- A tolerance or an iteration limit for the linear solvers, which are direct.

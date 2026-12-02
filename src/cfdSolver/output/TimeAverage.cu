@@ -40,7 +40,7 @@ void TimeAverage<Real>::add(const GpuField<Real>& accumulator, FieldView<Real> s
 }
 
 template<typename Real>
-void TimeAverage<Real>::accumulate(Real elapsedTime) {
+void TimeAverage<Real>::accumulate(double elapsedTime) {
     const Real timeStep = (Real)config_.timeStep;
     Handle& temperatureHand = fields_.temperature.handle();
     for (size_t axis = 0; axis < 3; ++axis)
@@ -48,7 +48,7 @@ void TimeAverage<Real>::accumulate(Real elapsedTime) {
     add(temperature_, fields_.temperature.currentView(), temperatureHand, timeStep);
     add(pressure_, fields_.pressure.view(), fields_.pressureCorrection.handle(), timeStep);
     for (size_t mode = 0; mode < cosines_.size(); ++mode) {
-        const Real angle = (Real)config_.fourierFrequencies[mode] * elapsedTime;
+        const Real angle = fourierAngle<Real>(config_.fourierFrequencies[mode], elapsedTime);
         add(cosines_[mode], fields_.temperature.currentView(), temperatureHand, timeStep * std::cos(angle));
         add(sines_[mode], fields_.temperature.currentView(), temperatureHand, timeStep * std::sin(angle));
     }

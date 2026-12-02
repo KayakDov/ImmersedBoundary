@@ -120,12 +120,22 @@
     // How often a progress report goes to the terminal and to Conv.out.
     // Fortran: Iprint, Conv.dat (its magnitude)
     // Allowed: whole number, at least 1.
-    "print_every_n_steps": 2
+    "print_every_n_steps": 2,
+
+    // Whether the run computes with 64-bit (double) or 32-bit (single) numbers.
+    // Fortran: None. The original is double precision throughout (its constants are written like
+    // 1.85D7) and has no single precision mode.
+    // Allowed: one of "double", "single".
+    //   "double" (also "double_precision" "64_bit"): 64-bit numbers, about 16 significant digits. What the original uses everywhere.
+    //   "single" (also "single_precision" "32_bit" "float"): 32-bit numbers, about 7 significant digits. About half the memory and often much faster, with less accuracy.
+    "floating_point_precision": "double"
   },
 
   // ---- Values of a fresh start ----
-  // What the fields hold at the start of a run that does not resume from a restart file. A run that
-  // resumes ignores this section.
+  // What the fields hold at the start of a run that does not resume from a restart file: a constant
+  // for each field, and optionally a text file that gives some or all of the fields cell by cell. A
+  // run that resumes takes every field from its restart file, so it cannot also name a file here,
+  // and it ignores the constants.
   "initial_conditions": {
     // The temperature, as a deviation from the conduction profile, at every point at the start of a
     // fresh run.
@@ -146,7 +156,12 @@
 
     // The pressure at every point at the start of a fresh run.
     // Fortran: `Prs = 1.D-06` in init_3D.f90
-    "initial_pressure_everywhere": 1e-06
+    "initial_pressure_everywhere": 1e-06,
+
+    // A text file that sets the starting temperature deviation, velocities or pressure cell by
+    // cell, or null to start every field from the constants above.
+    // Fortran: None. The original starts from the constants of init_3D.f90, or from Conv.ddd.
+    "read_initial_fields_from_this_file": null
   },
 
   // ---- Temperature equation ----
@@ -304,7 +319,28 @@
 
     // Amplitude c of the sine law along z; used only when the sine law is on.
     // Fortran: c = 0.12D0 in MeshStretch.f90
-    "sine_distortion_amplitude_along_z": 0.12
+    "sine_distortion_amplitude_along_z": 0.12,
+
+    // Whole waves of the sine law along x; used only when the sine law is on.
+    // Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
+    // Allowed: whole number, at least 1.
+    "sine_distortion_number_of_waves_along_x": 1,
+
+    // Whole waves of the sine law along y; used only when the sine law is on.
+    // Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
+    // Allowed: whole number, at least 1.
+    "sine_distortion_number_of_waves_along_y": 1,
+
+    // Whole waves of the sine law along z; used only when the sine law is on.
+    // Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
+    // Allowed: whole number, at least 1.
+    "sine_distortion_number_of_waves_along_z": 1,
+
+    // A text file that gives the position of every grid line, or null to use the mesh laws of this
+    // section.
+    // Fortran: None. The original builds its mesh with the tanh law of MeshStretch.f90 and has no
+    // way to read one.
+    "read_grid_line_positions_from_this_file": null
   },
 
   // ---- Time averages and Fourier modes ----
@@ -348,8 +384,9 @@
     "equation_selection_iexcl_not_used_by_the_solver": "full"
   },
 
-  // ---- History probe ----
-  // The point of the cavity whose temperature and velocities History.dat records at every step.
+  // ---- History probes ----
+  // The point of the cavity whose temperature and z velocity History.dat records at every step,
+  // and, if wanted, more points that have History files of their own.
   "history_probe": {
     // Where along x History.dat samples the flow; null is the middle cell.
     // Fortran: i_x_write, the cell centre nearest x = 0.05 (`MinLoc(abs(X12(1:Nx1) - 0.05D0))`) in
@@ -365,7 +402,25 @@
     // Where along z History.dat samples the flow; null is the middle cell.
     // Fortran: k_z_write = Nz2 / 2 in Solution_time_Q2D.f90
     // Allowed: number, at least 0, or null for "not set".
-    "z_position_of_probe": null
+    "z_position_of_probe": null,
+
+    // The x positions of extra history probes, one entry per probe, each with a History file of its
+    // own. Empty by default.
+    // Fortran: None. The original has the one probe, which is set by x_position_of_probe,
+    // y_position_of_probe and z_position_of_probe above.
+    "x_positions_of_extra_probes": [],
+
+    // The y positions of extra history probes, one entry per probe, each with a History file of its
+    // own. Empty by default.
+    // Fortran: None. The original has the one probe, which is set by x_position_of_probe,
+    // y_position_of_probe and z_position_of_probe above.
+    "y_positions_of_extra_probes": [],
+
+    // The z positions of extra history probes, one entry per probe, each with a History file of its
+    // own. Empty by default.
+    // Fortran: None. The original has the one probe, which is set by x_position_of_probe,
+    // y_position_of_probe and z_position_of_probe above.
+    "z_positions_of_extra_probes": []
   },
 
   // ---- Restart and checkpoints ----
@@ -435,6 +490,13 @@
     // Write Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat when the run ends.
     // Fortran: The commented `Call Point_Write` lines after label 880 of Solution_time_Q2D.f90
     "write_tecplot_field_snapshots_at_end_of_run": false,
+
+    // During the run, write Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat into a new
+    // folder every this many steps; 0 writes none.
+    // Fortran: None. The original writes these files only after the time loop, in lines that are
+    // commented out.
+    // Allowed: whole number, at least 0.
+    "write_tecplot_field_snapshots_every_this_many_time_steps": 0,
 
     // Write SteadyState.ddd, a binary record of the final flow, when the run ends.
     // Fortran: `Open (4, file='SteadyState.ddd')` in ConvMain_3D_Q2D.f90 and the five commented

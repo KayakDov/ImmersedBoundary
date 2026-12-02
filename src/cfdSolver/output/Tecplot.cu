@@ -7,6 +7,8 @@
 #include "Tecplot.h"
 
 #include <cstdint>
+#include <stdexcept>
+#include <string>
 
 #include "Files.h"
 
@@ -33,13 +35,33 @@ void writeWrapped(std::FILE* out, const std::vector<Real>& values, size_t perLin
         std::fprintf(out, (i + 1) % perLine == 0 || i + 1 == values.size() ? "%12.5E \n" : "%12.5E ", (double)values[i]);
 }
 
-/// @brief Writes the variable names of an amplitudes file: every sine, the average, every cosine.
-void writeAmplitudeNames(std::FILE* out, int frequencies) {
-    std::fprintf(out, " VARIABLES = \"X\",\"Y\",\"Z\"");
-    for (int mode = frequencies; mode >= 1; --mode) std::fprintf(out, ",\"Omega%d_sin\"", mode);
-    std::fprintf(out, ",\"Average   \"");
-    for (int mode = 1; mode <= frequencies; ++mode) std::fprintf(out, ",\"Omega%d_cos\"", mode);
-    std::fprintf(out, "\n");
+/**
+ * @brief Throws if some of what was written to `out` did not reach the file.
+ *
+ * A write to a full disk reports nothing when it is made, because the text waits in a buffer: the failure shows when the buffer is
+ * emptied. Without this check a file cut off short would pass for a whole one.
+ * @param out The file, still open.
+ * @param path Its name, for the message.
+ * @throws std::runtime_error if the buffer cannot be emptied or an earlier write failed.
+ */
+void checkWritten(std::FILE* out, const std::string& path) {
+    if (std::fflush(out) != 0 || std::ferror(out))
+        throw std::runtime_error("cfdSolver: could not write all of " + path + "; the disk may be full");
+}
+
+/// @return The variable names line of an amplitudes file: every sine, the average, every cosine.
+std::string amplitudeNames(int frequencies) {
+    std::string names = " VARIABLES = \"X\",\"Y\",\"Z\"";
+    for (int mode = frequencies; mode >= 1; --mode) names += ",\"Omega" + std::to_string(mode) + "_sin\"";
+    names += ",\"Average   \"";
+    for (int mode = 1; mode <= frequencies; ++mode) names += ",\"Omega" + std::to_string(mode) + "_cos\"";
+    return names + "\n";
+}
+
+/// @return The number of characters that printf would write for `format` and the arguments.
+template<typename... Arguments>
+uint64_t textLength(const char* format, Arguments... arguments) {
+    return (uint64_t)std::snprintf(nullptr, 0, format, arguments...);
 }
 
 } // namespace
@@ -53,13 +75,14 @@ void Tecplot::writeScalar(const std::string& path, const GridAxes<Real>& axes, c
     forEachPoint(axes, [&](size_t i, size_t j, size_t k) {
         std::fprintf(out.get(), "%12.5E %12.5E %12.5E \n%12.5E \n", (double)axes.x[i], (double)axes.y[j], (double)axes.z[k], (double)values[point++]);
     });
+    checkWritten(out.get(), path);
 }
 
 template<typename Real>
 void Tecplot::writeAmplitudes(const std::string& path, const GridAxes<Real>& axes, const std::vector<Real>& mean,
                               const std::vector<std::vector<Real>>& cosines, const std::vector<std::vector<Real>>& sines) {
     const FilePtr out = openFile(path, "w");
-    writeAmplitudeNames(out.get(), (int)cosines.size());
+    std::fputs(amplitudeNames((int)cosines.size()).c_str(), out.get());
     writeZone(out.get(), axes);
     size_t point = 0;
     std::vector<Real> record;
@@ -71,7 +94,26 @@ void Tecplot::writeAmplitudes(const std::string& path, const GridAxes<Real>& axe
         writeWrapped(out.get(), record, 12);
         ++point;
     });
+    checkWritten(out.get(), path);
 }
+
+uint64_t Tecplot::scalarFileBytes(const XYZ<size_t>& pointsPerAxis, const char* label) {
+    const uint64_t header = textLength(" VARIABLES = \"X\",\"Y\",\"Z\",\"%-10s\"\n", label);
+    const uint64_t zone = textLength("ZONE F=POINT, I=%4d, J=%4d, K=%4d\n", (int)pointsPerAxis.x, (int)pointsPerAxis.y, (int)pointsPerAxis.z);
+    const uint64_t onePoint = textLength("%12.5E %12.5E %12.5E \n%12.5E \n", 1.0, 1.0, 1.0, 1.0);
+    return header + zone + onePoint * pointsPerAxis.x * pointsPerAxis.y * pointsPerAxis.z;
+}
+
+uint64_t Tecplot::amplitudesFileBytes(const XYZ<size_t>& pointsPerAxis, int frequencies) {
+    const uint64_t names = amplitudeNames(frequencies).size();
+    const uint64_t zone = textLength("ZONE F=POINT, I=%4d, J=%4d, K=%4d\n", (int)pointsPerAxis.x, (int)pointsPerAxis.y, (int)pointsPerAxis.z);
+    const uint64_t valuesOfAPoint = 4 + 2 * (uint64_t)frequencies;
+    const uint64_t linesOfAPoint = (valuesOfAPoint + 11) / 12;
+    const uint64_t onePoint = valuesOfAPoint * textLength("%12.5E ", 1.0) + linesOfAPoint;
+    return names + zone + onePoint * pointsPerAxis.x * pointsPerAxis.y * pointsPerAxis.z;
+}
+
+uint64_t Tecplot::fortranRecordBytes(uint64_t numbers, uint64_t bytesPerNumber) { return 2 * sizeof(uint32_t) + numbers * bytesPerNumber; }
 
 template<typename Real>
 void Tecplot::writeFortranRecord(std::FILE* out, const std::vector<Real>& values) {

@@ -9,6 +9,7 @@
 #include <set>
 
 #include "../fields/StaggeredGrid.h"
+#include "LibraryAxis.h"
 #include "deviceArrays/headers/Handles.h"
 #include "poisson/BoundaryConfig.cuh"
 #include "solvers/EigenDecomp/EigenDecomp3d.cuh"
@@ -39,10 +40,17 @@ XYZ<T> toSolverRoles(const XYZ<T>& physical) { return XYZ<T>(physical.z, physica
 /// @brief The solver's grid for a field: rows, columns, layers along physical x, z, y.
 GridDim solverGrid(const XYZ<int>& extents) { return GridDim(extents.x, extents.z, extents.y); }
 
-/// @brief Per physical axis, the spacing the operator uses: cell widths where staggered, centre gaps elsewhere.
+/**
+ * @brief Per physical axis, the spacing the operator uses: cell widths where staggered, centre gaps elsewhere.
+ *
+ * The centre gaps go through centreGapsForTheLibrary, which leaves them as they are in double precision and makes the library accept
+ * them in single precision.
+ */
 template<typename Real>
 XYZ<std::vector<Real>> operatorSpacing(const Mesh<Real>& mesh, const XYZ<bool>& staggered) {
-    const auto along = [&](size_t axis) { return staggered[axis] ? mesh.cellWidths()[axis] : mesh.centreGaps()[axis]; };
+    const auto along = [&](size_t axis) {
+        return staggered[axis] ? mesh.cellWidths()[axis] : centreGapsForTheLibrary(mesh.cellWidths()[axis], mesh.centreGaps()[axis], "xyz"[axis]);
+    };
     return XYZ<std::vector<Real>>(along(0), along(1), along(2));
 }
 

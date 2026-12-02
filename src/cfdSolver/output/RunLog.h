@@ -7,7 +7,9 @@
 #ifndef CFDSOLVER_RUNLOG_H
 #define CFDSOLVER_RUNLOG_H
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 #include "../SimulationConfig.h"
 #include "Files.h"
@@ -16,7 +18,8 @@
  * @ingroup cfd_solver
  * @brief Owns the run's output directory and the log files in it.
  *
- * Serie.dat and History.dat are appended to, as the original does, so one directory can hold the time series of several runs. Conv.out is
+ * Serie.dat and History.dat are appended to, as the original does, so one directory can hold the time series of several runs; so are the
+ * History files of the extra probes, History_extra_1.dat and on, which the original does not have. Conv.out is
  * replaced at the start of a run, as the original does, unless the configuration asks for it to be appended to. The files that stay empty
  * are created if they are missing and otherwise left as they are.
  * Every line is flushed as written.
@@ -33,14 +36,36 @@ public:
     /// @return The path of a file in the output directory.
     std::string path(const char* filename) const;
 
-    /// @return Whether Serie.dat and History.dat are being written.
+    /// @brief The most bytes a line of Serie.dat, History.dat or a History file of an extra probe takes: three numbers that "%.15g" writes in at most 22 characters each, two spaces and the line break.
+    static constexpr uint64_t kLargestSerieLineBytes = 3 * 22 + 2 + 1;
+
+    /// @brief The most bytes the line that Cpu.dat gains takes: a number that "%.9g" writes in at most 15 characters, a digit and a point and eight more digits and "e+308", and the line break.
+    static constexpr uint64_t kLargestCpuLineBytes = 1 + 1 + 8 + 5 + 1;
+
+    /// @return Whether Serie.dat and History.dat are being written, and the History files of the extra probes with them.
     bool recordsSerie() const { return serie_ != nullptr; }
+
+    /**
+     * @param probe An extra probe, counting from 0.
+     * @return The name of its History file: History_extra_1.dat for the first, History_extra_2.dat for the second, and so on.
+     */
+    static std::string extraHistoryFileName(size_t probe);
 
     /// @brief Appends a line to Serie.dat.
     void appendSerie(double time, double kineticEnergy, double nusselt);
 
     /// @brief Appends a line to History.dat.
     void appendHistory(double time, double velocityZ, double temperature);
+
+    /**
+     * @brief Appends a line to the History file of an extra probe, in the form of a line of History.dat.
+     * @param probe The extra probe, counting from 0; there must be one, which a run that records the series with that many extra probes has.
+     * @param time The clock.
+     * @param velocityZ The z velocity at the probe.
+     * @param temperature The temperature deviation at the probe.
+     * @throws std::out_of_range if the run has no such extra probe.
+     */
+    void appendExtraHistory(size_t probe, double time, double velocityZ, double temperature);
 
     /// @brief Appends the integration's wall-clock seconds to Cpu.dat. Only a run that asked for Cpu.dat may call it.
     void appendCpuSeconds(double seconds);
@@ -57,6 +82,7 @@ public:
 private:
     std::string directory_;
     FilePtr serie_, history_, convOut_, cpu_;
+    std::vector<FilePtr> extraHistory_; ///< One file for each extra history probe, opened with History.dat; none if the series is not recorded.
 };
 
 #endif //CFDSOLVER_RUNLOG_H

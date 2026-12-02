@@ -586,21 +586,17 @@ TEST(ConservationCheckTest, MatchesTheOriginalOnRandomFlowsOverGridsAndBoundaryK
 }
 
 /**
- * @brief The library refuses a single-precision mesh, so a single-precision run cannot be built.
+ * @brief The solvers of a single precision run are built on a clustered mesh.
  *
- * The library's FluxLapl axes check that their deltas tile the segment wall to wall to 1e-10 of the largest delta. The widths of a
- * clustered mesh in single precision differ from that tiling by about 1e-7, so the library throws while the solvers are built.
- * The check itself is the same code in both precisions; it is compared with the original in double precision above.
+ * The library's FluxLapl axes check that their deltas tile the segment wall to wall to 1e-10 of the largest delta. The gaps of a
+ * clustered mesh in single precision miss that tiling by about 1e-7, so the library throws while the solvers are built, unless
+ * the gaps are given to it as centreGapsForTheLibrary makes them. This test builds them as a single precision run does, on the
+ * mesh of the first random case; test_single_precision.cu tests the gaps themselves against the library's own routine.
  */
-TEST(ConservationCheckTest, SinglePrecisionMeshIsRefusedByTheLibraryWhenTheSolversAreBuilt) {
+TEST(ConservationCheckTest, SinglePrecisionSolversAreBuiltOnAClusteredMesh) {
     if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
     const SimulationConfig config = configurationOf(randomCases()[0]);
-    try {
-        Rig<float> rig(config);
-        FAIL() << "the library accepted a single-precision clustered mesh";
-    } catch (const std::exception& refusal) {
-        EXPECT_NE(std::string::npos, std::string(refusal.what()).find("FluxLapl deltas are inconsistent")) << refusal.what();
-    }
+    EXPECT_NO_THROW(Rig<float> rig(config));
 }
 
 /**

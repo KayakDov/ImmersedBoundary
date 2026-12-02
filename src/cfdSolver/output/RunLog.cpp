@@ -35,6 +35,8 @@ RunLog::RunLog(const SimulationConfig& config) : directory_(createDirectory(conf
     if (config.writeSerieAndHistory) {
         serie_ = openFile(path("Serie.dat"), "a");
         history_ = openFile(path("History.dat"), "a");
+        for (size_t probe = 0; probe < config.extraHistoryProbeCount(); ++probe)
+            extraHistory_.push_back(openFile(path(extraHistoryFileName(probe).c_str()), "a"));
     }
     convOut_ = openFile(path("Conv.out"), config.appendToConvOut ? "a" : "w");
     std::fprintf(convOut_.get(), "cfdSolver run: Nx=%d Ny=%d Nz=%d  AspRa=%.8g WidRa=%.8g Gr=%.8g Bi=%.8g Prandtl=%.8g Hartmann=%.8g\n",
@@ -49,9 +51,15 @@ RunLog::RunLog(const SimulationConfig& config) : directory_(createDirectory(conf
 
 std::string RunLog::path(const char* filename) const { return directory_ + "/" + filename; }
 
+std::string RunLog::extraHistoryFileName(size_t probe) { return "History_extra_" + std::to_string(probe + 1) + ".dat"; }
+
 void RunLog::appendSerie(double time, double kineticEnergy, double nusselt) { appendTriple(serie_.get(), time, kineticEnergy, nusselt); }
 
 void RunLog::appendHistory(double time, double velocityZ, double temperature) { appendTriple(history_.get(), time, velocityZ, temperature); }
+
+void RunLog::appendExtraHistory(size_t probe, double time, double velocityZ, double temperature) {
+    appendTriple(extraHistory_.at(probe).get(), time, velocityZ, temperature);
+}
 
 void RunLog::appendCpuSeconds(double seconds) {
     std::fprintf(cpu_.get(), "%.9g\n", seconds);

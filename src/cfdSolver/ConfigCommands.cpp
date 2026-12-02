@@ -11,6 +11,8 @@
 #include <exception>
 #include <stdexcept>
 
+#include "MachineResources.h"
+#include "ResourceEstimate.h"
 #include "SimulationConfigSchema.h"
 
 namespace config_schema {
@@ -18,7 +20,10 @@ namespace config_schema {
 std::string usageText() {
     return "Usage:\n"
            "  cfdSolver <config.json>                  Runs the simulation the file describes.\n"
-           "  cfdSolver --check-config <config.json>   Checks the file and prints every setting's effective value; runs nothing.\n"
+           "  cfdSolver --check-config <config.json>   Checks the file, prints every setting's effective value and what the run will need\n"
+           "                                           (GPU memory, disk space, time steps), and compares that with this computer; runs nothing.\n"
+           "  cfdSolver --measure-speed <config.json>  Takes a few steps on this computer, times them and says how long the run takes;\n"
+           "                                           writes nothing.\n"
            "  cfdSolver --explain <word>               Documents every setting whose name, Fortran variable or summary contains the word.\n"
            "  cfdSolver --list-settings                Lists every setting with a one-line summary.\n"
            "  cfdSolver --example-config               Prints a complete, commented example file.\n"
@@ -61,6 +66,7 @@ int runConfigCommand(int argc, char** argv) {
             std::fclose(file);
             const LoadedConfig loaded = loadConfig(text, path);
             std::printf("%s is a valid configuration. Every setting, with where its value came from:\n%s", path.c_str(), renderResolvedSettings(loaded).c_str());
+            std::fputs(resource_estimate::render(resource_estimate::estimate(loaded.config), resource_estimate::readMachineResources(loaded.config)).c_str(), stdout);
             return 0;
         } catch (const std::exception& error) {
             std::fprintf(stderr, "Config error: %s\n", error.what());

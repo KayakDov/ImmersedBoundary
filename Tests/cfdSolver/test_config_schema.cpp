@@ -147,7 +147,7 @@ json withSectionMoved(json document, const std::string& from, const std::string&
     return document;
 }
 
-/// @return A value for the setting that is legal and differs from `current`.
+/// @return A value for the setting that is legal and differs from `current`. A list's numbers lie between 0 and 1, which is inside the cavity of every document here, because the lists of extra history probe positions must.
 json alternativeValue(const Setting& setting, const json& current) {
     switch (setting.kind) {
         case ValueKind::WholeNumber: {
@@ -164,7 +164,7 @@ json alternativeValue(const Setting& setting, const json& current) {
         }
         case ValueKind::Switch: return json(current.is_null() ? true : !current.get<bool>());
         case ValueKind::Text: return json(current.is_null() ? std::string("alternative") : current.get<std::string>() + "_alternative");
-        case ValueKind::RealNumberList: return current == json::array({1.5, 2.5}) ? json::array({3.5}) : json::array({1.5, 2.5});
+        case ValueKind::RealNumberList: return current == json::array({0.25, 0.75}) ? json::array({0.5}) : json::array({0.25, 0.75});
         case ValueKind::Choice:
             for (const config_schema::ChoiceOption& option : setting.choices)
                 if (json(option.name) != current) return json(option.name);
@@ -370,19 +370,51 @@ TEST(ConfigSchemaTest, AnOptionalSettingGivenNullIsNotSetAndReadsBackAsNull) {
     EXPECT_TRUE(anyOptional);
 }
 
+/// @return The text of a grid line file that spaces the nodes of `config`'s grid evenly.
+std::string evenGridLines(const SimulationConfig& config) {
+    std::ostringstream lines;
+    for (size_t axis = 0; axis < 3; ++axis) {
+        const double length = axis == 0 ? config.aspectRatio : axis == 1 ? config.widthRatio : 1.0;
+        lines << "xyz"[axis];
+        for (int i = 0; i <= config.gridIntervals[axis] + 1; ++i) lines << ' ' << length * i / (config.gridIntervals[axis] + 1);
+        lines << '\n';
+    }
+    return lines.str();
+}
+
+/// @return The text of an initial fields file that is right for `config`'s grid: it sets the pressure to zero in every cell.
+std::string zeroPressureFor(const SimulationConfig& config) {
+    const size_t cells = (size_t)(config.gridIntervals.x + 1) * (size_t)(config.gridIntervals.y + 1) * (size_t)(config.gridIntervals.z + 1);
+    std::string text = "pressure\n";
+    for (size_t cell = 0; cell < cells; ++cell) text += "0\n";
+    return text;
+}
+
+/**
+ * Each setting is given a value that is not its default, and the configuration that the loader makes must hold it. A setting that
+ * names a file which the loader reads, as the grid line file and the initial fields file are read to check them, is given a file that
+ * is right for the grid. The initial fields file is refused beside a restart file, which fills every field itself, so the document
+ * that this setting is given in has no restart file.
+ */
 TEST(ConfigSchemaTest, EverySettingGivenInTheFileReachesTheConfigurationThroughTheLoader) {
     const SimulationConfig base = load(documentWithWhatTheSwitchesNeed());
     for (const Setting& setting : config_schema::allSettings()) {
         SCOPED_TRACE(setting.path());
-        const json wanted = alternativeValue(setting, setting.valueOf(base));
-        const config_schema::LoadedConfig loaded =
-            config_schema::loadConfig(with(documentWithWhatTheSwitchesNeed(), setting.section, setting.name, wanted).dump(), "the test");
+        const TemporaryFile gridLines("cfd_schema_lines_for_the_loader_test.txt", evenGridLines(base));
+        const TemporaryFile initialFields("cfd_schema_initial_fields_for_the_loader_test.txt", zeroPressureFor(base));
+        const bool namesTheInitialFieldsFile = setting.path() == "initial_conditions.read_initial_fields_from_this_file";
+        const json wanted = setting.path() == "mesh.read_grid_line_positions_from_this_file" ? json(gridLines.path())
+                            : namesTheInitialFieldsFile                                       ? json(initialFields.path())
+                                                                                              : alternativeValue(setting, setting.valueOf(base));
+        const json document = namesTheInitialFieldsFile ? without(documentWithWhatTheSwitchesNeed(), "restart", "resume_from_this_restart_file")
+                                                        : documentWithWhatTheSwitchesNeed();
+        const config_schema::LoadedConfig loaded = config_schema::loadConfig(with(document, setting.section, setting.name, wanted).dump(), "the test");
         EXPECT_EQ(setting.valueOf(loaded.config), wanted);
         EXPECT_TRUE(loaded.settingsGivenByFile.count(setting.path()));
         for (const std::string& earlier : setting.earlierNames) {
             if (isWallSetting(setting)) continue;
-            const config_schema::LoadedConfig byEarlierName = config_schema::loadConfig(
-                with(without(documentWithWhatTheSwitchesNeed(), setting.section, setting.name), setting.section, earlier, wanted).dump(), "the test");
+            const config_schema::LoadedConfig byEarlierName =
+                config_schema::loadConfig(with(without(document, setting.section, setting.name), setting.section, earlier, wanted).dump(), "the test");
             EXPECT_EQ(setting.valueOf(byEarlierName.config), wanted) << "earlier name " << earlier;
             EXPECT_TRUE(byEarlierName.settingsGivenByFile.count(setting.path())) << "the earlier name " << earlier << " is reported under the current one";
         }
@@ -862,7 +894,7 @@ TEST(ConfigSchemaTest, CrossSettingRulesNameTheSettingsTheyAreAbout) {
     json sine = with(fullDocument(), "mesh", "sine_distortion_amplitude_along_y", 0.2);
     EXPECT_EQ(problemsOf(sine), "") << "the amplitude only matters when the distortion is on";
     sine = with(sine, "mesh", "apply_sine_distortion_before_tanh_clustering", true);
-    EXPECT_TRUE(contains(problemsOf(sine), "mesh.sine_distortion_amplitude_along_y is 0.2; its magnitude must stay below 1/(2 pi) = 0.159155")) << problemsOf(sine);
+    EXPECT_TRUE(contains(problemsOf(sine), "mesh.sine_distortion_amplitude_along_y is 0.2; with 1 wave(s) its magnitude must stay below 1/(2 pi * 1) = 0.159155")) << problemsOf(sine);
     EXPECT_TRUE(contains(problemsOf(with(sine, "mesh", "sine_distortion_amplitude_along_y", -0.2)), "mesh.sine_distortion_amplitude_along_y is -0.2")) << "a negative amplitude folds the mesh as well";
     EXPECT_EQ(problemsOf(with(sine, "mesh", "sine_distortion_amplitude_along_y", 0.15)), "") << "the original's own amplitude, 0.12, and anything below 1/(2 pi) are fine";
     EXPECT_EQ(problemsOf(with(sine, "mesh", "sine_distortion_amplitude_along_y", -0.15)), "");
@@ -910,6 +942,72 @@ TEST(ConfigSchemaTest, TheCrossSettingRulesAreNotCheckedWhileTheFileHasOtherProb
     const std::string problems = problemsOf(document);
     EXPECT_TRUE(contains(problems, "has 1 problem:")) << problems;
     EXPECT_FALSE(contains(problems, "write_pres_av_dat_pressure_average")) << "fix the first kind of problem, and the second is reported next";
+}
+
+TEST(ConfigSchemaTest, TheSineWaveCountAndTheGridLineFileAreSettingsWithTheOriginalsMeshAsTheirDefault) {
+    const SimulationConfig config = load(fullDocument());
+    EXPECT_EQ(config.meshSineWaves.x, 1);
+    EXPECT_EQ(config.meshSineWaves.y, 1);
+    EXPECT_EQ(config.meshSineWaves.z, 1);
+    EXPECT_FALSE(config.meshGridLinesFile.has_value());
+    const TemporaryFile lines("cfd_schema_lines_for_the_setting_test.txt", evenGridLines(config));
+    const SimulationConfig given = load(with(with(fullDocument(), "mesh", "sine_distortion_number_of_waves_along_y", 3), "mesh",
+                                             "read_grid_line_positions_from_this_file", lines.path()));
+    EXPECT_EQ(given.meshSineWaves.y, 3);
+    EXPECT_EQ(given.meshGridLinesFile, std::optional<std::string>(lines.path()));
+}
+
+TEST(ConfigSchemaTest, TheFloatingPointPrecisionIsDoubleUnlessSingleIsChosen) {
+    EXPECT_EQ(load(fullDocument()).precision, Precision::Double);
+    for (const char* spelling : {"single", "single_precision", "32_bit", "float", "SINGLE", "Float"})
+        EXPECT_EQ(load(with(fullDocument(), "numerics", "floating_point_precision", spelling)).precision, Precision::Single) << spelling;
+    for (const char* spelling : {"double", "double_precision", "64_bit", "Double"})
+        EXPECT_EQ(load(with(fullDocument(), "numerics", "floating_point_precision", spelling)).precision, Precision::Double) << spelling;
+}
+
+TEST(ConfigSchemaTest, APrecisionThatIsNeitherSingleNorDoubleIsRefusedAndTheMessageListsTheNamesToUse) {
+    const std::string problems = problemsOf(with(fullDocument(), "numerics", "floating_point_precision", "half"));
+    EXPECT_TRUE(contains(problems, "numerics.floating_point_precision = \"half\" is not valid; it must be one of \"double\", \"single\".")) << problems;
+}
+
+TEST(ConfigSchemaTest, TheNumberOfSineWavesIsAtLeastOne) {
+    EXPECT_TRUE(contains(problemsOf(with(fullDocument(), "mesh", "sine_distortion_number_of_waves_along_x", 0)), "sine_distortion_number_of_waves_along_x"));
+}
+
+TEST(ConfigSchemaTest, MoreSineWavesLowerTheLargestAmplitudeThatKeepsTheGridLinesApart) {
+    json document = with(fullDocument(), "mesh", "apply_sine_distortion_before_tanh_clustering", true);
+    document = with(document, "mesh", "sine_distortion_amplitude_along_x", 0.1);
+    EXPECT_EQ(problemsOf(document), "") << "one wave tolerates 0.1";
+    const std::string problems = problemsOf(with(document, "mesh", "sine_distortion_number_of_waves_along_x", 2));
+    EXPECT_TRUE(contains(problems, "sine_distortion_amplitude_along_x is 0.1")) << problems;
+    EXPECT_TRUE(contains(problems, "2 wave(s)")) << problems;
+}
+
+TEST(ConfigSchemaTest, AGridLineFileThatCannotBeUsedIsReportedByTheCheckOfTheFile) {
+    const std::string missing = problemsOf(with(fullDocument(), "mesh", "read_grid_line_positions_from_this_file", testing::TempDir() + "cfd_no_such_lines.txt"));
+    EXPECT_TRUE(contains(missing, "mesh.read_grid_line_positions_from_this_file")) << missing;
+    EXPECT_TRUE(contains(missing, "cannot open the grid line file")) << missing;
+
+    const TemporaryFile wrongCount("cfd_schema_lines_wrong_count.txt", "x 0 1\ny 0 1\nz 0 1\n");
+    const std::string counted = problemsOf(with(fullDocument(), "mesh", "read_grid_line_positions_from_this_file", wrongCount.path()));
+    EXPECT_TRUE(contains(counted, "intervals need 102")) << counted;
+}
+
+TEST(ConfigSchemaTest, AGridLineFileCannotBeCombinedWithInterpolatingARestartFileOntoThisGrid) {
+    json document = with(fullDocument(), "restart", "resume_from_this_restart_file", "old.cfdc");
+    document = with(document, "restart", "interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs", true);
+    document = with(document, "grid", "grid_length_x", 2);
+    document = with(document, "grid", "grid_length_y", 2);
+    document = with(document, "grid", "grid_length_z", 2);
+    const double aspect = fullDocument()["physics"]["aspect_ratio"].get<double>();
+    const double width = fullDocument()["physics"]["width_ratio"].get<double>();
+    std::ostringstream lines;
+    lines << "x 0 " << aspect / 3 << " " << 2 * aspect / 3 << " " << aspect << "\ny 0 " << width / 3 << " " << 2 * width / 3 << " " << width
+          << "\nz 0 0.3333333333333333 0.6666666666666666 1\n";
+    const TemporaryFile file("cfd_schema_lines_for_interpolation.txt", lines.str());
+    const std::string problems = problemsOf(with(document, "mesh", "read_grid_line_positions_from_this_file", file.path()));
+    EXPECT_EQ(problems.find("intervals need"), std::string::npos) << "the file itself is right: " << problems;
+    EXPECT_TRUE(contains(problems, "restart file's own grid")) << problems;
 }
 
 TEST(ConfigSchemaTest, CrossCheckOfADefaultConfigurationFindsNothing) {

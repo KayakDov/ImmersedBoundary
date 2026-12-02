@@ -8,6 +8,7 @@
 #define CFDSOLVER_FIELDFILES_H
 
 #include <array>
+#include <string>
 #include <vector>
 
 #include "../fields/FlowFields.h"
@@ -38,6 +39,16 @@ public:
      * The original has the same six writes, commented out. The pressure goes out without wall values.
      */
     void writeSnapshots(const FlowFields<Real>& fields) const;
+
+    /**
+     * @brief Writes the six files of writeSnapshots() into a folder of their own inside the output directory.
+     *
+     * The folder is made if it is missing. Files that are already in it are replaced.
+     * @param fields The flow.
+     * @param folder The folder's name inside the output directory.
+     * @throws std::runtime_error if the folder cannot be made or a file cannot be written.
+     */
+    void writeSnapshotsInto(const FlowFields<Real>& fields, const std::string& folder) const;
 
     /**
      * @brief Writes the pressure, without wall values, to the named file; Pres.dat for a snapshot, Pres_av.dat for the time average.
@@ -90,7 +101,10 @@ private:
     GridAxes<Real> axesOf(const HostField<Real>& field) const;
     std::vector<Real> temperatureWithWalls(const HostField<Real>& deviation) const;
     std::vector<std::vector<Real>> modesWithWalls(const std::vector<HostField<Real>>& modes) const;
-    void writePotential(const HostField<Real>& potential) const;
+    void writePotential(const char* fileName, const HostField<Real>& potential) const;
+
+    /// @brief Writes the six files of writeSnapshots() under `prefix`, which is empty or ends in a slash.
+    void writeSixFiles(const FlowFields<Real>& fields, const std::string& prefix) const;
 
     const RunLog& log_;
     StaggeredGrid grid_;
