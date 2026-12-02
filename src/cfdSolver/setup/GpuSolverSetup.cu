@@ -90,14 +90,6 @@ std::unique_ptr<EigenDecompSolver<Real>> buildSolver(const FieldEquation<Real>& 
     return solver;
 }
 
-/// @return The cells of the largest of the six fields, which is the room that each copy of a field gets.
-size_t largestFieldCells(const StaggeredGrid& grid) {
-    const auto cells = [](const XYZ<int>& extents) { return (size_t)extents.x * (size_t)extents.y * (size_t)extents.z; };
-    size_t largest = std::max(cells(grid.cellCentred()), cells(grid.potential()));
-    for (size_t axis = 0; axis < 3; ++axis) largest = std::max(largest, cells(grid.velocity(axis)));
-    return largest;
-}
-
 /// @brief Allocates a field's two buffers on its GPU and builds its solver around the right-hand-side buffer.
 template<typename Real>
 SolvedField<Real> buildSolvedField(const FieldEquation<Real>& equation, const Mesh<Real>& mesh, const StaggeredGrid& grid) {
@@ -118,9 +110,7 @@ TimeDependentField<Real> buildTimeDependentField(const FieldEquation<Real>& equa
 
 /// @brief Lets kernels on GPU `user` read memory on GPU `owner`.
 void allowPeerAccess(int user, int owner) {
-    int possible = 0;
-    CHECK_CUDA_ERROR(cudaDeviceCanAccessPeer(&possible, user, owner));
-    if (!possible)
+    if (!resource_estimate::gpusCanReadEachOther({user, owner}))
         throw std::runtime_error("cfdSolver: GPU " + std::to_string(user) + " cannot access GPU " + std::to_string(owner) +
                                  " as a peer -- this configuration's field-to-GPU assignment is not usable on this hardware. Set gpu.how_gpus_share_fields "
                                  "to \"automatic\" or \"copy\" to have the fields copied between the GPUs instead");
@@ -166,7 +156,7 @@ FlowFields<Real> GpuSolverBuilder::build(const SimulationConfig& config, const C
     GpuField<Real> pressure = GpuField<Real>::allocate(grid.cellCentred(), pressureCorrection.handle());
 
     return FlowFields<Real>{std::move(temperature), {std::move(velocityX), std::move(velocityY), std::move(velocityZ)},
-                            std::move(potential), std::move(pressureCorrection), std::move(pressure), RemoteCopies<Real>(copying, largestFieldCells(grid))};
+                            std::move(potential), std::move(pressureCorrection), std::move(pressure), RemoteCopies<Real>(copying)};
 }
 
 template FlowFields<double> GpuSolverBuilder::build<double>(const SimulationConfig&, const Coefficients<double>&, const Mesh<double>&);

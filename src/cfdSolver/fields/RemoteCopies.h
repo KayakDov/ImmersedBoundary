@@ -8,6 +8,7 @@
 #define CFDSOLVER_REMOTECOPIES_H
 
 #include <map>
+#include <optional>
 #include <memory>
 #include <vector>
 
@@ -22,7 +23,8 @@
  * the case on many computers whose GPUs are joined only through the PCIe bus, a kernel reads a copy: readableOn() copies the field
  * into this object's memory on the reading GPU, through the computer's memory, and returns a view of the copy.
  *
- * A copy is taken once and is good until release(): a second request for the same field, from the same GPU, is answered with the
+ * A copy is made into memory of exactly the source's size, which GpuField::copyFrom requires, and the memory is reused for any later
+ * field of that size. A copy is taken once and is good until release(): a second request for the same field, from the same GPU, is answered with the
  * copy already there. The caller releases when a field a copy was taken of may have changed, and only when every kernel that reads
  * a copy has finished, because release() lets the next request overwrite it. The stepper does that at the points where it already
  * waits for streams, and the diagnostics do it before they read, when every stream is idle.
@@ -35,14 +37,12 @@ template<typename Real>
 class RemoteCopies {
 public:
     /// @brief Copies nothing: every request is answered with the field itself.
-    RemoteCopies() : copying_(false), slotCells_(0) {}
+    RemoteCopies() : copying_(false) {}
 
     /**
      * @param copying Whether the GPUs cannot read each other's memory, so that a field on another GPU has to be copied.
-     * @param slotCells The cells of the largest field that will be copied. Every piece of memory that holds a copy has room for that many,
-     * so that any of them can hold a copy of any field and the memory a run needs is the count of copies at once times one size.
      */
-    RemoteCopies(bool copying, size_t slotCells) : copying_(copying), slotCells_(slotCells) {}
+    explicit RemoteCopies(bool copying) : copying_(copying) {}
 
     /// @return Whether requests are answered with copies.
     bool copying() const { return copying_; }
@@ -54,7 +54,7 @@ public:
      * @return `source` itself when copies are not made or it lies on the reader's GPU; otherwise a view of its copy on the reader's GPU,
      * valid until release().
      */
-    FieldView<Real> readableOn(Handle& reader, const FieldView<Real>& source);
+    FieldView<Real> readableOn(Handle& reader, const GpuField<Real>& source);
 
     /**
      * @brief Lets the next requests reuse the memory of every copy taken so far.
@@ -67,18 +67,16 @@ private:
     /// @brief The memory of one copy, and the field it holds a copy of while it is in use.
     struct Slot {
         GpuField<Real> cells;      ///< The memory.
-        const Real* copyOf;        ///< First cell of the field it holds a copy of; null while free.
+        std::optional<GpuField<Real>> copyOf; ///< The field it holds a copy of; empty while free.
     };
 
-    GpuIndex gpuHolding(const FieldView<Real>& source) const;
-    FieldView<Real> copyOnto(GpuIndex reader, const FieldView<Real>& source);
-    Slot* copyAlreadyOn(GpuIndex reader, const FieldView<Real>& source);
+    FieldView<Real> copyOnto(GpuIndex reader, const GpuField<Real>& source);
+    Slot* copyAlreadyOn(GpuIndex reader, const GpuField<Real>& source);
     Slot& freeSlotOn(GpuIndex reader, const XYZ<int>& extents);
     Handle& transferTo(GpuIndex reader);
-    void fill(Slot& slot, GpuIndex reader, const FieldView<Real>& source);
+    void fill(Slot& slot, GpuIndex reader, const GpuField<Real>& source);
 
     bool copying_;
-    size_t slotCells_; ///< The room of each slot, in cells.
     std::map<size_t, std::unique_ptr<Handle>> transfers_; ///< For each GPU that receives copies, a stream that carries them.
     std::map<size_t, std::vector<Slot>> slots_;           ///< For each GPU that receives copies, its memory.
 };

@@ -149,8 +149,13 @@ and so on. Some machines let a GPU read another's memory directly, and some do n
 between two GPUs that can, and something else, such as CNS, between two that cannot. `gpu.how_gpus_share_fields` chooses:
 `automatic` (the default) reads directly where the machine allows it and copies where it does not, `direct` insists on
 reading directly and stops with an error if the machine cannot, and `copy` always copies. The results are the same in every case.
-Copies cost GPU memory, about three fields' worth on each GPU in the default split, and some time for each copy;
-`--check-config` counts that memory.
+Copies cost GPU memory, about three fields' worth on each GPU in the default split, and time, about nine copies through
+the computer's memory in each step; `--check-config` counts the memory.
+
+Which GPU holds which field is set in the file: each of the six fields has its own
+`gpu_index_that_holds_and_solves_this_field`. Splitting the fields over two GPUs is for a run too large for one GPU's memory,
+and it is not known to make a run that fits on one GPU faster, so keep such a run on one GPU, every field set to 0, unless
+`cfdSolver --measure-speed` shows the split is faster.
 
 ## What a run needs, and how long it takes
 

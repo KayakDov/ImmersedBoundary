@@ -36,6 +36,9 @@ public:
     /// @return The field as last solved; valid once that solve has been synchronized.
     FieldView<Real> view() const { return solution_.view(); }
 
+    /// @return The field as last solved, as a field object.
+    const GpuField<Real>& solutionField() const { return solution_; }
+
     /// @return Where the next right-hand side goes.
     FieldView<Real> rightHandSide() const { return rightHandSide_.view(); }
 

@@ -35,17 +35,23 @@ struct FlowFields {
         pressureCorrection.synch();
     }
 
-    /**
-     * @brief Makes a field readable by the kernels of one GPU.
-     * @param reader A stream on the GPU whose kernels will read the field.
-     * @param view A complete field, on any GPU.
-     * @return The view itself, or a copy of it on the reader's GPU where the GPUs cannot read each other's memory; see RemoteCopies.
-     */
-    FieldView<Real> readableOn(Handle& reader, const FieldView<Real>& view) { return remote.readableOn(reader, view); }
+    /// @return The level of a field as last solved, readable by the kernels of `reader`'s GPU; see RemoteCopies.
+    FieldView<Real> solvedOn(Handle& reader, const SolvedField<Real>& field) { return remote.readableOn(reader, field.solutionField()); }
 
-    /// @return The three components, each made readable by the kernels of `reader`'s GPU.
-    XYZ<FieldView<Real>> readableOn(Handle& reader, const XYZ<FieldView<Real>>& components) {
-        return XYZ<FieldView<Real>>(readableOn(reader, components.x), readableOn(reader, components.y), readableOn(reader, components.z));
+    /// @return The level of a field that the step starts from, readable by the kernels of `reader`'s GPU; see RemoteCopies.
+    FieldView<Real> currentOn(Handle& reader, const TimeDependentField<Real>& field) { return remote.readableOn(reader, field.currentField()); }
+
+    /// @return The pressure, readable by the kernels of `reader`'s GPU; see RemoteCopies.
+    FieldView<Real> pressureOn(Handle& reader) { return remote.readableOn(reader, pressure); }
+
+    /// @return The velocity components (x, y, z) the step starts from, each readable by the kernels of `reader`'s GPU.
+    XYZ<FieldView<Real>> currentVelocityOn(Handle& reader) {
+        return XYZ<FieldView<Real>>(currentOn(reader, velocity[0]), currentOn(reader, velocity[1]), currentOn(reader, velocity[2]));
+    }
+
+    /// @return The velocity components (x, y, z) solved in this step, each readable by the kernels of `reader`'s GPU.
+    XYZ<FieldView<Real>> solvedVelocityOn(Handle& reader) {
+        return XYZ<FieldView<Real>>(solvedOn(reader, velocity[0]), solvedOn(reader, velocity[1]), solvedOn(reader, velocity[2]));
     }
 
     /// @return The velocity components (x, y, z) the step starts from.

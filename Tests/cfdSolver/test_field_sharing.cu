@@ -200,9 +200,9 @@ TEST(FieldSharingTest, AnUnknownWayIsRefusedByNamingTheSettingAndTheChoices) {
 TEST(RemoteCopiesTest, ANearFieldAndEveryFieldWithoutCopiesAreReadWhereTheyAre) {
     if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
     TwoFields fields;
-    RemoteCopies<double> copying(true, 120), notCopying(false, 120);
-    EXPECT_EQ(copying.readableOn(fields.on0, fields.first.view()).data(), fields.first.view().data());
-    EXPECT_EQ(notCopying.readableOn(fields.on0, fields.second.view()).data(), fields.second.view().data());
+    RemoteCopies<double> copying(true), notCopying(false);
+    EXPECT_EQ(copying.readableOn(fields.on0, fields.first).data(), fields.first.view().data());
+    EXPECT_EQ(notCopying.readableOn(fields.on0, fields.second).data(), fields.second.view().data());
     EXPECT_FALSE(notCopying.copying());
     EXPECT_TRUE(copying.copying());
 }
@@ -211,12 +211,12 @@ TEST(RemoteCopiesTest, ANearFieldAndEveryFieldWithoutCopiesAreReadWhereTheyAre) 
 TEST(RemoteCopiesTest, AFarFieldIsReadFromACopyOnTheReadersGpuWithTheSameNumbers) {
     if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
     TwoFields fields;
-    RemoteCopies<double> copies(true, 120);
-    const FieldView<double> onZero = copies.readableOn(fields.on0, fields.second.view());
+    RemoteCopies<double> copies(true);
+    const FieldView<double> onZero = copies.readableOn(fields.on0, fields.second);
     EXPECT_NE(onZero.data(), fields.second.view().data());
     EXPECT_EQ(onZero.extents().x, 4);
     EXPECT_EQ(cellsOf(onZero, fields.on0), countingCells(120, 1000.0));
-    const FieldView<double> onOne = copies.readableOn(fields.on1, fields.first.view());
+    const FieldView<double> onOne = copies.readableOn(fields.on1, fields.first);
     EXPECT_EQ(cellsOf(onOne, fields.on1), countingCells(120, 1.0));
 }
 
@@ -224,9 +224,9 @@ TEST(RemoteCopiesTest, AFarFieldIsReadFromACopyOnTheReadersGpuWithTheSameNumbers
 TEST(RemoteCopiesTest, AskingTwiceForOneFieldGivesTheCopyThatIsAlreadyThere) {
     if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
     TwoFields fields;
-    RemoteCopies<double> copies(true, 120);
-    const double* once = copies.readableOn(fields.on0, fields.second.view()).data();
-    EXPECT_EQ(copies.readableOn(fields.on0, fields.second.view()).data(), once);
+    RemoteCopies<double> copies(true);
+    const double* once = copies.readableOn(fields.on0, fields.second).data();
+    EXPECT_EQ(copies.readableOn(fields.on0, fields.second).data(), once);
 }
 
 /// After a release the memory is used again for the next field, and the new field's numbers are in it.
@@ -236,12 +236,12 @@ TEST(RemoteCopiesTest, ReleasingLetsTheNextFieldReuseTheMemoryAndTheNumbersAreTh
     GpuField<double> third = GpuField<double>::allocate(fields.extents, fields.on1);
     third.upload(countingCells(120, 5000.0), fields.on1);
     fields.on1.synch();
-    RemoteCopies<double> copies(true, 120);
-    const double* first = copies.readableOn(fields.on0, fields.second.view()).data();
-    const double* other = copies.readableOn(fields.on0, third.view()).data();
+    RemoteCopies<double> copies(true);
+    const double* first = copies.readableOn(fields.on0, fields.second).data();
+    const double* other = copies.readableOn(fields.on0, third).data();
     EXPECT_NE(first, other) << "two fields in use at once need two places";
     copies.release();
-    const FieldView<double> again = copies.readableOn(fields.on0, third.view());
+    const FieldView<double> again = copies.readableOn(fields.on0, third);
     EXPECT_EQ(again.data(), first);
     EXPECT_EQ(cellsOf(again, fields.on0), countingCells(120, 5000.0));
 }
@@ -250,12 +250,12 @@ TEST(RemoteCopiesTest, ReleasingLetsTheNextFieldReuseTheMemoryAndTheNumbersAreTh
 TEST(RemoteCopiesTest, AFieldThatChangedAfterAReleaseIsCopiedAgain) {
     if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
     TwoFields fields;
-    RemoteCopies<double> copies(true, 120);
-    EXPECT_EQ(cellsOf(copies.readableOn(fields.on0, fields.second.view()), fields.on0), countingCells(120, 1000.0));
+    RemoteCopies<double> copies(true);
+    EXPECT_EQ(cellsOf(copies.readableOn(fields.on0, fields.second), fields.on0), countingCells(120, 1000.0));
     fields.second.upload(countingCells(120, 7.0), fields.on1);
     fields.on1.synch();
     copies.release();
-    EXPECT_EQ(cellsOf(copies.readableOn(fields.on0, fields.second.view()), fields.on0), countingCells(120, 7.0));
+    EXPECT_EQ(cellsOf(copies.readableOn(fields.on0, fields.second), fields.on0), countingCells(120, 7.0));
 }
 
 /// @return The folder of a finished run of a small case that `sharing` says how to run, with every field on GPU 0 if `onOneGpu` and split as by default otherwise.
@@ -331,20 +331,19 @@ TEST(FieldSharingRunTest, StepsThatCopyLeaveTheSameFlowAsStepsThatDoNot) {
     EXPECT_EQ(direct.fields.downloadCurrent().temperature.cells, copied.fields.downloadCurrent().temperature.cells);
 }
 
-/// The estimate counts, for each GPU, as many copies as it holds at the busiest moment of a step, each as large as the largest field.
-TEST(FieldSharingEstimateTest, TheDefaultSplitNeedsThreeCopiesOnEachGpu) {
-    const Estimate estimate = resource_estimate::estimate(splitConfig(FieldSharing::Copy));
+/// @return The cells of a field with these extents.
+uint64_t cellsOf(const XYZ<int>& extents) { return (uint64_t)extents.x * (uint64_t)extents.y * (uint64_t)extents.z; }
+
+/// The estimate counts, for each GPU, a copy of every field of the other GPU that its kernels read, each as large as the field it copies.
+TEST(FieldSharingEstimateTest, TheDefaultSplitNeedsACopyOfEachFieldTheOtherGpuHolds) {
+    const SimulationConfig config = splitConfig(FieldSharing::Copy);
+    const Estimate estimate = resource_estimate::estimate(config);
     ASSERT_EQ(estimate.gpus.size(), 2u);
-    const StaggeredGrid grid(splitConfig(FieldSharing::Copy));
-    uint64_t largest = (uint64_t)grid.cellCentred().x * grid.cellCentred().y * grid.cellCentred().z;
-    for (size_t axis = 0; axis < 3; ++axis) {
-        const XYZ<int> e = grid.velocity(axis);
-        largest = std::max<uint64_t>(largest, (uint64_t)e.x * e.y * e.z);
-    }
-    const XYZ<int> p = grid.potential();
-    largest = std::max<uint64_t>(largest, (uint64_t)p.x * p.y * p.z);
-    EXPECT_EQ(estimate.gpus[0].copyBytes, 3 * largest * sizeof(double)) << "GPU 0 reads the y velocity, the z velocity and the potential in the first part of a step";
-    EXPECT_EQ(estimate.gpus[1].copyBytes, 3 * largest * sizeof(double)) << "GPU 1 reads the x velocity, the pressure and the temperature in the first part of a step";
+    const StaggeredGrid grid(config);
+    const uint64_t vx = cellsOf(grid.velocity(0)), vy = cellsOf(grid.velocity(1)), vz = cellsOf(grid.velocity(2));
+    const uint64_t centred = cellsOf(grid.cellCentred()), potential = cellsOf(grid.potential());
+    EXPECT_EQ(estimate.gpus[0].copyBytes, (vy + vz + potential) * sizeof(double)) << "GPU 0 reads the y and z velocity and the potential";
+    EXPECT_EQ(estimate.gpus[1].copyBytes, (vx + 2 * centred) * sizeof(double)) << "GPU 1 reads the x velocity, the pressure and the temperature";
 }
 
 /// Everything on one GPU needs no copies, whatever the setting.

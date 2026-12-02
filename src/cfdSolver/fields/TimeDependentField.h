@@ -31,6 +31,9 @@ public:
     /// @return The level the step starts from. No kernel writes it during a step.
     FieldView<Real> currentView() const { return current_.view(); }
 
+    /// @return The level the step starts from, as a field object.
+    const GpuField<Real>& currentField() const { return current_; }
+
     /// @return The level before the current one; valid until this step's solve() is launched.
     FieldView<Real> oldView() const { return this->view(); }
 

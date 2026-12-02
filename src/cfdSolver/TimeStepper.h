@@ -9,6 +9,7 @@
 
 #include <array>
 
+#include "fields/FirstCellZero.h"
 #include "fields/FlowFields.h"
 #include "physics/Coefficients.h"
 #include "physics/ConservationCheck.h"
@@ -63,6 +64,7 @@ private:
     void launchForcedVelocities();
     void solvePressureCorrection();
     void projectVelocity();
+    void addCorrectionToPressure();
     void launchVelocityCorrections(const FieldView<Real>& correction);
     Residuals<Real> measureResiduals();
     void advanceTimeLevels();
@@ -77,7 +79,7 @@ private:
     WallBoundaries temperatureBoundaries_, potentialBoundaries_;
     const DeviceMeshes<Real>& meshes_;
     FlowFields<Real>& fields_;
-    Singleton<Real> potentialReference_;
+    FirstCellZero<Real> potentialShift_;
     ResultBatch<Real> residualBatch_;
     Reduction<Real> temperatureChange_;
     std::array<Reduction<Real>, 3> velocityChange_;

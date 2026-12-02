@@ -113,21 +113,6 @@ void CheckApplyForceZ(int nx1, int ny1, int nz1, BoundaryKind bx, BoundaryKind b
         mismatches.Check(rhsRef.at(XYZ<int>(i, j, k)), rhsImpl[cfdtest::Uidx(XYZ<int>(i, j, k), nx1, ny1)]);
 }
 
-/// @brief Checks subtractReferenceValue against a direct host subtraction of the same scalar from every cell.
-void CheckSubtractReferenceValue(int nx1, int ny1, int nz1, cfdtest::MismatchCollector& mismatches) {
-    vector<double> potentialRef((size_t)nx1 * ny1 * nz1), potentialImpl((size_t)nx1 * ny1 * nz1);
-    for (auto& v : potentialRef) v = R();
-    potentialImpl = potentialRef;
-    double referenceValue = R();
-
-    for (auto& v : potentialRef) v -= referenceValue;
-    FieldView<double> potv(potentialImpl.data(), XYZ<int>(nx1, ny1, nz1));
-    for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k)
-        ElectromagneticForce::subtractReferenceValue(XYZ<int>(i, j, k), potv, &referenceValue);
-
-    for (size_t idx = 0; idx < potentialRef.size(); ++idx) mismatches.Check(potentialRef[idx], potentialImpl[idx]);
-}
-
 } // namespace
 
 TEST(ElectromagneticForceTest, PotentialRightHandSide) {
@@ -158,12 +143,5 @@ TEST(ElectromagneticForceTest, ApplyForceZ) {
         for (auto bx : bcVals) for (auto by : bcVals) for (auto bz : bcVals)
             CheckApplyForceZ(nx1, ny1, nz1, bx, by, bz, sp, mismatches);
     }
-    mismatches.Finish();
-}
-
-TEST(ElectromagneticForceTest, SubtractReferenceValue) {
-    cfdtest::MismatchCollector mismatches("subtractReferenceValue");
-    for (int nx1 : cfdtest::TestGridSizes()) for (int ny1 : cfdtest::TestGridSizes()) for (int nz1 : cfdtest::TestGridSizes())
-        CheckSubtractReferenceValue(nx1, ny1, nz1, mismatches);
     mismatches.Finish();
 }

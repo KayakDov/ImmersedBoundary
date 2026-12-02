@@ -7,11 +7,13 @@
 #ifndef CFDSOLVER_TIMEAVERAGE_H
 #define CFDSOLVER_TIMEAVERAGE_H
 
+#include <array>
 #include <cmath>
 #include <vector>
 
 #include "../fields/FlowFields.h"
 #include "FieldFiles.h"
+#include "RunningTotal.h"
 
 /**
  * @ingroup cfd_solver
@@ -68,16 +70,15 @@ public:
     void finalize(const FieldFiles<Real>& files);
 
 private:
-    void add(const GpuField<Real>& accumulator, FieldView<Real> source, Handle& hand, Real factor) const;
-    void scaleAccumulators() const;
-    std::vector<HostField<Real>> downloadModes(const std::vector<GpuField<Real>>& modes) const;
+    void scaleAccumulators();
+    std::vector<HostField<Real>> downloadModes(const std::vector<RunningTotal<Real>>& modes) const;
     void replaceFlowWithAverages();
 
     const SimulationConfig& config_;
     FlowFields<Real>& fields_;
-    std::array<GpuField<Real>, 3> velocity_;
-    GpuField<Real> temperature_, pressure_;
-    std::vector<GpuField<Real>> cosines_, sines_;
+    std::array<RunningTotal<Real>, 3> velocity_;
+    RunningTotal<Real> temperature_, pressure_;
+    std::vector<RunningTotal<Real>> cosines_, sines_;
 };
 
 #endif //CFDSOLVER_TIMEAVERAGE_H

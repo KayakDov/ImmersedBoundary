@@ -6,6 +6,8 @@
 
 #include "ResourceEstimate.h"
 
+#include <map>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -139,7 +141,7 @@ struct Reads {
 std::vector<Reads> firstPhaseReads(const SimulationConfig& config) {
     const std::vector<Source> velocity = {Source::VelocityX, Source::VelocityY, Source::VelocityZ};
     return {{config.gpuTemperature.device, velocity},
-            {config.gpuPotential.device, {Source::VelocityX, Source::VelocityZ}},
+            {config.gpuPotential.device, velocity},
             {config.gpuVelocity.x.device, {Source::VelocityX, Source::VelocityY, Source::VelocityZ, Source::Pressure, Source::Potential}},
             {config.gpuVelocity.y.device, {Source::VelocityX, Source::VelocityY, Source::VelocityZ, Source::Pressure}},
             {config.gpuVelocity.z.device, {Source::VelocityX, Source::VelocityY, Source::VelocityZ, Source::Pressure, Source::Potential, Source::Temperature}}};
@@ -153,31 +155,46 @@ std::vector<Reads> secondPhaseReads(const SimulationConfig& config) {
             {config.gpuVelocity.z.device, {Source::Correction}}};
 }
 
-/// @return How many different buffers of other GPUs the kernels of one phase read on `device`, which is how many copies it holds at once.
-uint64_t copiesAtOnce(const SimulationConfig& config, const std::vector<Reads>& phase, int device) {
+/// @return The cells of the field that a source is read from.
+uint64_t cellsOfSource(const StaggeredGrid& grid, Source source) {
+    switch (source) {
+        case Source::VelocityX: return cellCount(grid.velocity(0));
+        case Source::VelocityY: return cellCount(grid.velocity(1));
+        case Source::VelocityZ: return cellCount(grid.velocity(2));
+        case Source::Potential: return cellCount(grid.potential());
+        default: return cellCount(grid.cellCentred());
+    }
+}
+
+/// @return The buffers of other GPUs that the kernels of one phase read on `device`, each once.
+std::vector<Source> farSourcesRead(const SimulationConfig& config, const std::vector<Reads>& phase, int device) {
     std::vector<Source> needed;
     for (const Reads& reads : phase)
         if (reads.reader == device)
             for (Source source : reads.from)
                 if (deviceOfSource(config, source) != device && std::find(needed.begin(), needed.end(), source) == needed.end()) needed.push_back(source);
-    return needed.size();
+    return needed;
 }
 
-/// @return The cells of the largest field, which each copy has room for.
-uint64_t largestFieldCells(const SimulationConfig& config) {
+/// @return For each field size in cells, how many copies of that size `device` holds at once in `phase`.
+std::map<uint64_t, uint64_t> copiesBySize(const SimulationConfig& config, const std::vector<Reads>& phase, int device) {
     const StaggeredGrid grid(config);
-    uint64_t largest = std::max(cellCount(grid.cellCentred()), cellCount(grid.potential()));
-    for (size_t axis = 0; axis < 3; ++axis) largest = std::max(largest, cellCount(grid.velocity(axis)));
-    return largest;
+    std::map<uint64_t, uint64_t> counts;
+    for (Source source : farSourcesRead(config, phase, device)) ++counts[cellsOfSource(grid, source)];
+    return counts;
 }
 
-/// @brief Adds to every GPU the memory for the copies that it holds at the busiest moment of a step.
+/// @return For each field size in cells, the most copies of that size `device` holds at once in either phase, which is how many its pool keeps.
+std::map<uint64_t, uint64_t> poolOf(const SimulationConfig& config, int device) {
+    std::map<uint64_t, uint64_t> pool = copiesBySize(config, firstPhaseReads(config), device);
+    for (const auto& [cells, count] : copiesBySize(config, secondPhaseReads(config), device)) pool[cells] = std::max(pool[cells], count);
+    return pool;
+}
+
+/// @brief Adds to every GPU the memory of the copies its pool keeps.
 void addCopyBytes(const SimulationConfig& config, uint64_t bytesPerNumber, std::vector<GpuUse>& gpus) {
-    const uint64_t slotBytes = largestFieldCells(config) * bytesPerNumber;
-    for (GpuUse& gpu : gpus) {
-        const uint64_t most = std::max(copiesAtOnce(config, firstPhaseReads(config), gpu.device), copiesAtOnce(config, secondPhaseReads(config), gpu.device));
-        gpu.copyBytes = most * slotBytes;
-    }
+    for (GpuUse& gpu : gpus)
+        for (const auto& [cells, count] : poolOf(config, gpu.device)) gpu.copyBytes += cells * count * bytesPerNumber;
 }
 
 /**

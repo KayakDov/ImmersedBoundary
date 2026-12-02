@@ -34,13 +34,6 @@ public:
         return dVzDx - dVxDz;
     }
 
-    /// @brief potential -= *referenceValue, fixing the potential's free constant.
-    template<typename Real>
-    __host__ __device__ __forceinline__
-    static void subtractReferenceValue(const XYZ<int>& cell, FieldView<Real>& potential, const Real* referenceValue) {
-        potential.at(cell) -= *referenceValue;
-    }
-
     /**
      * @brief Adds the Lorentz force to the x-momentum right-hand side: rhsX += coefficient * (dPhi/dz + Vx).
      * @param cell The cell, 1-based (x, y, z).
@@ -90,13 +83,6 @@ __global__ void potentialRightHandSideKernel(FieldView<Real> rhs, FieldView<Real
     const XYZ<int> cell = threadGridIndex();
     if (rhs.contains(cell))
         rhs.at(cell) = ElectromagneticForce::potentialRightHandSide(cell, velocityX, velocityZ, spacing);
-}
-
-/// @brief Applies ElectromagneticForce::subtractReferenceValue to every cell of `potential`.
-template<typename Real>
-__global__ void subtractReferenceValueKernel(FieldView<Real> potential, const Real* referenceValue) {
-    const XYZ<int> cell = threadGridIndex();
-    if (potential.contains(cell)) ElectromagneticForce::subtractReferenceValue(cell, potential, referenceValue);
 }
 
 #endif //__CUDACC__

@@ -127,7 +127,7 @@ FlowMonitor<Real>::FlowMonitor(const SimulationConfig& config, const Mesh<Real>&
 template<typename Real>
 Real FlowMonitor<Real>::kineticEnergy() {
     fields_.remote.release();
-    energy_.launchKineticEnergy(fields_.readableOn(fields_.velocity[0].handle(), fields_.currentVelocity()), energySpacing_, cellCentred_);
+    energy_.launchKineticEnergy(fields_.currentVelocityOn(fields_.velocity[0].handle()), energySpacing_, cellCentred_);
     return energy_.result();
 }
 
@@ -150,7 +150,7 @@ Real FlowMonitor<Real>::midplaneNusselt() {
 template<typename Real>
 SerieSample<Real> FlowMonitor<Real>::measureSerie() {
     fields_.remote.release();
-    energy_.launchKineticEnergy(fields_.readableOn(fields_.velocity[0].handle(), fields_.currentVelocity()), energySpacing_, cellCentred_);
+    energy_.launchKineticEnergy(fields_.currentVelocityOn(fields_.velocity[0].handle()), energySpacing_, cellCentred_);
     heatFlux_.launchNusselt(fields_.temperature.currentView(), temperatureBoundaries_, heatFluxSpacing_);
     for (size_t probe = 0; probe < sites_.size(); ++probe) {
         fields_.velocity[2].copyCurrentCell(velocityZCell(sites_[probe].cell), serie_.slot(probeVelocityZSlot(probe)));

@@ -1,14 +1,12 @@
 /**
  * @file test_electromagnetic_force_kernel_launch.cu
  * @brief GoogleTest verification of the actual CUDA kernel launches in
- * ElectromagneticForce.cuh (potentialRightHandSideKernel,
- * subtractReferenceValueKernel), reproducing threadPerCell's real fixed
+ * ElectromagneticForce.cuh (potentialRightHandSideKernel), reproducing threadPerCell's real fixed
  * 8x8x8 thread-block geometry,
  * against the same trusted per-cell static methods
  * test_electromagnetic_force.cpp already proves correct on the host.
  *
- * Like ElementwiseOps.cuh's kernels (see
- * test_elementwise_ops_kernel_launch.cu), these two each do one bounds-
+ * Like the other right-hand-side kernels, this one does one bounds-
  * guarded per-cell write, with no shared-memory block-sum reduction -- not
  * the nusseltKernel/nusseltMiddleKernel bug class. This file still
  * exercises their real launch geometry, including a deliberately non-
@@ -121,35 +119,5 @@ TEST_F(ElectromagneticForceKernelLaunchTest, PotentialRightHandSide) {
     const auto rhsKernel = cfdtest::FromDevice(rhsDevice, rhsRef.size());
     cfdtest::MismatchCollector mismatches("potentialRightHandSideKernel");
     for (size_t idx = 0; idx < rhsRef.size(); ++idx) mismatches.Check(rhsRef[idx], rhsKernel[idx]);
-    mismatches.Finish();
-}
-
-/// subtractReferenceValueKernel mutates a full (Nx1,Ny1,Nz1) field in
-/// place, reading the reference value from a separate one-element buffer
-/// (see its own doc comment on why: every thread would otherwise race on
-/// reading the very cell some thread is zeroing).
-TEST_F(ElectromagneticForceKernelLaunchTest, SubtractReferenceValue) {
-    const int nx1 = nx + 1, nz1 = nz + 1;
-    const auto potentialHost = RandomField((size_t)nx1 * ny1 * nz1);
-    const double referenceValue = R();
-
-    std::vector<double> potentialRef = potentialHost;
-    FieldView<double> refView(potentialRef.data(), XYZ<int>(nx1, ny1, nz1));
-    for (int i = 1; i <= nx1; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz1; ++k)
-        ElectromagneticForce::subtractReferenceValue(XYZ<int>(i, j, k), refView, &referenceValue);
-
-    double* potentialDevice = Upload(potentialHost);
-    double* referenceDevice = Upload(std::vector<double>{referenceValue});
-    ASSERT_NE(potentialDevice, nullptr);
-    ASSERT_NE(referenceDevice, nullptr);
-    FieldView<double> potentialDeviceView(potentialDevice, XYZ<int>(nx1, ny1, nz1));
-    const cfdtest::LaunchGeometry g = cfdtest::LaunchGeometry::For(nx1, ny1, nz1);
-    subtractReferenceValueKernel<double><<<g.blocks, g.threads>>>(potentialDeviceView, referenceDevice);
-    CFDTEST_CUDA_CHECK(cudaGetLastError());
-    CFDTEST_CUDA_CHECK(cudaDeviceSynchronize());
-
-    const auto potentialKernel = cfdtest::FromDevice(potentialDevice, potentialRef.size());
-    cfdtest::MismatchCollector mismatches("subtractReferenceValueKernel");
-    for (size_t idx = 0; idx < potentialRef.size(); ++idx) mismatches.Check(potentialRef[idx], potentialKernel[idx]);
     mismatches.Finish();
 }

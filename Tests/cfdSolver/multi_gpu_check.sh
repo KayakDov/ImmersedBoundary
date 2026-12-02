@@ -264,7 +264,7 @@ stage_tests() {
         problem "ctest ended with status $status and no summary line"; log_end; record "Tests: did not finish"; return 0
     fi
     total=${total:-0}; failed=${failed:-0}
-    record "Tests: $total run, $(( total - failed )) passed, $failed failed, $(grep -c . <<< "$skipped") skipped ($needing_two tests need two GPUs, and none should skip on a computer that has them)"
+    record "Tests: $total run, $(( total - failed )) passed, $failed failed, $(grep -c . <<< "$skipped") skipped ($needing_two tests need two GPUs, and none should skip on a computer that has them, except the two that compare a copying run with direct reading, which cannot run where the GPUs cannot read each other)"
     if [ "$failed" -ne 0 ] || [ "$status" -ne 0 ]; then
         failures=$(sed -n '/^The following tests FAILED:/,/^$/p' "$LOG" | sed -nE 's/^[[:space:]]*[0-9]+ - ([^ ]+) .*/\1/p' | head -n 12)
         first=$(grep -m1 -A40 -E ': Failure$' "$LOG" | sed -n '1,/\[  FAILED  \]/p' | head -n 12 | sed -E 's/^[0-9]+: //')
@@ -272,6 +272,7 @@ stage_tests() {
         [ -z "$failures" ] || sed 's/^/      failed: /' <<< "$failures" | tee -a "$PROGRESS" "$LOG"
         [ -z "$first" ] || sed 's/^/      /' <<< "$first" | tee -a "$PROGRESS" "$LOG"
     fi
+    skipped=$(grep -vE '^FieldSharingRunTest\.(ACopyingRunWritesTheFilesOfADirectRun|StepsThatCopyLeaveTheSameFlowAsStepsThatDoNot)$' <<< "$skipped" || true)
     if [ -n "$skipped" ]; then
         problem "$(grep -c . <<< "$skipped") tests skipped instead of running"
         sed 's/^/      skipped: /' <<< "$skipped" | tee -a "$PROGRESS" "$LOG"

@@ -43,6 +43,12 @@ public:
     /// @return Cell counts along (x, y, z).
     const XYZ<int>& extents() const { return extents_; }
 
+    /// @return The GPU that holds the field.
+    GpuIndex gpuIndex() const { return buffer_.gpuIndex(); }
+
+    /// @return Whether `other` is the same memory as this field, as a copy of this field object is.
+    bool sharesMemoryWith(const GpuField& other) const { return buffer_.get() == other.buffer_.get(); }
+
     /**
      * @brief Launches a fill of every cell with one value, without waiting.
      * @param value The value.

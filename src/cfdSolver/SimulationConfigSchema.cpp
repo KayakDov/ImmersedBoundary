@@ -286,8 +286,11 @@ void addFieldSharingSetting(std::vector<Setting>& settings) {
                      "and something else, such as CNS (chipset not supported), between two that cannot.\n\n"
                      "With \"copy\" (and with \"automatic\" on a machine that cannot read directly) the solver copies each field a GPU needs into "
                      "that GPU's own memory just before the GPU reads it, and drops the copy when the step no longer needs it. The numbers in the "
-                     "results are the same either way. The copies cost some GPU memory, about three fields' worth on each GPU in the default "
-                     "split, and some time for each copy; `--check-config` includes them in its memory estimate.")
+                     "results are the same either way. The copies cost GPU memory, about three fields' worth on each GPU in the default "
+                     "split, and time, about nine copies through the computer's memory in each step; `--check-config` includes the memory in its "
+                     "estimate. Splitting the fields over two GPUs is for a run too large for one GPU's memory: it is not known to make a run "
+                     "that fits on one GPU faster, so keep such a run on one GPU, with every field's gpu_index_that_holds_and_solves_this_field "
+                     "set to 0, unless `cfdSolver --measure-speed` shows the split is faster.")
             .fortran("None. The original ran on the CPU.")
             .bindChoice<FieldSharing>([](auto& c) -> auto& { return c.fieldSharing; },
                                       {FieldSharing::Automatic, FieldSharing::Direct, FieldSharing::Copy}));
