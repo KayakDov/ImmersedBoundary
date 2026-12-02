@@ -78,6 +78,7 @@ The settings you will change most:
 | Snapshots while the run is going | `output.write_tecplot_field_snapshots_every_this_many_time_steps`: a number of steps; after every step whose number is a multiple of it, the six Tecplot files go into a folder `snapshot_step_<n>` of their own, about 350 MB on a 100 x 100 x 100 grid; 0 writes none |
 | Time averages and Fourier amplitudes | `time_averaging.accumulate_time_averages_and_fourier_modes`, `time_averaging.fourier_angular_frequencies` |
 | Which GPU solves which field | `gpu.temperature.gpu_index_that_holds_and_solves_this_field`, and the same for the other five fields |
+| Whether GPUs read each other's memory or copy it | `gpu.how_gpus_share_fields` |
 
 Fields on different GPUs are solved at the same time, and spreading them lowers the memory each GPU needs. A GPU number that the
 machine does not have stops the run before it starts, with a message that names those GPUs and the fields on them; `nvidia-smi -L`

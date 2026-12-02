@@ -271,6 +271,29 @@ std::vector<SectionInfo> buildSections() {
 }
 
 /**
+ * @brief Adds gpu.how_gpus_share_fields, which says whether a field is read across GPUs directly or through a copy.
+ */
+void addFieldSharingSetting(std::vector<Setting>& settings) {
+    settings.push_back(
+        Entry("gpu", "how_gpus_share_fields")
+            .option("automatic", {"auto"}, "Reads directly if the machine's GPUs can read each other's memory, and copies if they cannot. The default.")
+            .option("direct", {"peer_access", "peer_to_peer"}, "Each GPU reads the other's memory in place. Stops with an error on a machine where the GPUs cannot.")
+            .option("copy", {"copies", "staged"}, "Each GPU first copies what it needs from the other, through the computer's memory if need be. Works on any machine.")
+            .exampleShows("automatic", "The solver finds out what the machine allows.")
+            .summary("How a field on one GPU is made available to a GPU that needs to read it, when the fields are split over two GPUs.")
+            .details("Only a run that places fields on more than one GPU is affected. Some GPUs cannot read each other's memory: GeForce cards "
+                     "often cannot, and some motherboards' chipsets do not allow it. `nvidia-smi topo -p2p r` shows OK between two GPUs that can "
+                     "and something else, such as CNS (chipset not supported), between two that cannot.\n\n"
+                     "With \"copy\" (and with \"automatic\" on a machine that cannot read directly) the solver copies each field a GPU needs into "
+                     "that GPU's own memory just before the GPU reads it, and drops the copy when the step no longer needs it. The numbers in the "
+                     "results are the same either way. The copies cost some GPU memory, about three fields' worth on each GPU in the default "
+                     "split, and some time for each copy; `--check-config` includes them in its memory estimate.")
+            .fortran("None. The original ran on the CPU.")
+            .bindChoice<FieldSharing>([](auto& c) -> auto& { return c.fieldSharing; },
+                                      {FieldSharing::Automatic, FieldSharing::Direct, FieldSharing::Copy}));
+}
+
+/**
  * @brief Adds the two settings that place one field on a GPU.
  * @param settings The table being built.
  * @param section The field's section, such as "gpu.pressure".
@@ -1091,6 +1114,7 @@ std::vector<Setting> buildSettings() {
             .bind([](auto& c) -> auto& { return c.appendToConvOut; }));
 
     // ------------------------------------------------------------------ gpu
+    addFieldSharingSetting(settings);
     addGpuSettings(settings, "gpu.temperature", "temperature", "Helmholtz equation", true,
                    "The `EVD_Thomas (TmpNew ...` call in time_step_Q2D.f90, which uses EVD_Thomas3D_dgemm_OMP_v2_time.f90",
                    [](auto& c) -> auto& { return c.gpuTemperature.device; }, [](auto& c) -> auto& { return c.gpuTemperature.useThomasAlgorithm; });

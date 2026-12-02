@@ -37,8 +37,13 @@ struct GpuUse {
     uint64_t meshBytes;               ///< The mesh spacing and the conduction profile.
     uint64_t averageBytes;            ///< The accumulators of the time averages; zero when they are off.
 
-    /// @return Everything counted for this GPU.
+    uint64_t copyBytes = 0;           ///< The memory for copies of other GPUs' fields, if the GPUs have to copy them to read them (gpu.how_gpus_share_fields).
+
+    /// @return Everything counted for this GPU when the GPUs read each other's memory directly.
     uint64_t total() const { return fieldBytes + solverBytes + meshBytes + averageBytes; }
+
+    /// @return Everything counted for this GPU when fields are copied between the GPUs.
+    uint64_t totalWithCopies() const { return total() + copyBytes; }
 };
 
 /**
@@ -67,6 +72,7 @@ struct Estimate {
     double timeStep = 0;                 ///< numerics.time_step_size.
     long long steps = 0;                 ///< The most time steps the run takes, counted as the run counts them from a clock at zero.
     bool stopsAtStepLimit = false;       ///< Whether the number of steps is the limit that numerics.maximum_number_of_time_steps sets.
+    FieldSharing sharing = FieldSharing::Automatic; ///< gpu.how_gpus_share_fields.
     std::vector<GpuUse> gpus;            ///< Every GPU that holds a field, by index.
     uint64_t hostBytes = 0;              ///< The most computer memory the run holds at one moment, which is when a checkpoint is written.
     std::vector<FileUse> files;          ///< Every kind of file the run writes.

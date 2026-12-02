@@ -114,6 +114,72 @@ std::vector<GpuUse> gpuUses(const SimulationConfig& config, uint64_t bytesPerNum
     return gpus;
 }
 
+/// @brief The fields a kernel can read from another GPU, named by the buffer it reads.
+enum class Source { VelocityX, VelocityY, VelocityZ, Pressure, Potential, Temperature, Correction };
+
+/// @return The GPU that holds the field a source is read from.
+int deviceOfSource(const SimulationConfig& config, Source source) {
+    switch (source) {
+        case Source::VelocityX: return config.gpuVelocity.x.device;
+        case Source::VelocityY: return config.gpuVelocity.y.device;
+        case Source::VelocityZ: return config.gpuVelocity.z.device;
+        case Source::Pressure: case Source::Correction: return config.gpuPressure.device;
+        case Source::Potential: return config.gpuPotential.device;
+        default: return config.gpuTemperature.device;
+    }
+}
+
+/// @brief One kernel's reads: the GPU it runs on and the buffers it reads.
+struct Reads {
+    int reader;                 ///< The GPU of the kernel.
+    std::vector<Source> from;   ///< The buffers it reads.
+};
+
+/// @return What the kernels between two releases of the copies read: those of the solves of a step before the pressure correction.
+std::vector<Reads> firstPhaseReads(const SimulationConfig& config) {
+    const std::vector<Source> velocity = {Source::VelocityX, Source::VelocityY, Source::VelocityZ};
+    return {{config.gpuTemperature.device, velocity},
+            {config.gpuPotential.device, {Source::VelocityX, Source::VelocityZ}},
+            {config.gpuVelocity.x.device, {Source::VelocityX, Source::VelocityY, Source::VelocityZ, Source::Pressure, Source::Potential}},
+            {config.gpuVelocity.y.device, {Source::VelocityX, Source::VelocityY, Source::VelocityZ, Source::Pressure}},
+            {config.gpuVelocity.z.device, {Source::VelocityX, Source::VelocityY, Source::VelocityZ, Source::Pressure, Source::Potential, Source::Temperature}}};
+}
+
+/// @return What the kernels of the projection read: the solved velocity for the correction's source, and the correction for each velocity.
+std::vector<Reads> secondPhaseReads(const SimulationConfig& config) {
+    return {{config.gpuPressure.device, {Source::VelocityX, Source::VelocityY, Source::VelocityZ}},
+            {config.gpuVelocity.x.device, {Source::Correction}},
+            {config.gpuVelocity.y.device, {Source::Correction}},
+            {config.gpuVelocity.z.device, {Source::Correction}}};
+}
+
+/// @return How many different buffers of other GPUs the kernels of one phase read on `device`, which is how many copies it holds at once.
+uint64_t copiesAtOnce(const SimulationConfig& config, const std::vector<Reads>& phase, int device) {
+    std::vector<Source> needed;
+    for (const Reads& reads : phase)
+        if (reads.reader == device)
+            for (Source source : reads.from)
+                if (deviceOfSource(config, source) != device && std::find(needed.begin(), needed.end(), source) == needed.end()) needed.push_back(source);
+    return needed.size();
+}
+
+/// @return The cells of the largest field, which each copy has room for.
+uint64_t largestFieldCells(const SimulationConfig& config) {
+    const StaggeredGrid grid(config);
+    uint64_t largest = std::max(cellCount(grid.cellCentred()), cellCount(grid.potential()));
+    for (size_t axis = 0; axis < 3; ++axis) largest = std::max(largest, cellCount(grid.velocity(axis)));
+    return largest;
+}
+
+/// @brief Adds to every GPU the memory for the copies that it holds at the busiest moment of a step.
+void addCopyBytes(const SimulationConfig& config, uint64_t bytesPerNumber, std::vector<GpuUse>& gpus) {
+    const uint64_t slotBytes = largestFieldCells(config) * bytesPerNumber;
+    for (GpuUse& gpu : gpus) {
+        const uint64_t most = std::max(copiesAtOnce(config, firstPhaseReads(config), gpu.device), copiesAtOnce(config, secondPhaseReads(config), gpu.device));
+        gpu.copyBytes = most * slotBytes;
+    }
+}
+
 /**
  * @param config The configuration.
  * @param bytesPerNumber The size of the run's numbers.
@@ -229,7 +295,9 @@ Estimate estimate(const SimulationConfig& config) {
     result.stopsAtStepLimit = config.enforceMaxIterations && config.maxIterations < steps;
     if (result.stopsAtStepLimit) steps = config.maxIterations;
     result.steps = steps;
+    result.sharing = config.fieldSharing;
     result.gpus = gpuUses(config, bytesPerNumber);
+    addCopyBytes(config, bytesPerNumber, result.gpus);
     result.hostBytes = hostBytesOf(config, bytesPerNumber);
     result.files = filesOf(config, steps, bytesPerNumber);
     const StaggeredGrid grid(config);
@@ -290,8 +358,15 @@ std::string advice(const Estimate& estimate) {
     return text + ".";
 }
 
+/// @return Whether the estimate counts copies of other GPUs' fields: when they are asked for, and when "automatic" finds that the GPUs cannot read each other (unknown counts as they can).
+bool countsCopies(const Estimate& estimate, const MachineResources& machine) {
+    if (estimate.gpus.size() < 2) return false;
+    return copiesFields(estimate.sharing, machine.gpusReadEachOther.value_or(true));
+}
+
 /// @return What this computer's answer about one GPU says, in a sentence; empty if there is nothing to say because it has no GPU at all.
 std::string gpuVerdict(const Estimate& estimate, const GpuUse& use, const MachineResources& machine) {
+    const uint64_t needed = countsCopies(estimate, machine) ? use.totalWithCopies() : use.total();
     const GpuMemory* found = nullptr;
     for (const GpuMemory& gpu : machine.gpus)
         if (gpu.device == use.device) found = &gpu;
@@ -304,8 +379,8 @@ std::string gpuVerdict(const Estimate& estimate, const GpuUse& use, const Machin
     }
     text << "This computer's GPU " << use.device << (found->name.empty() ? "" : " (" + found->name + ")") << " has " << humanBytes(found->freeBytes) << " free of "
          << humanBytes(found->totalBytes) << ": ";
-    if (use.total() > found->freeBytes) text << "the run does NOT fit. " << advice(estimate);
-    else if (use.total() * 10 > found->freeBytes * 9) text << "it fits, but with less than a tenth to spare, and CUDA's own memory is not counted.";
+    if (needed > found->freeBytes) text << "the run does NOT fit. " << advice(estimate);
+    else if (needed * 10 > found->freeBytes * 9) text << "it fits, but with less than a tenth to spare, and CUDA's own memory is not counted.";
     else text << "it fits.";
     return text.str();
 }
@@ -339,36 +414,52 @@ std::string fileDescription(const FileUse& file) {
 
 } // namespace
 
-std::string render(const Estimate& estimate, const MachineResources& machine) {
-    const std::string indent = "  ", deeper = "    ";
-    std::ostringstream out;
-    out << "\nWhat this run will need, worked out from the settings alone (nothing was run):\n\n";
-    out << config_schema::wrapText(stepsSentence(estimate), 100, indent) << "\n";
+namespace {
 
+/// @return The names of the sections of the fields that a GPU holds, separated by commas.
+std::string holdsOf(const GpuUse& gpu) {
+    std::string holds;
+    for (const std::string& section : gpu.holds) holds += (holds.empty() ? "" : ", ") + section;
+    return holds;
+}
+
+/// @return The sentence about one GPU: what it needs, of what, which fields it holds, and whether this computer's GPU has room.
+std::string gpuSentence(const Estimate& estimate, const GpuUse& gpu, const MachineResources& machine) {
+    const bool copies = countsCopies(estimate, machine);
+    std::string sentence = humanBytes(copies ? gpu.totalWithCopies() : gpu.total()) + " (fields " + humanBytes(gpu.fieldBytes) + ", solver matrices " + humanBytes(gpu.solverBytes) +
+                           ", mesh " + humanBytes(gpu.meshBytes) + (gpu.averageBytes > 0 ? ", time averages " + humanBytes(gpu.averageBytes) : "") +
+                           (copies ? ", copies of the other GPUs' fields " + humanBytes(gpu.copyBytes) : "") + ") holding " + holdsOf(gpu) + ".";
+    const std::string verdict = gpuVerdict(estimate, gpu, machine);
+    return verdict.empty() ? sentence : sentence + "\n\n" + verdict;
+}
+
+/// @return The part of the report about the memory of the GPUs, with the note of what is not counted.
+std::string gpuMemoryText(const Estimate& estimate, const MachineResources& machine, const std::string& indent, const std::string& deeper) {
+    std::ostringstream out;
     out << indent << "GPU memory, in " << (estimate.precision == Precision::Single ? "single" : "double") << " precision on a grid of " << estimate.intervals.x << " x "
         << estimate.intervals.y << " x " << estimate.intervals.z << " intervals:\n";
-    size_t gpuLabelWidth = 0;
-    for (const GpuUse& gpu : estimate.gpus) gpuLabelWidth = std::max(gpuLabelWidth, ("GPU " + std::to_string(gpu.device) + ": ").size());
-    for (const GpuUse& gpu : estimate.gpus) {
-        std::string holds;
-        for (const std::string& section : gpu.holds) holds += (holds.empty() ? "" : ", ") + section;
-        std::string sentence = humanBytes(gpu.total()) + " (fields " + humanBytes(gpu.fieldBytes) + ", solver matrices " + humanBytes(gpu.solverBytes) + ", mesh " +
-                               humanBytes(gpu.meshBytes) + (gpu.averageBytes > 0 ? ", time averages " + humanBytes(gpu.averageBytes) : "") + ") holding " + holds + ".";
-        const std::string verdict = gpuVerdict(estimate, gpu, machine);
-        if (!verdict.empty()) sentence += "\n\n" + verdict;
-        out << hanging("GPU " + std::to_string(gpu.device) + ": ", gpuLabelWidth, sentence, deeper);
-    }
+    size_t labelWidth = 0;
+    for (const GpuUse& gpu : estimate.gpus) labelWidth = std::max(labelWidth, ("GPU " + std::to_string(gpu.device) + ": ").size());
+    for (const GpuUse& gpu : estimate.gpus) out << hanging("GPU " + std::to_string(gpu.device) + ": ", labelWidth, gpuSentence(estimate, gpu, machine), deeper);
     if (machine.gpuCount == 0)
         out << config_schema::wrapText("No CUDA GPU was found on this computer, or CUDA could not be asked, so whether the run fits was not checked.", 100, deeper);
     out << config_schema::wrapText("Not counted: the memory that CUDA and its libraries keep on each GPU for themselves, usually a few hundred MiB, which nvidia-smi includes, "
                                    "and the little more that building each solver needs for a moment.", 100, deeper) << "\n";
+    return out.str();
+}
 
+/// @return The paragraph about the computer's memory.
+std::string hostMemoryText(const Estimate& estimate, const MachineResources& machine, const std::string& indent) {
     std::string host = "Computer memory: at most " + humanBytes(estimate.hostBytes) + ", at the moment a checkpoint is written and the flow comes down from the GPUs.";
     if (machine.hostAvailableBytes)
         host += " This computer has " + humanBytes(*machine.hostAvailableBytes) + " available: " + (estimate.hostBytes > *machine.hostAvailableBytes ? "that is NOT enough." : "enough.");
     host += " Not counted: reading a restart file or an initial-fields file, which holds the arrays it reads for a moment.";
-    out << config_schema::wrapText(host, 100, indent) << "\n";
+    return config_schema::wrapText(host, 100, indent) + "\n";
+}
 
+/// @return The list of files, each with its size, and the sentence about the disk.
+std::string diskText(const Estimate& estimate, const MachineResources& machine, const std::string& indent, const std::string& deeper) {
+    std::ostringstream out;
     out << config_schema::wrapText("Disk space for the files in " + estimate.outputDirectory + " (a folder that holds files of an earlier run needs less):", 100, indent);
     std::vector<std::string> sizes;
     size_t sizeWidth = 0;
@@ -384,6 +475,14 @@ std::string render(const Estimate& estimate, const MachineResources& machine) {
         disk += " The disk of " + machine.diskFolder + " has " + humanBytes(*machine.diskFreeBytes) + " free: " + (estimate.diskBytes() > *machine.diskFreeBytes ? "that is NOT enough." : "enough.");
     out << config_schema::wrapText(disk, 100, deeper);
     return out.str();
+}
+
+} // namespace
+
+std::string render(const Estimate& estimate, const MachineResources& machine) {
+    const std::string indent = "  ", deeper = "    ";
+    return "\nWhat this run will need, worked out from the settings alone (nothing was run):\n\n" + config_schema::wrapText(stepsSentence(estimate), 100, indent) + "\n" +
+           gpuMemoryText(estimate, machine, indent, deeper) + hostMemoryText(estimate, machine, indent) + diskText(estimate, machine, indent, deeper);
 }
 
 } // namespace resource_estimate

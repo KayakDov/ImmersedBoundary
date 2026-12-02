@@ -8,6 +8,8 @@
 
 #include <set>
 
+#include "../MachineResources.h"
+#include <algorithm>
 #include "../fields/StaggeredGrid.h"
 #include "LibraryAxis.h"
 #include "deviceArrays/headers/Handles.h"
@@ -88,6 +90,14 @@ std::unique_ptr<EigenDecompSolver<Real>> buildSolver(const FieldEquation<Real>& 
     return solver;
 }
 
+/// @return The cells of the largest of the six fields, which is the room that each copy of a field gets.
+size_t largestFieldCells(const StaggeredGrid& grid) {
+    const auto cells = [](const XYZ<int>& extents) { return (size_t)extents.x * (size_t)extents.y * (size_t)extents.z; };
+    size_t largest = std::max(cells(grid.cellCentred()), cells(grid.potential()));
+    for (size_t axis = 0; axis < 3; ++axis) largest = std::max(largest, cells(grid.velocity(axis)));
+    return largest;
+}
+
 /// @brief Allocates a field's two buffers on its GPU and builds its solver around the right-hand-side buffer.
 template<typename Real>
 SolvedField<Real> buildSolvedField(const FieldEquation<Real>& equation, const Mesh<Real>& mesh, const StaggeredGrid& grid) {
@@ -112,7 +122,8 @@ void allowPeerAccess(int user, int owner) {
     CHECK_CUDA_ERROR(cudaDeviceCanAccessPeer(&possible, user, owner));
     if (!possible)
         throw std::runtime_error("cfdSolver: GPU " + std::to_string(user) + " cannot access GPU " + std::to_string(owner) +
-                                 " as a peer -- this configuration's field-to-GPU assignment is not usable on this hardware");
+                                 " as a peer -- this configuration's field-to-GPU assignment is not usable on this hardware. Set gpu.how_gpus_share_fields "
+                                 "to \"automatic\" or \"copy\" to have the fields copied between the GPUs instead");
     GpuIndex(user).switchDevice();
     const cudaError_t result = cudaDeviceEnablePeerAccess(owner, 0);
     if (result == cudaErrorPeerAccessAlreadyEnabled) cudaGetLastError();
@@ -136,7 +147,8 @@ XYZ<bool> isNeumann(const XYZ<BoundaryKind>& kinds) {
 
 template<typename Real>
 FlowFields<Real> GpuSolverBuilder::build(const SimulationConfig& config, const Coefficients<Real>& coefficients, const Mesh<Real>& mesh) {
-    enablePeerAccess(config);
+    const bool copying = copiesFields(config.fieldSharing, resource_estimate::gpusCanReadEachOther(config.fieldDevices()));
+    if (!copying) enablePeerAccess(config);
     const StaggeredGrid grid(config);
     const XYZ<bool> noSlip(false, false, false), insulated(true, true, true);
     const auto velocity = [&](size_t axis, const FieldGpuConfig& gpu) {
@@ -154,7 +166,7 @@ FlowFields<Real> GpuSolverBuilder::build(const SimulationConfig& config, const C
     GpuField<Real> pressure = GpuField<Real>::allocate(grid.cellCentred(), pressureCorrection.handle());
 
     return FlowFields<Real>{std::move(temperature), {std::move(velocityX), std::move(velocityY), std::move(velocityZ)},
-                            std::move(potential), std::move(pressureCorrection), std::move(pressure)};
+                            std::move(potential), std::move(pressureCorrection), std::move(pressure), RemoteCopies<Real>(copying, largestFieldCells(grid))};
 }
 
 template FlowFields<double> GpuSolverBuilder::build<double>(const SimulationConfig&, const Coefficients<double>&, const Mesh<double>&);

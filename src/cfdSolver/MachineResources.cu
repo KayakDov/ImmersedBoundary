@@ -72,6 +72,13 @@ std::vector<GpuMemory> gpuMemory(const std::set<int>& wanted, int& count) {
     return found;
 }
 
+/// @return Whether the GPUs that hold fields can read each other's memory, if this computer has all of them; unknown otherwise.
+std::optional<bool> peerAccessOf(const SimulationConfig& config, int gpuCount) {
+    const std::set<int> gpus = config.fieldDevices();
+    if (gpus.empty() || *gpus.rbegin() >= gpuCount || *gpus.begin() < 0) return std::nullopt;
+    return gpusCanReadEachOther(gpus);
+}
+
 } // namespace
 
 int countGpus() {
@@ -83,9 +90,22 @@ int countGpus() {
     return count;
 }
 
+bool gpusCanReadEachOther(const std::set<int>& gpus) {
+    for (int user : gpus)
+        for (int owner : gpus) {
+            int possible = 0;
+            if (user != owner && (cudaDeviceCanAccessPeer(&possible, user, owner) != cudaSuccess || !possible)) {
+                cudaGetLastError();
+                return false;
+            }
+        }
+    return true;
+}
+
 MachineResources readMachineResources(const SimulationConfig& config) {
     MachineResources machine{0, {}, availableHostBytes(), "", std::nullopt};
     machine.gpus = gpuMemory(config.fieldDevices(), machine.gpuCount);
+    machine.gpusReadEachOther = peerAccessOf(config, machine.gpuCount);
     const std::filesystem::path folder = nearestExistingFolder(config.outputDirectory).lexically_normal();
     machine.diskFolder = folder.has_filename() ? folder.string() : folder.parent_path().string();
     if (machine.diskFolder.empty()) machine.diskFolder = folder.string();

@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,7 @@ struct MachineResources {
     std::optional<uint64_t> hostAvailableBytes;    ///< Computer memory that a program can use without pushing others out; unknown if the system does not say.
     std::string diskFolder;                        ///< The folder whose disk was measured: the output directory, or the nearest folder above it that exists.
     std::optional<uint64_t> diskFreeBytes;         ///< Free space on that disk for a program that is not a superuser; unknown if the system does not say.
+    std::optional<bool> gpusReadEachOther = std::nullopt; ///< Whether every GPU the configuration uses can read the memory of every other; unknown if this computer lacks one of them.
 };
 
 /**
@@ -49,6 +51,15 @@ struct MachineResources {
  * @return The number of GPUs, which the CUDA_VISIBLE_DEVICES environment variable limits; 0 if there are none or CUDA could not be asked.
  */
 int countGpus();
+
+/**
+ * @brief Asks whether each of the GPUs can read the memory of each of the others (peer access).
+ *
+ * Needs the GPUs to exist; changes nothing on any of them.
+ * @param gpus The indices of the GPUs.
+ * @return Whether every one can read every other; true for fewer than two GPUs.
+ */
+bool gpusCanReadEachOther(const std::set<int>& gpus);
 
 /**
  * @brief Asks this computer what it has.

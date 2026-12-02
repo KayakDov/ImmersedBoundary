@@ -54,6 +54,7 @@ Residuals<Real> TimeStepper<Real>::advance(ConservationCheck<Real>& check) {
 /// Everything of a step but the shift of the time levels. When it returns every stream is idle, the new level is solved and corrected, and the pressure is updated.
 template<typename Real>
 Residuals<Real> TimeStepper<Real>::solveStep() {
+    fields_.remote.release();
     launchTemperature();
     launchPotential();
     launchVelocityY();
@@ -64,13 +65,15 @@ Residuals<Real> TimeStepper<Real>::solveStep() {
 
 template<typename Real>
 MomentumInputs<Real> TimeStepper<Real>::momentumInputs(size_t axis) const {
-    return MomentumInputs<Real>{fields_.currentVelocity(), fields_.velocity[axis].oldView(), fields_.pressure.view(),
-                                meshOf(fields_.velocity[axis]).spacing(), coefficients_.velocityTimeDerivative, coefficients_.momentumScale};
+    Handle& reader = fields_.velocity[axis].handle();
+    return MomentumInputs<Real>{fields_.readableOn(reader, fields_.currentVelocity()), fields_.velocity[axis].oldView(),
+                                fields_.readableOn(reader, fields_.pressure.view()), meshOf(fields_.velocity[axis]).spacing(),
+                                coefficients_.velocityTimeDerivative, coefficients_.momentumScale};
 }
 
 template<typename Real>
-LorentzInputs<Real> TimeStepper<Real>::lorentzInputs() const {
-    return LorentzInputs<Real>{fields_.potential.view(), potentialBoundaries_, coefficients_.electromagnetic};
+LorentzInputs<Real> TimeStepper<Real>::lorentzInputs(Handle& reader) const {
+    return LorentzInputs<Real>{fields_.readableOn(reader, fields_.potential.view()), potentialBoundaries_, coefficients_.electromagnetic};
 }
 
 template<typename Real>
@@ -81,7 +84,7 @@ void TimeStepper<Real>::launchTemperature() {
     const KernelPrep threads = threadPerCell(rhs.extents());
     temperatureRightHandSideKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, 0, temperature.handle()>>>(
         rhs, TemperatureInputs<Real>{temperature.currentView(), temperature.oldView(), mesh.conductionProfile(),
-                                     fields_.currentVelocity(), mesh.spacing(), temperatureBoundaries_,
+                                     fields_.readableOn(temperature.handle(), fields_.currentVelocity()), mesh.spacing(), temperatureBoundaries_,
                                      coefficients_.temperatureTimeDerivative, coefficients_.temperatureScale});
     temperature.solve();
 }
@@ -94,7 +97,7 @@ template<typename Real>
 void TimeStepper<Real>::launchPotential() {
     SolvedField<Real>& potential = fields_.potential;
     const KernelPrep threads = threadPerCell(potential.view().extents());
-    const XYZ<FieldView<Real>> velocity = fields_.currentVelocity();
+    const XYZ<FieldView<Real>> velocity = fields_.readableOn(potential.handle(), fields_.currentVelocity());
     potentialRightHandSideKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, 0, potential.handle()>>>(
         potential.rightHandSide(), velocity.x, velocity.z, meshOf(potential).spacing());
     potential.solve();
@@ -109,7 +112,7 @@ void TimeStepper<Real>::launchVelocityX() {
     const FieldView<Real> rhs = velocity.rightHandSide();
     const KernelPrep threads = threadPerCell(rhs.extents());
     velocityXRightHandSideKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, 0, velocity.handle()>>>(
-        rhs, momentumInputs(0), lorentzInputs());
+        rhs, momentumInputs(0), lorentzInputs(velocity.handle()));
     velocity.solve();
 }
 
@@ -128,9 +131,10 @@ void TimeStepper<Real>::launchVelocityZ() {
     TimeDependentField<Real>& velocity = fields_.velocity[2];
     const FieldView<Real> rhs = velocity.rightHandSide();
     const KernelPrep threads = threadPerCell(rhs.extents());
-    const BuoyancyInputs<Real> buoyancy{fields_.temperature.view(), meshOf(velocity).conductionProfile(), coefficients_.buoyancy};
+    const BuoyancyInputs<Real> buoyancy{fields_.readableOn(velocity.handle(), fields_.temperature.view()), meshOf(velocity).conductionProfile(),
+                                        coefficients_.buoyancy};
     velocityZRightHandSideKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, 0, velocity.handle()>>>(
-        rhs, momentumInputs(2), buoyancy, lorentzInputs());
+        rhs, momentumInputs(2), buoyancy, lorentzInputs(velocity.handle()));
     velocity.solve();
 }
 
@@ -149,7 +153,7 @@ void TimeStepper<Real>::solvePressureCorrection() {
     const FieldView<Real> rhs = correction.rightHandSide();
     const KernelPrep threads = threadPerCell(rhs.extents());
     pressureCorrectionRightHandSideKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, 0, correction.handle()>>>(
-        rhs, fields_.solvedVelocity(), meshOf(correction).spacing(), coefficients_.pressureSourceScale);
+        rhs, fields_.readableOn(correction.handle(), fields_.solvedVelocity()), meshOf(correction).spacing(), coefficients_.pressureSourceScale);
     correction.solve();
 }
 
@@ -157,15 +161,25 @@ void TimeStepper<Real>::solvePressureCorrection() {
 template<typename Real>
 void TimeStepper<Real>::projectVelocity() {
     for (size_t axis = 0; axis < 3; ++axis) fields_.velocity[axis].synch();
+    fields_.remote.release();
     solvePressureCorrection();
     fields_.pressureCorrection.synch();
     const FieldView<Real> correction = fields_.pressureCorrection.view();
+    launchVelocityCorrections(correction);
     const KernelPrep threads = threadPerCell(correction.extents());
-    for (size_t axis = 0; axis < 3; ++axis)
-        correctVelocityKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, 0, fields_.velocity[axis].handle()>>>(
-            fields_.velocity[axis].view(), correction, meshOf(fields_.velocity[axis]).spacing(), axis, coefficients_.correctionStep);
     addIntoKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, 0, fields_.pressureCorrection.handle()>>>(
         fields_.pressure.view(), correction);
+}
+
+/// Each component is corrected on its own GPU, which reads the pressure correction there or, where the GPUs cannot read each other's memory, a copy of it.
+template<typename Real>
+void TimeStepper<Real>::launchVelocityCorrections(const FieldView<Real>& correction) {
+    const KernelPrep threads = threadPerCell(correction.extents());
+    for (size_t axis = 0; axis < 3; ++axis) {
+        Handle& hand = fields_.velocity[axis].handle();
+        correctVelocityKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, 0, hand>>>(
+            fields_.velocity[axis].view(), fields_.readableOn(hand, correction), meshOf(fields_.velocity[axis]).spacing(), axis, coefficients_.correctionStep);
+    }
 }
 
 /// Reading the five results, in one copy per GPU, also waits for every stream that worked on this step.

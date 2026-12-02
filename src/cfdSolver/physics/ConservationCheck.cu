@@ -189,9 +189,10 @@ ConservationReport<Real> ConservationCheck<Real>::measure() {
     Handle& hand = fields_.temperature.handle();
     const DeviceMesh<Real>& mesh = meshes_.on(hand);
     const Spacing<Real> spacing = mesh.spacing();
-    const XYZ<FieldView<Real>> started = fields_.currentVelocity();
-    const XYZ<FieldView<Real>> solved = fields_.solvedVelocity();
-    const FieldView<Real> pressure = fields_.pressure.view();
+    fields_.remote.release();
+    const XYZ<FieldView<Real>> started = fields_.readableOn(hand, fields_.currentVelocity());
+    const XYZ<FieldView<Real>> solved = fields_.readableOn(hand, fields_.solvedVelocity());
+    const FieldView<Real> pressure = fields_.readableOn(hand, fields_.pressure.view());
     const FieldView<Real> temperature = fields_.temperature.currentView();
     const XYZ<int> cells = temperature.extents();
     const KernelPrep threads = threadPerCell(cells);

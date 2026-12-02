@@ -316,6 +316,7 @@ std::vector<Row> theOriginalsBehaviour() {
         {"gpu.velocity_y.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":115 `Call EVD_Thomas (VMyNew`", {}, {}},
         {"gpu.velocity_z.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
         {"gpu.velocity_z.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":124 `Call EVD_Thomas (VMzNew`", {}, {}},
+        {"gpu.how_gpus_share_fields", Kind::NothingLikeItThere, constant("automatic"), "the original ran on the CPU", {}, {}},
         {"gpu.pressure.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
         {"gpu.pressure.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(false), step + ":157 `Call EVDmethod (Dprs`, with the EVD_Thomas call at :150 a comment", {}, {}},
         {"gpu.electric_potential.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},

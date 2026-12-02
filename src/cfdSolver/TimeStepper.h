@@ -63,11 +63,12 @@ private:
     void launchForcedVelocities();
     void solvePressureCorrection();
     void projectVelocity();
+    void launchVelocityCorrections(const FieldView<Real>& correction);
     Residuals<Real> measureResiduals();
     void advanceTimeLevels();
 
     MomentumInputs<Real> momentumInputs(size_t axis) const;
-    LorentzInputs<Real> lorentzInputs() const;
+    LorentzInputs<Real> lorentzInputs(Handle& reader) const;
 
     /// @return The mesh on the GPU that holds `field`.
     const DeviceMesh<Real>& meshOf(const SolvedField<Real>& field) const { return meshes_.on(field.handle()); }

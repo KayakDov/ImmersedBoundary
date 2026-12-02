@@ -144,6 +144,14 @@ eigendecomposition for the pressure and the potential. The original ran on the C
 original: by default the temperature, the x velocity and the pressure are on GPU 0 and the other three fields on GPU 1,
 and a machine with one GPU needs all six set to 0, as `example_config.json` does.
 
+Fields on different GPUs have to be read across them: the temperature needs the velocity, the velocity needs the pressure,
+and so on. Some machines let a GPU read another's memory directly, and some do not; `nvidia-smi topo -p2p r` says OK
+between two GPUs that can, and something else, such as CNS, between two that cannot. `gpu.how_gpus_share_fields` chooses:
+`automatic` (the default) reads directly where the machine allows it and copies where it does not, `direct` insists on
+reading directly and stops with an error if the machine cannot, and `copy` always copies. The results are the same in every case.
+Copies cost GPU memory, about three fields' worth on each GPU in the default split, and some time for each copy;
+`--check-config` counts that memory.
+
 ## What a run needs, and how long it takes
 
 The settings fix how much memory and disk space a run takes, so the program can say so before it starts. `cfdSolver --check-config my_run.json`

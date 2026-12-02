@@ -47,6 +47,22 @@ enum class Precision {
     Single  ///< 32-bit numbers: about half the memory, and faster on GPUs that do 64-bit arithmetic slowly.
 };
 
+/// @brief How a GPU gets at the fields that another GPU holds.
+enum class FieldSharing {
+    Automatic, ///< Read the other GPU's memory directly where the GPUs allow it, and copy the fields over where they do not.
+    Direct,    ///< Always read the other GPU's memory directly; a run on GPUs that cannot stops with an error before it starts.
+    Copy       ///< Always copy the fields a GPU needs from the other GPU into its own memory first; works on every machine, takes more memory.
+};
+
+/**
+ * @param sharing The setting that says how GPUs get at each other's fields.
+ * @param gpusCanReadEachOther Whether every GPU that holds a field can read the memory of every other, which only the hardware tells.
+ * @return Whether the fields are copied between GPUs: when the setting asks for copies, or leaves it to the hardware and the hardware cannot.
+ */
+inline bool copiesFields(FieldSharing sharing, bool gpusCanReadEachOther) {
+    return sharing == FieldSharing::Copy || (sharing == FieldSharing::Automatic && !gpusCanReadEachOther);
+}
+
 /**
  * @ingroup cfd_solver
  * @brief Where and how one field is solved.
@@ -115,6 +131,7 @@ struct SimulationConfig {
     XYZ<FieldGpuConfig> gpuVelocity{FieldGpuConfig{0, true}, FieldGpuConfig{1, true}, FieldGpuConfig{1, true}}; ///< The three velocity components, each on its own GPU.
     FieldGpuConfig gpuPressure{0, false};
     FieldGpuConfig gpuPotential{1, false};
+    FieldSharing fieldSharing = FieldSharing::Automatic; ///< How a GPU gets at the fields that another GPU holds; matters only when the fields are on more than one GPU.
 
     double meshStretchingFactor = 10.0; ///< Strength of the tanh clustering towards the walls, on every axis that has no value of its own.
     XYZ<std::optional<double>> meshStretchingFactorByAxis{std::nullopt, std::nullopt, std::nullopt}; ///< delta_x, delta_y, delta_z of MeshStretch.f90, where set.

@@ -1111,6 +1111,22 @@ Serie.dat and History.dat are always appended to, as in the original, so that th
 
 Which GPU holds and solves each field, and how. The sections inside it name the fields.
 
+### `gpu.how_gpus_share_fields`
+
+**How a field on one GPU is made available to a GPU that needs to read it, when the fields are split over two GPUs.**
+
+- Type: one of "automatic", "direct", "copy"
+- Default: `"automatic"`
+- Fortran: None. The original ran on the CPU.
+- Choices:
+  - "automatic" (also "auto"): Reads directly if the machine's GPUs can read each other's memory, and copies if they cannot. The default.
+  - "direct" (also "peer_access" "peer_to_peer"): Each GPU reads the other's memory in place. Stops with an error on a machine where the GPUs cannot.
+  - "copy" (also "copies" "staged"): Each GPU first copies what it needs from the other, through the computer's memory if need be. Works on any machine.
+
+Only a run that places fields on more than one GPU is affected. Some GPUs cannot read each other's memory: GeForce cards often cannot, and some motherboards' chipsets do not allow it. `nvidia-smi topo -p2p r` shows OK between two GPUs that can and something else, such as CNS (chipset not supported), between two that cannot.
+
+With "copy" (and with "automatic" on a machine that cannot read directly) the solver copies each field a GPU needs into that GPU's own memory just before the GPU reads it, and drops the copy when the step no longer needs it. The numbers in the results are the same either way. The copies cost some GPU memory, about three fields' worth on each GPU in the default split, and some time for each copy; `--check-config` includes them in its memory estimate.
+
 <a id="section-gpu.temperature"></a>
 ## GPU: temperature (`gpu.temperature`)
 

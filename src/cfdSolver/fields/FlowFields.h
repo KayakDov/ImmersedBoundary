@@ -10,6 +10,7 @@
 #include <array>
 
 #include "HostField.h"
+#include "RemoteCopies.h"
 #include "TimeDependentField.h"
 
 /**
@@ -24,6 +25,7 @@ struct FlowFields {
     SolvedField<Real> potential;                      ///< Electric potential.
     SolvedField<Real> pressureCorrection;             ///< Pressure correction of the projection step.
     GpuField<Real> pressure;                          ///< Pressure, on pressureCorrection's GPU and stream.
+    RemoteCopies<Real> remote;                        ///< Copies of fields for the GPUs that cannot read them where they are; copies nothing when they can.
 
     /// @brief Waits for everything launched on any field's stream.
     void synch() const {
@@ -31,6 +33,19 @@ struct FlowFields {
         for (size_t axis = 0; axis < 3; ++axis) velocity[axis].synch();
         potential.synch();
         pressureCorrection.synch();
+    }
+
+    /**
+     * @brief Makes a field readable by the kernels of one GPU.
+     * @param reader A stream on the GPU whose kernels will read the field.
+     * @param view A complete field, on any GPU.
+     * @return The view itself, or a copy of it on the reader's GPU where the GPUs cannot read each other's memory; see RemoteCopies.
+     */
+    FieldView<Real> readableOn(Handle& reader, const FieldView<Real>& view) { return remote.readableOn(reader, view); }
+
+    /// @return The three components, each made readable by the kernels of `reader`'s GPU.
+    XYZ<FieldView<Real>> readableOn(Handle& reader, const XYZ<FieldView<Real>>& components) {
+        return XYZ<FieldView<Real>>(readableOn(reader, components.x), readableOn(reader, components.y), readableOn(reader, components.z));
     }
 
     /// @return The velocity components (x, y, z) the step starts from.
