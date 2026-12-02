@@ -405,6 +405,12 @@ file(GLOB TEST_SOURCES CONFIGURE_DEPENDS
 )
 list(FILTER TEST_SOURCES EXCLUDE REGEX "BenchMark\\.cpp$")
 
+option(BUILD_LORENZ_VIEWER "Build the Lorenz phase-portrait viewer" ON)
+if(NOT BUILD_LORENZ_VIEWER)
+    # Tests/ODETest.cu includes src/ODE/PhasePortrait3d.h, which needs VTK; without the viewer it cannot be compiled.
+    list(FILTER TEST_SOURCES EXCLUDE REGEX "ODETest\\.cu$")
+endif()
+
 add_executable(run_unit_tests ${TEST_SOURCES})
 
 set_target_properties(run_unit_tests PROPERTIES
