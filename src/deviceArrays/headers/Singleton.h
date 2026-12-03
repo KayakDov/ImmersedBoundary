@@ -130,13 +130,20 @@ class GPUScalar {
     /// One GPUScalar<T> instance per device -- created the first time this
     /// type is requested on a given device, never before. Keyed by
     /// Handle::device(), i.e. the same gpuIndex used everywhere else.
-    static std::unordered_map<size_t, std::unique_ptr<GPUScalar<T>>> instances;
+    ///
+    /// A function-local static rather than a static data member, so that it
+    /// is built on first use, after CUDA has started, and therefore destroyed
+    /// before CUDA shuts down. A static data member is built before main()
+    /// and destroyed after CUDA is gone, when freeing the memory of a device
+    /// other than the current one fails with cudaErrorCudartUnloading.
+    static std::unordered_map<size_t, std::unique_ptr<GPUScalar<T>>>& instances();
 
     /// One Event per device, recorded right after that device's cache
     /// finishes being written. A caller on any stream holds against it
     /// before reading, so the read is correctly ordered after the write
-    /// without ever blocking the host.
-    static std::unordered_map<size_t, Event> ready;
+    /// without ever blocking the host. A function-local static for the
+    /// same reason as instances().
+    static std::unordered_map<size_t, Event>& ready();
 
 public:
     /**
@@ -172,8 +179,8 @@ public:
 
 
     static void finalize() {
-        instances.clear();
-        ready.clear();
+        instances().clear();
+        ready().clear();
     }
 
 };
