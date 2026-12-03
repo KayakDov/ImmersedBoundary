@@ -15,12 +15,6 @@
 #ifndef CFD_CPP_EXE
 #define CFD_CPP_EXE "CFD_CPP_EXE_NOT_SET"
 #endif
-#ifndef CFD_FORTRAN_EXE
-#define CFD_FORTRAN_EXE "CFD_FORTRAN_EXE_NOT_SET"
-#endif
-#ifndef CFD_FORTRAN_BASE_CONV
-#define CFD_FORTRAN_BASE_CONV "CFD_FORTRAN_BASE_CONV_NOT_SET"
-#endif
 #ifndef CFD_GOLDEN_CONFIG_DIR
 #define CFD_GOLDEN_CONFIG_DIR "CFD_GOLDEN_CONFIG_DIR_NOT_SET"
 #endif
@@ -67,8 +61,9 @@ class GoldenValueTest : public ::testing::TestWithParam<GoldenScenario> {};
 TEST_P(GoldenValueTest, MatchesFortranReference) {
     const auto& scenario = GetParam();
     ASSERT_TRUE(fs::is_regular_file(CFD_CPP_EXE)) << "Set CFD_CPP_EXE to the C++ executable";
-    ASSERT_TRUE(fs::is_regular_file(CFD_FORTRAN_EXE)) << "Set CFD_FORTRAN_EXE to the Fortran executable";
-    ASSERT_TRUE(fs::is_regular_file(CFD_FORTRAN_BASE_CONV)) << "Set CFD_FORTRAN_BASE_CONV to Conv.dat";
+    ASSERT_TRUE(fs::is_regular_file(fortranExecutable())) << "Alex's Fortran program is not built at " << fortranExecutable()
+        << ": build the project in '" << fortranProjectFolder().string() << "' into its folder cmake-build-debug";
+    ASSERT_TRUE(fs::is_regular_file(fortranBaseConvDat())) << "The Fortran project's Conv.dat is missing at " << fortranBaseConvDat();
     const auto root = uniqueRunDirectory(scenario.name);
     const auto cppDir = root / "cpp", fortranDir = root / "fortran";
     fs::create_directory(cppDir);
@@ -81,9 +76,9 @@ TEST_P(GoldenValueTest, MatchesFortranReference) {
     const auto cppConfig = cppDir / "config.json";
     writeText(cppConfig, config.dump(2) + "\n");
     /* Render and validate ALL inputs before either expensive solver starts. */
-    writeText(fortranDir / "Conv.dat", renderConvDat(config, CFD_FORTRAN_BASE_CONV));
+    writeText(fortranDir / "Conv.dat", renderConvDat(config, fortranBaseConvDat()));
     const auto fortranStart = std::chrono::steady_clock::now();
-    ASSERT_EQ(0, runCommand(shellQuote(fs::absolute(CFD_FORTRAN_EXE)) + " > " +
+    ASSERT_EQ(0, runCommand(shellQuote(fs::absolute(fortranExecutable())) + " > " +
         shellQuote(fortranDir / "run.log") + " 2>&1", fortranDir)) << "Fortran failed; inspect run.log";
     const double fortranSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fortranStart).count();
 

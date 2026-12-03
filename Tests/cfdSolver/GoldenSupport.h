@@ -56,6 +56,26 @@ inline void writeText(const fs::path& path, const std::string& text) {
     if (!out) throw std::runtime_error("Cannot write " + path.string());
 }
 
+/// @return The folder that holds the whole project, found from the place of this header, which is two folders below it.
+inline fs::path projectRoot() {
+    return (fs::path(__FILE__).parent_path() / ".." / "..").lexically_normal();
+}
+
+/// @return The folder of Alex's Fortran project, which is checked in beside the C++ code.
+inline fs::path fortranProjectFolder() {
+    return projectRoot() / "Alex Code" / "CFDSolverModified";
+}
+
+/// @return Where the golden test looks for Alex's Fortran program: the folder `cmake-build-debug`, which the project's .gitignore leaves out, so the program has to be built there.
+inline fs::path fortranExecutable() {
+    return fortranProjectFolder() / "cmake-build-debug" / "CFDSolver";
+}
+
+/// @return The Conv.dat of the Fortran project, which every Conv.dat that the golden test renders starts from.
+inline fs::path fortranBaseConvDat() {
+    return fortranProjectFolder() / "Conv.dat";
+}
+
 /**
  * @brief Renders a double into Conv.dat's fixed-format REAL input field.
  *
