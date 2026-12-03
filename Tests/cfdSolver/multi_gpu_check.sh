@@ -233,8 +233,10 @@ seconds_per_step() {
 # Configures and builds cfdSolver and run_unit_tests; false when that fails.
 stage_build() {
     local started=$SECONDS release compiler
-    stage "configuring $BUILD (without the Lorenz viewer, which needs VTK and is not part of cfdSolver)"
-    cmake -S "$ROOT" -B "$BUILD" -DBUILD_LORENZ_VIEWER=OFF >> "$LOG" 2>&1 || { problem "cmake could not configure the project"; show_errors; return 1; }
+    if [ ! -f "$BUILD/CMakeCache.txt" ]; then
+        stage "configuring $BUILD"
+        cmake -S "$ROOT" -B "$BUILD" >> "$LOG" 2>&1 || { problem "cmake could not configure the project"; show_errors; return 1; }
+    fi
     stage "building cfdSolver and run_unit_tests with $JOBS jobs; this takes a while (follow with: tail -f $LOG)"
     nice -n 10 cmake --build "$BUILD" --target cfdSolver run_unit_tests -j "$JOBS" >> "$LOG" 2>&1 || { problem "the build failed"; show_errors; return 1; }
     locate_cfd || return 1
@@ -264,7 +266,7 @@ stage_tests() {
         problem "ctest ended with status $status and no summary line"; log_end; record "Tests: did not finish"; return 0
     fi
     total=${total:-0}; failed=${failed:-0}
-    record "Tests: $total run, $(( total - failed )) passed, $failed failed, $(grep -c . <<< "$skipped") skipped ($needing_two tests need two GPUs, and none should skip on a computer that has them, except the two that compare a copying run with direct reading, which cannot run where the GPUs cannot read each other)"
+    record "Tests: $total run, $(( total - failed )) passed, $failed failed, $(grep -c . <<< "$skipped") skipped ($needing_two tests need two GPUs, and none should skip on a computer that has them)"
     if [ "$failed" -ne 0 ] || [ "$status" -ne 0 ]; then
         failures=$(sed -n '/^The following tests FAILED:/,/^$/p' "$LOG" | sed -nE 's/^[[:space:]]*[0-9]+ - ([^ ]+) .*/\1/p' | head -n 12)
         first=$(grep -m1 -A40 -E ': Failure$' "$LOG" | sed -n '1,/\[  FAILED  \]/p' | head -n 12 | sed -E 's/^[0-9]+: //')
@@ -272,7 +274,6 @@ stage_tests() {
         [ -z "$failures" ] || sed 's/^/      failed: /' <<< "$failures" | tee -a "$PROGRESS" "$LOG"
         [ -z "$first" ] || sed 's/^/      /' <<< "$first" | tee -a "$PROGRESS" "$LOG"
     fi
-    skipped=$(grep -vE '^FieldSharingRunTest\.(ACopyingRunWritesTheFilesOfADirectRun|StepsThatCopyLeaveTheSameFlowAsStepsThatDoNot)$' <<< "$skipped" || true)
     if [ -n "$skipped" ]; then
         problem "$(grep -c . <<< "$skipped") tests skipped instead of running"
         sed 's/^/      skipped: /' <<< "$skipped" | tee -a "$PROGRESS" "$LOG"
