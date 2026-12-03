@@ -10,12 +10,17 @@
 
 #include "deviceArrays/headers/Singleton.h"
 
-/// The memory comes from the library, which does not say when the GPU could not provide it, so the missing memory is reported here.
+/**
+ * The memory is plain device memory, not the library's `SimpleArray::create`: that allocates from CUDA's stream-ordered pool, whose memory
+ * another GPU can neither copy from nor read (the copy fails with "invalid argument", and the library does not report it), and fields are
+ * read and copied across GPUs. The library's classes still own and free it, through `GpuPointer`.
+ */
 template<typename Real>
 GpuField<Real> GpuField<Real>::allocate(const XYZ<int>& extents, Handle& hand) {
-    const SimpleArray<Real> cells = SimpleArray<Real>::create(FieldView<Real>(nullptr, extents).size(), hand);
-    if (!cells.ptr().get()) throw std::runtime_error("GpuField: the GPU could not provide the memory for a field");
-    GpuField field(cells.ptr(), extents);
+    hand.ensureDevice();
+    Real* cells = nullptr;
+    CHECK_CUDA_ERROR(cudaMalloc(&cells, FieldView<Real>(nullptr, extents).size() * sizeof(Real)));
+    GpuField field(GpuPointer<Real>(cells, hand.gpuIndex()), extents);
     field.fill(Real(0), hand);
     return field;
 }
