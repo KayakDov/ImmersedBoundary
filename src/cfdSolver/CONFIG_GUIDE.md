@@ -141,21 +141,25 @@ The original solves the temperature and the three velocities with its Thomas rou
 the electric potential with its eigendecomposition routine, `EVDmethod`; the commented lines beside them are the other
 choice. The defaults are the same: the Thomas algorithm for the temperature and the three velocities, and the
 eigendecomposition for the pressure and the potential. The original ran on the CPU, so the GPU numbers have no
-original: by default the temperature, the x velocity and the pressure are on GPU 0 and the other three fields on GPU 1,
-and a machine with one GPU needs all six set to 0, as `example_config.json` does.
+original. A machine with one GPU needs all six set to 0, as `example_config.json` does. For two GPUs, put velocity_x,
+velocity_z and electric_potential on GPU 0 and temperature, velocity_y and pressure on GPU 1: each GPU then solves two Thomas
+fields and one eigendecomposition field, the two need equal memory, and on your machine (RTX 4080 SUPER and RTX 4070 Ti SUPER)
+it was the fastest of twelve placements timed at 448 x 448 x 448, 2.90 s per step against 3.20 s for the program's default
+(temperature, velocity_x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one GPU. The README has the block
+of JSON to copy, the measurements and the largest grids that fit.
 
 Fields on different GPUs have to be read across them: the temperature needs the velocity, the velocity needs the pressure,
 and so on. Some machines let a GPU read another's memory directly, and some do not; `nvidia-smi topo -p2p r` says OK
 between two GPUs that can, and something else, such as CNS, between two that cannot. `gpu.how_gpus_share_fields` chooses:
 `automatic` (the default) reads directly where the machine allows it and copies where it does not, `direct` insists on
 reading directly and stops with an error if the machine cannot, and `copy` always copies. The results are the same in every case.
-Copies cost GPU memory, about three fields' worth on each GPU in the default split, and time, about nine copies through
-the computer's memory in each step; `--check-config` counts the memory.
+Copies cost GPU memory and time (about nine copies through the computer's memory in each step in the default split, fewer in the
+placement above); `--check-config` counts the memory.
 
-Which GPU holds which field is set in the file: each of the six fields has its own
-`gpu_index_that_holds_and_solves_this_field`. Splitting the fields over two GPUs is for a run too large for one GPU's memory,
-and it is not known to make a run that fits on one GPU faster, so keep such a run on one GPU, every field set to 0, unless
-`cfdSolver --measure-speed` shows the split is faster.
+Split the fields over two GPUs when the grid does not fit one, or is large: at 100 x 100 x 100 the split took 1.07 to 1.10 times as
+long as one GPU. In between, `cfdSolver --measure-speed` on each version of the file says which is faster, and
+`bash Tests/cfdSolver/gpu_placement_trial.sh <grid length>` times the twelve placements that give each GPU one eigendecomposition
+and two Thomas fields.
 
 ## What a run needs, and how long it takes
 

@@ -260,7 +260,16 @@ std::vector<SectionInfo> buildSections() {
         {"output", {}, "Output files",
          "Which files the run writes, and where."},
         {"gpu", {}, "GPU placement",
-         "Which GPU holds and solves each field, and how. The sections inside it name the fields."},
+         "Which GPU holds and solves each field, and how. The sections inside it name the fields.\n\n"
+         "On one GPU, set every field's gpu_index_that_holds_and_solves_this_field to 0. On two GPUs, the placement measured fastest "
+         "(2.90 s per step at 448 x 448 x 448 in double precision, against 3.20 s for the default split and 3.47 s on one GPU) and "
+         "the one that needs the least memory is: GPU 0 holds velocity_x, velocity_z and electric_potential; GPU 1 holds "
+         "temperature, velocity_y and pressure. Each GPU then solves two fields by the Thomas algorithm and one by eigendecomposition, "
+         "and the two GPUs need the same memory. The split {temperature, velocity_y, electric_potential} against {velocity_x, "
+         "velocity_z, pressure}, in either order, measured about 4.1 s: avoid it. Measured on one machine, one run of each placement: "
+         "`bash Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on yours, and `cfdSolver --measure-speed` times any "
+         "one. A run that fits on one GPU is faster on one GPU at small grids (the split took 1.07 to 1.10 times as long at 100 x 100 x "
+         "100): split only a large grid or one that does not fit."},
         {"gpu.temperature", {}, "GPU: temperature", "Where the temperature is solved."},
         {"gpu.velocity_x", {"gpu.vx"}, "GPU: x velocity", "Where the x component of the velocity is solved."},
         {"gpu.velocity_y", {"gpu.vy"}, "GPU: y velocity", "Where the y component of the velocity is solved."},
@@ -288,9 +297,8 @@ void addFieldSharingSetting(std::vector<Setting>& settings) {
                      "that GPU's own memory just before the GPU reads it, and drops the copy when the step no longer needs it. The numbers in the "
                      "results are the same either way. The copies cost GPU memory, about three fields' worth on each GPU in the default "
                      "split, and time, about nine copies through the computer's memory in each step; `--check-config` includes the memory in its "
-                     "estimate. Splitting the fields over two GPUs is for a run too large for one GPU's memory: it is not known to make a run "
-                     "that fits on one GPU faster, so keep such a run on one GPU, with every field's gpu_index_that_holds_and_solves_this_field "
-                     "set to 0, unless `cfdSolver --measure-speed` shows the split is faster.")
+                     "estimate. The placement described under \"GPU placement\" needs less copy memory than the default. A run that fits on "
+                     "one GPU is usually faster there at small grids: see that section for what was measured.")
             .fortran("None. The original ran on the CPU.")
             .bindChoice<FieldSharing>([](auto& c) -> auto& { return c.fieldSharing; },
                                       {FieldSharing::Automatic, FieldSharing::Direct, FieldSharing::Copy}));
@@ -317,9 +325,10 @@ void addGpuSettings(std::vector<Setting>& settings, const std::string& section, 
             .exampleShows(0, "Every field on the first GPU runs on any machine that has a GPU; the default split needs two.")
             .summary("The GPU that stores the " + fieldName + " and solves its equation, numbered as nvidia-smi numbers them.")
             .details("Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU "
-                     "every field must be on GPU 0. The default split puts the temperature, x velocity and pressure on GPU 0 and the y "
-                     "velocity, z velocity and electric potential on GPU 1, which balances the work when two GPUs are present; a run "
-                     "that asks for a GPU the machine lacks stops with an error before it starts.")
+                     "every field must be on GPU 0. The default puts the temperature, x velocity and pressure on GPU 0 and the y velocity, "
+                     "z velocity and electric potential on GPU 1. For two GPUs the faster and smaller placement is velocity_x, velocity_z and "
+                     "electric_potential on GPU 0 and temperature, velocity_y and pressure on GPU 1 (see \"GPU placement\"). A run that asks "
+                     "for a GPU the machine lacks stops with an error before it starts.")
             .fortran("None. The original ran on the CPU.")
             .bind(device));
     settings.push_back(

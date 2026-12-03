@@ -525,6 +525,19 @@
 
   // ---- GPU placement ----
   // Which GPU holds and solves each field, and how. The sections inside it name the fields.
+  //
+  // On one GPU, set every field's gpu_index_that_holds_and_solves_this_field to 0. On two GPUs, the
+  // placement measured fastest (2.90 s per step at 448 x 448 x 448 in double precision, against
+  // 3.20 s for the default split and 3.47 s on one GPU) and the one that needs the least memory is:
+  // GPU 0 holds velocity_x, velocity_z and electric_potential; GPU 1 holds temperature, velocity_y
+  // and pressure. Each GPU then solves two fields by the Thomas algorithm and one by
+  // eigendecomposition, and the two GPUs need the same memory. The split {temperature, velocity_y,
+  // electric_potential} against {velocity_x, velocity_z, pressure}, in either order, measured about
+  // 4.1 s: avoid it. Measured on one machine, one run of each placement: `bash
+  // Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on yours, and `cfdSolver
+  // --measure-speed` times any one. A run that fits on one GPU is faster on one GPU at small grids
+  // (the split took 1.07 to 1.10 times as long at 100 x 100 x 100): split only a large grid or one
+  // that does not fit.
   "gpu": {
     // How a field on one GPU is made available to a GPU that needs to read it, when the fields are
     // split over two GPUs.
