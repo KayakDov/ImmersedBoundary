@@ -233,8 +233,8 @@ seconds_per_step() {
 # Configures and builds cfdSolver and run_unit_tests; false when that fails.
 stage_build() {
     local started=$SECONDS release compiler
-    stage "configuring $BUILD (without the Lorenz viewer, which needs VTK and is not part of cfdSolver)"
-    cmake -S "$ROOT" -B "$BUILD" -DBUILD_LORENZ_VIEWER=OFF >> "$LOG" 2>&1 || { problem "cmake could not configure the project"; show_errors; return 1; }
+    stage "configuring $BUILD"
+    cmake -S "$ROOT" -B "$BUILD" >> "$LOG" 2>&1 || { problem "cmake could not configure the project"; show_errors; return 1; }
     stage "building cfdSolver and run_unit_tests with $JOBS jobs; this takes a while (follow with: tail -f $LOG)"
     nice -n 10 cmake --build "$BUILD" --target cfdSolver run_unit_tests -j "$JOBS" >> "$LOG" 2>&1 || { problem "the build failed"; show_errors; return 1; }
     locate_cfd || return 1

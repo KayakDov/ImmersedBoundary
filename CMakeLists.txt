@@ -220,6 +220,12 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 project(CudaBanded LANGUAGES C CXX CUDA Fortran)
 
+# With no build type CMake adds no optimization at all, so a build that is configured without one is slow and its timings mean nothing.
+# Release is the default; a build type that is chosen, as -DCMAKE_BUILD_TYPE=Debug does, wins.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type: Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)
+endif()
+
 if(WIN32)
     # Apply /Oy- ONLY to C and C++ so NVCC ignores it
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/Oy->")
@@ -405,7 +411,20 @@ file(GLOB TEST_SOURCES CONFIGURE_DEPENDS
 )
 list(FILTER TEST_SOURCES EXCLUDE REGEX "BenchMark\\.cpp$")
 
-option(BUILD_LORENZ_VIEWER "Build the Lorenz phase-portrait viewer" ON)
+# The Lorenz phase-portrait viewer needs VTK. It is built where VTK is found and skipped, with a note, where it is not, so that no flag
+# is needed on a computer without VTK. -DBUILD_LORENZ_VIEWER=OFF skips it where VTK is installed.
+find_package(VTK QUIET COMPONENTS
+        CommonCore
+        CommonDataModel
+        InteractionStyle
+        RenderingCore
+        RenderingOpenGL2
+)
+include(CMakeDependentOption)
+cmake_dependent_option(BUILD_LORENZ_VIEWER "Build the Lorenz phase-portrait viewer, which needs VTK" ON "VTK_FOUND" OFF)
+if(NOT VTK_FOUND)
+    message(STATUS "VTK with the components the viewer needs was not found: the Lorenz phase-portrait viewer and Tests/ODETest.cu are skipped.")
+endif()
 if(NOT BUILD_LORENZ_VIEWER)
     # Tests/ODETest.cu includes src/ODE/PhasePortrait3d.h, which needs VTK; without the viewer it cannot be compiled.
     list(FILTER TEST_SOURCES EXCLUDE REGEX "ODETest\\.cu$")
@@ -633,17 +652,7 @@ install(FILES
 # =========================
 # VTK phase-portrait example
 # =========================
-option(BUILD_LORENZ_VIEWER "Build the Lorenz phase-portrait viewer" ON)
-
 if(BUILD_LORENZ_VIEWER)
-    find_package(VTK REQUIRED COMPONENTS
-            CommonCore
-            CommonDataModel
-            InteractionStyle
-            RenderingCore
-            RenderingOpenGL2
-    )
-
     message(STATUS "Phase-portrait support: found VTK ${VTK_VERSION}")
 
     set(PHASE_PORTRAIT_VTK_MODULES

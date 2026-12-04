@@ -9,12 +9,10 @@ You need an NVIDIA GPU with its driver, the CUDA toolkit, CMake 3.24 or newer, a
 downloads a library, so it needs network access. From the project folder (the one holding `CMakeLists.txt`):
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build
 cmake --build build --config Release
 export PATH="$PATH:$PWD/build"      # afterwards the name cfdSolver works in any folder
 ```
-
-If the first command complains about VTK, add `-DBUILD_LORENZ_VIEWER=OFF` to it and run both build commands again.
 
 Check that it works, in a few seconds:
 
