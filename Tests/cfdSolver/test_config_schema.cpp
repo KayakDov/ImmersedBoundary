@@ -1235,6 +1235,11 @@ std::string shippedFilePath(const std::string& name) {
     return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "src" / "cfdSolver" / name).lexically_normal().string();
 }
 
+/// @return The path of a document of cfdSolver, which ships in the folder docs/cfdSolver of the project, found from the place of this test file, which is two folders below the project root.
+std::string solverDocumentPath(const std::string& name) {
+    return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "docs" / "cfdSolver" / name).lexically_normal().string();
+}
+
 /// @return Everything in the file, or a message saying that it cannot be opened.
 std::string wholeFile(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
@@ -1329,10 +1334,10 @@ TEST(ShippedConfigFilesTest, TheTwoDefaultConfigFilesAreWhatTheProgramPrints) {
 }
 
 TEST(ShippedConfigFilesTest, TheReferenceManualFileIsWhatTheProgramPrints) {
-    const std::string shipped = wholeFile(shippedFilePath("CONFIG_REFERENCE.md"));
+    const std::string shipped = wholeFile(solverDocumentPath("CONFIG_REFERENCE.md"));
     ASSERT_NE(shipped.rfind("COULD NOT OPEN", 0), 0u) << shipped;
     EXPECT_TRUE(shipped == config_schema::renderReferenceMarkdown())
-        << "src/cfdSolver/CONFIG_REFERENCE.md is not what `cfdSolver --reference-manual` prints. Regenerate it with: cfdSolver --reference-manual > src/cfdSolver/CONFIG_REFERENCE.md";
+        << "docs/cfdSolver/CONFIG_REFERENCE.md is not what `cfdSolver --reference-manual` prints. Regenerate it with: cfdSolver --reference-manual > docs/cfdSolver/CONFIG_REFERENCE.md";
 }
 
 TEST(ShippedConfigFilesTest, TheTwoDefaultConfigFilesLoadThroughTheEntryPointTheProgramUses) {
@@ -1468,9 +1473,9 @@ NamesChecked checkEveryNameIn(const std::string& prose, const std::string& fileN
     return found;
 }
 
-/// @return The text of a documentation file that ships in cfdSolver's source folder; the test fails if it cannot be opened.
+/// @return The text of a document that ships in the folder docs/cfdSolver of the project; the test fails if it cannot be opened.
 std::string shippedDocument(const std::string& name) {
-    const std::string text = wholeFile(shippedFilePath(name));
+    const std::string text = wholeFile(solverDocumentPath(name));
     EXPECT_NE(text.rfind("COULD NOT OPEN", 0), 0u) << text;
     return text;
 }

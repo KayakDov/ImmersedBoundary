@@ -337,6 +337,11 @@ std::string shippedFilePath(const std::string& name) {
     return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "src" / "cfdSolver" / name).lexically_normal().string();
 }
 
+/// @return The path of a document of cfdSolver, which ships in the folder docs/cfdSolver of the project, found from the place of this test file, which is two folders below the project root.
+std::string solverDocumentPath(const std::string& name) {
+    return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "docs" / "cfdSolver" / name).lexically_normal().string();
+}
+
 /// @return Everything in the file, or a message saying that it cannot be opened.
 std::string wholeFile(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
@@ -500,7 +505,7 @@ TEST(AlexDefaultsTest, TheBasicTestFileGivesEverySettingAndOnlyShrinksTheCase) {
  * sentence elsewhere in the guide that happens to use the name does not stand in for the row.
  */
 TEST(AlexDefaultsTest, TheGuideSaysWhereEveryLineOfConvDatWent) {
-    const std::string guide = wholeFile(shippedFilePath("CONFIG_GUIDE.md"));
+    const std::string guide = wholeFile(solverDocumentPath("CONFIG_GUIDE.md"));
     ASSERT_NE(guide.rfind("COULD NOT OPEN", 0), 0u) << guide;
     for (const std::string& variable : ConvDat(kOriginalConvDat).names())
         EXPECT_FALSE(markdown_tables::rowsWhoseFirstCellContains(guide, "`" + variable + "`").empty())

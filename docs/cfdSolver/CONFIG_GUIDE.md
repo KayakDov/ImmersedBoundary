@@ -3,9 +3,10 @@
 Everything the original asked you to change in its Fortran source, or to type into Conv.dat, is now a setting in one
 JSON file. You never need to touch the C++ or CUDA. This guide says how to work with the file, where each line of
 Conv.dat and each of the original's switches went, and what a setting does when your file does not mention it.
-`CONFIG_REFERENCE.md` documents every setting in full. `exampleConfigs/default_config_one_gpu_machine.json` and
-`exampleConfigs/default_config_two_gpu_machine.json` are complete files, for a computer with one GPU and for one with two,
-with every setting written out and explained line by line. `README_Alex_CFD_ENGINE.md` says how to build and run the program.
+`CONFIG_REFERENCE.md`, beside this guide, documents every setting in full. `src/cfdSolver/exampleConfigs/default_config_one_gpu_machine.json`
+and `src/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json` are complete files, for a computer with one GPU and for one
+with two, with every setting written out and explained line by line. `README_Alex_CFD_ENGINE.md`, also beside this guide, says how
+to build and run the program.
 
 **A setting your file leaves out does what your original program does.** Where Conv.dat holds the number, the default is
 the number in the Conv.dat that ships with the original. Where the original decides by its source, the default is what
@@ -22,8 +23,8 @@ name settings in `code` style, and a test checks that every name written that wa
 ## Working with the file
 
 1. Make a file to start from: `cfdSolver --example-config one-gpu > my_run.json` on a computer with one GPU, or
-   `cfdSolver --example-config two-gpus > my_run.json` on a computer with two. They are the files in `exampleConfigs`, and
-   differ only in which GPU holds which field.
+   `cfdSolver --example-config two-gpus > my_run.json` on a computer with two. They are the files in `src/cfdSolver/exampleConfigs`,
+   and differ only in which GPU holds which field.
 2. Edit the values. A setting you delete takes its default, except the required ones, which have none: the grid, the
    six physical numbers, the time to advance, and the boundary conditions of the temperature and the electric potential.
 3. Check it without running anything: `cfdSolver --check-config my_run.json`. It lists every mistake in one go, with

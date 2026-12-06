@@ -98,7 +98,7 @@ std::string wholeFile(const std::string& path) {
 
 /// @return The text of the first block of JSON in the README that places fields on GPUs, without its fences; empty if there is none.
 std::string gpuBlockOfTheReadme() {
-    const std::filesystem::path readme = std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "src" / "cfdSolver" / "README_Alex_CFD_ENGINE.md";
+    const std::filesystem::path readme = std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "docs" / "cfdSolver" / "README_Alex_CFD_ENGINE.md";
     std::istringstream lines(wholeFile(readme.lexically_normal().string()));
     std::string line, block;
     bool inJsonBlock = false;

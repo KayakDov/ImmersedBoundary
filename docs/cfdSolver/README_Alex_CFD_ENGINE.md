@@ -55,9 +55,9 @@ cfdSolver --explain Iprint         # the same, found by a Fortran variable name 
 cfdSolver --list-settings          # every setting with a one-line summary
 ```
 
-The same documentation is in files, all in `src/cfdSolver` beside this README: `CONFIG_REFERENCE.md` describes every setting (what it
-does, what values it takes, its default, and the Fortran variable it replaces), `CONFIG_GUIDE.md` says where each line of the
-original's Conv.dat went, and the two default files in `exampleConfigs` show every setting with its default (`cfdSolver --example-config one-gpu`
+The same documentation is in files. Beside this README, in `docs/cfdSolver`, `CONFIG_REFERENCE.md` describes every setting (what it
+does, what values it takes, its default, and the Fortran variable it replaces) and `CONFIG_GUIDE.md` says where each line of the
+original's Conv.dat went. The two default files in `src/cfdSolver/exampleConfigs` show every setting with its default (`cfdSolver --example-config one-gpu`
 and `cfdSolver --example-config two-gpus` print them).
 
 The settings you will change most:

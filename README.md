@@ -20,12 +20,12 @@ The standalone Direct Eigendecomposition fast poisson solvers for the discrete P
 
 ## The CFD solver (`cfdSolver`)
 
-`cfdSolver` (in `src/cfdSolver`) is a GPU version of Alex Gelfgat's Fortran program for three-dimensional convection, built on this library's direct solvers.
+`cfdSolver` (code in `src/cfdSolver`, documents in `docs/cfdSolver`) is a GPU version of Alex Gelfgat's Fortran program for three-dimensional convection, built on this library's direct solvers.
 It simulates time-dependent, buoyancy-driven flow in a box-shaped cavity under an imposed magnetic field, solving for the temperature, the velocity, the pressure and the electric potential on one GPU or spread over two.
 An experiment is one JSON file; nothing in the C++ or CUDA needs to change.
 
-To build it, run it and read its results, start with [`src/cfdSolver/README_Alex_CFD_ENGINE.md`](src/cfdSolver/README_Alex_CFD_ENGINE.md).
-Every setting is documented in [`src/cfdSolver/CONFIG_REFERENCE.md`](src/cfdSolver/CONFIG_REFERENCE.md).
+To build it, run it and read its results, start with [`docs/cfdSolver/README_Alex_CFD_ENGINE.md`](docs/cfdSolver/README_Alex_CFD_ENGINE.md).
+Every setting is documented in [`docs/cfdSolver/CONFIG_REFERENCE.md`](docs/cfdSolver/CONFIG_REFERENCE.md).
 
 ---
 
