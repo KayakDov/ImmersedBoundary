@@ -51,3 +51,6 @@ perf_singlegpu.data
 /Yuri Fortran Code/*/case/*_dump.bin
 # Editing backups
 *.bak
+
+# JetBrains IDE settings, personal to each machine
+.idea/
