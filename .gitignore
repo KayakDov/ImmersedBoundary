@@ -32,3 +32,22 @@ build.ninja
 perf_singlegpu.data
 *.collapsed
 .idea/
+
+# Local build, run and scratch folders (not part of the project)
+/build-*/
+/output/
+/ForClaud.txt
+/cfdsolver_backup_*/
+/*_check/
+/runtime_checks/
+/sweep_runs/
+/thomas_equivalence/
+# Programs and results that Yuri's builds and runs create again
+/Yuri Fortran Code/*/Source/SchurSR
+/Yuri Fortran Code/*/MUMPS_5.9.1/examples/c_example
+/Yuri Fortran Code/*/MUMPS_5.9.1/examples/c_example_save_restore
+/Yuri Fortran Code/*/MUMPS_5.9.1/examples/dsimpletest
+/Yuri Fortran Code/*/MUMPS_5.9.1/examples/dsimpletest_save_restore
+/Yuri Fortran Code/*/case/*_dump.bin
+# Editing backups
+*.bak
