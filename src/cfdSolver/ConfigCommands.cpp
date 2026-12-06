@@ -9,7 +9,9 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <optional>
 #include <stdexcept>
+#include <string>
 
 #include "MachineResources.h"
 #include "ResourceEstimate.h"
@@ -26,10 +28,26 @@ std::string usageText() {
            "                                           writes nothing.\n"
            "  cfdSolver --explain <word>               Documents every setting whose name, Fortran variable or summary contains the word.\n"
            "  cfdSolver --list-settings                Lists every setting with a one-line summary.\n"
-           "  cfdSolver --example-config               Prints a complete, commented example file.\n"
+           "  cfdSolver --example-config one-gpu       Prints the default configuration for a computer with one GPU: a complete, commented file.\n"
+           "  cfdSolver --example-config two-gpus      Prints the default configuration for a computer with two GPUs.\n"
            "  cfdSolver --reference-manual             Prints the reference manual of every setting, in Markdown.\n"
            "  cfdSolver --help                         Prints this list.\n";
 }
+
+namespace {
+
+/**
+ * @brief Prints the default configuration for the kind of computer that a word names.
+ * @param word What was typed after `--example-config`.
+ * @return Whether the word names a kind of computer; nothing is printed if it does not.
+ */
+bool printExampleFor(const std::string& word) {
+    const std::optional<ExampleFor> machine = exampleForWord(word);
+    if (machine) std::fputs(renderExampleConfig(*machine).c_str(), stdout);
+    return machine.has_value();
+}
+
+} // namespace
 
 int runConfigCommand(int argc, char** argv) {
     if (argc < 2 || std::strncmp(argv[1], "--", 2) != 0) return -1;
@@ -42,10 +60,7 @@ int runConfigCommand(int argc, char** argv) {
         std::fputs(renderSettingList().c_str(), stdout);
         return 0;
     }
-    if (command == "--example-config" && argc == 2) {
-        std::fputs(renderExampleConfig().c_str(), stdout);
-        return 0;
-    }
+    if (command == "--example-config" && argc == 3 && printExampleFor(argv[2])) return 0;
     if (command == "--reference-manual" && argc == 2) {
         std::fputs(renderReferenceMarkdown().c_str(), stdout);
         return 0;

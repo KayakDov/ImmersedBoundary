@@ -3,8 +3,9 @@
 Everything the original asked you to change in its Fortran source, or to type into Conv.dat, is now a setting in one
 JSON file. You never need to touch the C++ or CUDA. This guide says how to work with the file, where each line of
 Conv.dat and each of the original's switches went, and what a setting does when your file does not mention it.
-`CONFIG_REFERENCE.md` documents every setting in full, and `example_config.json` is a complete file with every setting
-written out and explained line by line. `README_Alex_CFD_ENGINE.md` says how to build and run the program.
+`CONFIG_REFERENCE.md` documents every setting in full. `exampleConfigs/default_config_one_gpu_machine.json` and
+`exampleConfigs/default_config_two_gpu_machine.json` are complete files, for a computer with one GPU and for one with two,
+with every setting written out and explained line by line. `README_Alex_CFD_ENGINE.md` says how to build and run the program.
 
 **A setting your file leaves out does what your original program does.** Where Conv.dat holds the number, the default is
 the number in the Conv.dat that ships with the original. Where the original decides by its source, the default is what
@@ -14,13 +15,15 @@ to advance, and the boundary conditions of the temperature and the electric pote
 line against the original's source by a test, and its table of what each setting replaces, with the file and line of the
 original, is the test file `Tests/cfdSolver/test_alex_defaults.cpp`.
 
-Both `CONFIG_REFERENCE.md` and `example_config.json` are written by the program from its own table of settings, and a
-test fails if either one falls behind the program, so what they say is what the program does. This guide and the README
+`CONFIG_REFERENCE.md` and the two default files are written by the program from its own table of settings, and a
+test fails if any of them falls behind the program, so what they say is what the program does. This guide and the README
 name settings in `code` style, and a test checks that every name written that way exists.
 
 ## Working with the file
 
-1. Make a file to start from: `cfdSolver --example-config > my_run.json`.
+1. Make a file to start from: `cfdSolver --example-config one-gpu > my_run.json` on a computer with one GPU, or
+   `cfdSolver --example-config two-gpus > my_run.json` on a computer with two. They are the files in `exampleConfigs`, and
+   differ only in which GPU holds which field.
 2. Edit the values. A setting you delete takes its default, except the required ones, which have none: the grid, the
    six physical numbers, the time to advance, and the boundary conditions of the temperature and the electric potential.
 3. Check it without running anything: `cfdSolver --check-config my_run.json`. It lists every mistake in one go, with
@@ -40,7 +43,7 @@ is a place for notes to yourself. The names are long on purpose. The names that 
 
 The original read these lines of Conv.dat, in this order. Each is now a setting. The last column says what the setting
 does when your file leaves it out; a line that Conv.dat must always give has no default, so the file must give it, and
-`cfdSolver --example-config` shows the number that the Conv.dat shipped with the original holds.
+the default files show the number that the Conv.dat shipped with the original holds.
 
 | Conv.dat | In the JSON | When the file leaves it out |
 |---|---|---|
@@ -141,20 +144,20 @@ The original solves the temperature and the three velocities with its Thomas rou
 the electric potential with its eigendecomposition routine, `EVDmethod`; the commented lines beside them are the other
 choice. The defaults are the same: the Thomas algorithm for the temperature and the three velocities, and the
 eigendecomposition for the pressure and the potential. The original ran on the CPU, so the GPU numbers have no
-original. A machine with one GPU needs all six set to 0, as `example_config.json` does. For two GPUs, put velocity_x,
-velocity_z and electric_potential on GPU 0 and temperature, velocity_y and pressure on GPU 1: each GPU then solves two Thomas
-fields and one eigendecomposition field, the two need equal memory, and on your machine (RTX 4080 SUPER and RTX 4070 Ti SUPER)
-it was the fastest of twelve placements timed at 448 x 448 x 448, 2.90 s per step against 3.20 s for the program's default
-(temperature, velocity_x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one GPU. The README has the block
-of JSON to copy, the measurements and the largest grids that fit.
+original. A machine with one GPU needs all six set to 0, as `default_config_one_gpu_machine.json` has them. The default, which
+`default_config_two_gpu_machine.json` shows, is for two GPUs: velocity_x, velocity_z and electric_potential on GPU 0 and
+temperature, velocity_y and pressure on GPU 1. Each GPU then solves two Thomas fields and one eigendecomposition field, the two
+need equal memory, and on your machine (RTX 4080 SUPER and RTX 4070 Ti SUPER) it was the fastest of twelve placements timed at
+448 x 448 x 448, 2.90 s per step against 3.20 s for the default of earlier versions (temperature, velocity_x and pressure on GPU 0;
+the rest on GPU 1) and 3.47 s on one GPU. The README has the measurements and the largest grids that fit.
 
 Fields on different GPUs have to be read across them: the temperature needs the velocity, the velocity needs the pressure,
 and so on. Some machines let a GPU read another's memory directly, and some do not; `nvidia-smi topo -p2p r` says OK
 between two GPUs that can, and something else, such as CNS, between two that cannot. `gpu.how_gpus_share_fields` chooses:
 `automatic` (the default) reads directly where the machine allows it and copies where it does not, `direct` insists on
 reading directly and stops with an error if the machine cannot, and `copy` always copies. The results are the same in every case.
-Copies cost GPU memory and time (about nine copies through the computer's memory in each step in the default split, fewer in the
-placement above); `--check-config` counts the memory.
+Copies cost GPU memory and time (about eight copies through the computer's memory in each step in the default placement, nine in the
+default of earlier versions); `--check-config` counts the memory.
 
 Split the fields over two GPUs when the grid does not fit one, or is large: at 100 x 100 x 100 the split took 1.07 to 1.10 times as
 long as one GPU. In between, `cfdSolver --measure-speed` on each version of the file says which is faster, and

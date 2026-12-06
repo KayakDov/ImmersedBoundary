@@ -101,6 +101,17 @@ public:
         return *this;
     }
 
+    /**
+     * @brief Makes the example file for a computer with one GPU show `value`, where the file for two GPUs shows the setting as it otherwise would.
+     * @param value What the file for one GPU shows.
+     * @param reason One sentence on why; that file prints it beside the setting when `value` is not the default.
+     */
+    Entry& exampleShowsOnOneGpu(json value, std::string reason) {
+        setting_.exampleValueOnOneGpu = std::move(value);
+        setting_.exampleReasonOnOneGpu = std::move(reason);
+        return *this;
+    }
+
     /// @brief Allows `value` and everything above it.
     Entry& atLeast(double value) {
         setting_.range.lowest = value;
@@ -261,15 +272,17 @@ std::vector<SectionInfo> buildSections() {
          "Which files the run writes, and where."},
         {"gpu", {}, "GPU placement",
          "Which GPU holds and solves each field, and how. The sections inside it name the fields.\n\n"
-         "On one GPU, set every field's gpu_index_that_holds_and_solves_this_field to 0. On two GPUs, the placement measured fastest "
-         "(2.90 s per step at 448 x 448 x 448 in double precision, against 3.20 s for the default split and 3.47 s on one GPU) and "
-         "the one that needs the least memory is: GPU 0 holds velocity_x, velocity_z and electric_potential; GPU 1 holds "
-         "temperature, velocity_y and pressure. Each GPU then solves two fields by the Thomas algorithm and one by eigendecomposition, "
-         "and the two GPUs need the same memory. The split {temperature, velocity_y, electric_potential} against {velocity_x, "
-         "velocity_z, pressure}, in either order, measured about 4.1 s: avoid it. Measured on one machine, one run of each placement: "
-         "`bash Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on yours, and `cfdSolver --measure-speed` times any "
-         "one. A run that fits on one GPU is faster on one GPU at small grids (the split took 1.07 to 1.10 times as long at 100 x 100 x "
-         "100): split only a large grid or one that does not fit."},
+         "A file that says nothing about this section gets the placement measured fastest on two GPUs, and so needs two GPUs: GPU 0 holds "
+         "velocity_x, velocity_z and electric_potential, and GPU 1 holds temperature, velocity_y and pressure. Each GPU then solves two "
+         "fields by the Thomas algorithm and one by eigendecomposition, and the two GPUs need the same memory. "
+         "default_config_two_gpu_machine.json writes that placement out. On a computer with one GPU every field goes on GPU 0, which "
+         "default_config_one_gpu_machine.json does.\n\n"
+         "Measured at 448 x 448 x 448 in double precision on one machine, one run of each placement: 2.90 s per step for that placement, "
+         "3.20 s for the split the program used before (temperature, velocity_x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one "
+         "GPU. The split {temperature, velocity_y, electric_potential} against {velocity_x, velocity_z, pressure}, in either order, measured "
+         "about 4.1 s: avoid it. `bash Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on yours, and `cfdSolver "
+         "--measure-speed` times any one. A run that fits on one GPU is faster on one GPU at small grids (the split took 1.07 to 1.10 times "
+         "as long at 100 x 100 x 100): split only a large grid or one that does not fit."},
         {"gpu.temperature", {}, "GPU: temperature", "Where the temperature is solved."},
         {"gpu.velocity_x", {"gpu.vx"}, "GPU: x velocity", "Where the x component of the velocity is solved."},
         {"gpu.velocity_y", {"gpu.vy"}, "GPU: y velocity", "Where the y component of the velocity is solved."},
@@ -295,10 +308,10 @@ void addFieldSharingSetting(std::vector<Setting>& settings) {
                      "and something else, such as CNS (chipset not supported), between two that cannot.\n\n"
                      "With \"copy\" (and with \"automatic\" on a machine that cannot read directly) the solver copies each field a GPU needs into "
                      "that GPU's own memory just before the GPU reads it, and drops the copy when the step no longer needs it. The numbers in the "
-                     "results are the same either way. The copies cost GPU memory, about three fields' worth on each GPU in the default "
-                     "split, and time, about nine copies through the computer's memory in each step; `--check-config` includes the memory in its "
-                     "estimate. The placement described under \"GPU placement\" needs less copy memory than the default. A run that fits on "
-                     "one GPU is usually faster there at small grids: see that section for what was measured.")
+                     "results are the same either way. The copies cost GPU memory, about three fields' worth on GPU 0 and two on GPU 1 in the "
+                     "default placement, and time, about eight copies through the computer's memory in each step; `--check-config` includes the "
+                     "memory in its estimate. A run that fits on one GPU is usually faster there at small grids: see \"GPU placement\" for what "
+                     "was measured.")
             .fortran("None. The original ran on the CPU.")
             .bindChoice<FieldSharing>([](auto& c) -> auto& { return c.fieldSharing; },
                                       {FieldSharing::Automatic, FieldSharing::Direct, FieldSharing::Copy}));
@@ -322,13 +335,12 @@ void addGpuSettings(std::vector<Setting>& settings, const std::string& section, 
         Entry(section, "gpu_index_that_holds_and_solves_this_field")
             .earlier({"device"})
             .atLeast(0)
-            .exampleShows(0, "Every field on the first GPU runs on any machine that has a GPU; the default split needs two.")
+            .exampleShowsOnOneGpu(0, "Every field on the first GPU runs on any computer that has a GPU; the default placement needs two.")
             .summary("The GPU that stores the " + fieldName + " and solves its equation, numbered as nvidia-smi numbers them.")
-            .details("Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU "
-                     "every field must be on GPU 0. The default puts the temperature, x velocity and pressure on GPU 0 and the y velocity, "
-                     "z velocity and electric potential on GPU 1. For two GPUs the faster and smaller placement is velocity_x, velocity_z and "
-                     "electric_potential on GPU 0 and temperature, velocity_y and pressure on GPU 1 (see \"GPU placement\"). A run that asks "
-                     "for a GPU the machine lacks stops with an error before it starts.")
+            .details("Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a computer with one GPU "
+                     "every field must be on GPU 0, as in default_config_one_gpu_machine.json. The default puts the x velocity, z velocity and "
+                     "electric potential on GPU 0 and the temperature, y velocity and pressure on GPU 1, which measured fastest on two GPUs "
+                     "(see \"GPU placement\"). A run that asks for a GPU the computer lacks stops with an error before it starts.")
             .fortran("None. The original ran on the CPU.")
             .bind(device));
     settings.push_back(
@@ -661,7 +673,7 @@ std::vector<Setting> buildSettings() {
                              "file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the "
                              "value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet "
                              "wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), "
-                             "which is what the example file shows. The setting has no default, because the original reads it from Conv.dat "
+                             "which is what the example files show. The setting has no default, because the original reads it from Conv.dat "
                              "and a wrong guess would solve a different problem. A file that still gives boundary_" + letter +
                              " sets both walls of the axis.")
                     .fortran(std::string(potentialWallFortran[axis]) + ", Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls")

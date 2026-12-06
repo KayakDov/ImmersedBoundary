@@ -454,21 +454,50 @@ target_include_directories(run_unit_tests
 )
 
 # golden-value regression test (Tests/cfdSolver/test_golden_value.cpp) needs
-# to know, at runtime, where the real cfdSolver and Fortran binaries are and
-# where its own checked-in scenario configs live -- CFD_FORTRAN_EXE and
-# CFD_FORTRAN_BASE_CONV are CFDSolverModified's own paths (a separate CMake
-# project, so there's no in-build target to point at instead); CFD_CPP_EXE
-# uses cfdSolver's real build output via generator expression so it never
-# goes stale if the target is renamed or moved. add_dependencies ensures
-# `cfdSolver` is actually built before run_unit_tests runs, since nothing
-# else here makes that target a prerequisite of this one.
+# to know, at runtime, where the real cfdSolver binary is and where its own
+# checked-in scenario configs live; CFD_CPP_EXE uses cfdSolver's real build
+# output via generator expression so it never goes stale if the target is
+# renamed or moved. add_dependencies ensures `cfdSolver` is actually built
+# before run_unit_tests runs, since nothing else here makes that target a
+# prerequisite of this one. Alex's Fortran program is found from the place
+# of the tests inside the project (Tests/cfdSolver/GoldenSupport.h), and the
+# fortran_reference target below builds it.
 target_compile_definitions(run_unit_tests PRIVATE
         CFD_CPP_EXE="$<TARGET_FILE:cfdSolver>"
-        CFD_FORTRAN_EXE="/home/usr/Documents/TelAvivU/Alex Code/CFDSolverModified/cmake-build-debug/CFDSolver"
-        CFD_FORTRAN_BASE_CONV="/home/usr/Documents/TelAvivU/Alex Code/CFDSolverModified/Conv.dat"
         CFD_GOLDEN_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests/cfdSolver/golden_configs"
 )
 add_dependencies(run_unit_tests cfdSolver)
+
+# =========================
+# Alex's Fortran program: the reference that the golden-value tests compare cfdSolver with
+# =========================
+# One command builds it, with the Fortran compiler of this build and against the CudaBandedLib that this
+# build makes, into "Alex Code/CFDSolverModified/cmake-build-debug", which is where the golden-value tests
+# look for it (Tests/cfdSolver/GoldenSupport.h):
+#
+#     cmake --build <this build folder> --target fortran_reference
+#
+# Run again, it compiles only what changed. It is not part of `all` and not a prerequisite of the tests, so
+# a build that does not run the golden-value tests never compiles the Fortran.
+set(FORTRAN_REFERENCE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Alex Code/CFDSolverModified")
+if(EXISTS "${FORTRAN_REFERENCE_SOURCE_DIR}/CMakeLists.txt")
+    cmake_host_system_information(RESULT FORTRAN_REFERENCE_JOBS QUERY NUMBER_OF_LOGICAL_CORES)
+    add_custom_target(fortran_reference
+            COMMAND ${CMAKE_COMMAND}
+                    -S "${FORTRAN_REFERENCE_SOURCE_DIR}"
+                    -B "${FORTRAN_REFERENCE_SOURCE_DIR}/cmake-build-debug"
+                    "-DDEP_LIB_DIR=$<TARGET_FILE_DIR:CudaBandedLib>"
+                    "-DCMAKE_Fortran_COMPILER=${CMAKE_Fortran_COMPILER}"
+            COMMAND ${CMAKE_COMMAND}
+                    --build "${FORTRAN_REFERENCE_SOURCE_DIR}/cmake-build-debug"
+                    --target CFDSolver
+                    --parallel ${FORTRAN_REFERENCE_JOBS}
+            COMMENT "Building Alex's Fortran program, which the golden-value tests compare cfdSolver with"
+            USES_TERMINAL
+            VERBATIM
+    )
+    add_dependencies(fortran_reference CudaBandedLib)
+endif()
 
 include(GoogleTest)
 option(SHOW_LORENZ_PORTRAIT "Show the Lorenz window during tests" OFF)

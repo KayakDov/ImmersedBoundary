@@ -4,7 +4,7 @@
 # electric potential). That is twelve placements; the program's default is one of them.
 #
 # Usage, from the project folder, after building cfdSolver in build-term:
-#   bash Tests/cfdSolver/gpu_placement_trial.sh [grid intervals per axis, default 448] [base configuration, default example_config.json]
+#   bash Tests/cfdSolver/gpu_placement_trial.sh [grid intervals per axis, default 448] [base configuration, default exampleConfigs/default_config_two_gpu_machine.json]
 #
 # Writes its table to ForClaud.txt in the project folder and prints it. Each placement takes about a minute on a 448^3 grid.
 # It changes nothing else: every run is a rehearsal of a few steps, which writes no files of the run.
@@ -13,7 +13,7 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD="$ROOT/build-term"
 GRID="${1:-448}"
-BASE_CONFIG="${2:-$ROOT/src/cfdSolver/example_config.json}"
+BASE_CONFIG="${2:-$ROOT/src/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json}"
 LOG="$ROOT/ForClaud.txt"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -64,7 +64,7 @@ for pressure_side in 0 1; do
 done
 {
     echo "== gpu placements on a $GRID^3 grid, double precision, seconds per step, fastest first ($(hostname), $(date '+%Y-%m-%d %H:%M'))"
-    echo "   the fields not named hold GPU 1; the default placement is GPU 0: temperature,velocity_x,pressure"
+    echo "   the fields not named hold GPU 1; the default placement is GPU 0: velocity_x,velocity_z,electric_potential"
     nvidia-smi --query-gpu=index,name --format=csv,noheader | sed 's/^/   GPU /'
     sort -g "$RESULTS"
 } | tee "$LOG"

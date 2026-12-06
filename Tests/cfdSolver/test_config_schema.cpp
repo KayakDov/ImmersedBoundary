@@ -69,18 +69,36 @@ std::string flattened(const std::string& text) {
 /// @return Whether `printed` holds `sentence`, ignoring how either is wrapped.
 bool printsSentence(const std::string& printed, const std::string& sentence) { return contains(flattened(printed), flattened(sentence)); }
 
-/// @return A document that gives every setting its example value, built from the table.
-json fullDocument() {
+/// @return The two kinds of computer that an example file is written for.
+std::vector<config_schema::ExampleFor> bothMachines() { return {config_schema::ExampleFor::OneGpu, config_schema::ExampleFor::TwoGpus}; }
+
+/// @return The comment block at the top of an example file, which is what a reader meets before the first setting.
+std::string headerOf(const std::string& example) { return example.substr(0, example.find("\n{")); }
+
+/// @return How many of the six fields the program's default places on a GPU other than GPU 0.
+int fieldsTheDefaultPlacesBeyondTheFirstGpu() {
+    const SimulationConfig defaults;
+    int count = 0;
+    for (const FieldGpuConfig* field : {&defaults.gpuTemperature, &defaults.gpuVelocity.x, &defaults.gpuVelocity.y, &defaults.gpuVelocity.z, &defaults.gpuPressure, &defaults.gpuPotential})
+        count += field->device != 0 ? 1 : 0;
+    return count;
+}
+
+/// @return A document that gives every setting the value that the example file for `machine` shows, built from the table.
+json fullDocumentFor(config_schema::ExampleFor machine) {
     json root = json::object();
     for (const Setting& setting : config_schema::allSettings()) {
         json* node = &root;
         std::stringstream path(setting.section);
         std::string part;
         while (std::getline(path, part, '.')) node = &(*node)[part];
-        (*node)[setting.name] = setting.exampleValue;
+        (*node)[setting.name] = setting.exampleValueFor(machine);
     }
     return root;
 }
+
+/// @return The document for a computer with one GPU, which every computer can run; the tests that are not about the GPUs start from it.
+json fullDocument() { return fullDocumentFor(config_schema::ExampleFor::OneGpu); }
 
 /// @return The full document with a restart file named and the averages switched on, so that no switch of the restart or output sections is refused for lack of what it needs.
 json documentWithWhatTheSwitchesNeed() {
@@ -317,9 +335,10 @@ TEST(ConfigSchemaTest, TheDefaultsTheDocumentationShowsAreTheDefaultsOfTheConfig
     for (const Setting& setting : config_schema::allSettings()) {
         if (setting.isRequired) continue;
         const json value = setting.valueOf(defaults);
-        if (setting.exampleValue != value)
-            EXPECT_FALSE(setting.exampleReason.empty()) << setting.path() << " shows " << setting.exampleValue.dump() << " but the program defaults to "
-                                                        << value.dump() << ", and the example file would not say why";
+        for (config_schema::ExampleFor machine : bothMachines())
+            if (setting.exampleValueFor(machine) != value)
+                EXPECT_FALSE(setting.exampleReasonFor(machine).empty()) << setting.path() << " shows " << setting.exampleValueFor(machine).dump()
+                                                                        << " but the program defaults to " << value.dump() << ", and the example file would not say why";
         EXPECT_TRUE(contains(config_schema::renderSettingHelp(setting), "Default:     " + (value.is_null() ? std::string("null (not set)") : value.dump())))
             << setting.path();
     }
@@ -459,27 +478,36 @@ TEST(ConfigSchemaTest, ChoicesAreCaseInsensitiveAndAcceptTheSpellingsEarlierFile
 // The documents made from the table
 // ------------------------------------------------------------------------------------------------------------------
 
-TEST(ConfigSchemaTest, TheGeneratedExampleFileLoadsGivesEverySettingAndShowsTheDocumentedValues) {
-    const std::string example = config_schema::renderExampleConfig();
+namespace {
+
+/// @return The name of an example file as a person reads it in a failure message: the file that holds it.
+std::string nameOf(config_schema::ExampleFor machine) { return config_schema::exampleFileName(machine); }
+
+/// Checks that the example file for `machine` loads, gives every setting the value that the table shows for that computer, and explains every setting and section.
+void expectTheExampleLoadsAndExplainsEverySetting(config_schema::ExampleFor machine) {
+    const std::string example = config_schema::renderExampleConfig(machine);
     const config_schema::LoadedConfig loaded = config_schema::loadConfig(example, "the example");
     for (const Setting& setting : config_schema::allSettings()) {
-        SCOPED_TRACE(setting.path());
+        SCOPED_TRACE(nameOf(machine) + ": " + setting.path());
+        const json shown = setting.exampleValueFor(machine);
         EXPECT_TRUE(loaded.settingsGivenByFile.count(setting.path())) << "the example leaves this setting out";
-        EXPECT_EQ(setting.valueOf(loaded.config), setting.exampleValue);
-        EXPECT_TRUE(contains(example, "\"" + setting.name + "\": " + setting.exampleValue.dump())) << "the example shows the value on one line";
+        EXPECT_EQ(setting.valueOf(loaded.config), shown);
+        EXPECT_TRUE(contains(example, "\"" + setting.name + "\": " + shown.dump())) << "the example shows the value on one line";
         EXPECT_TRUE(printsSentence(example, setting.summary)) << "the example explains the setting above it";
         if (!setting.fortranOrigin.empty()) EXPECT_TRUE(printsSentence(example, "Fortran: " + setting.fortranOrigin));
         if (setting.isRequired) EXPECT_TRUE(printsSentence(example, "REQUIRED."));
         for (const config_schema::ChoiceOption& option : setting.choices) EXPECT_TRUE(printsSentence(example, option.meaning)) << option.name;
     }
     for (const config_schema::SectionInfo& section : config_schema::allSections()) {
-        EXPECT_TRUE(printsSentence(example, section.title)) << section.path;
-        EXPECT_TRUE(printsSentence(example, section.description)) << section.path;
+        EXPECT_TRUE(printsSentence(example, section.title)) << nameOf(machine) << ": " << section.path;
+        EXPECT_TRUE(printsSentence(example, section.description)) << nameOf(machine) << ": " << section.path;
     }
 }
 
-TEST(ConfigSchemaTest, TheExampleFileStatesWhatEachBoundedOrChosenSettingAllows) {
-    const std::string example = config_schema::renderExampleConfig();
+/// Checks that the example file for `machine` says what each bounded or chosen setting allows, and only for those.
+void expectTheExampleStatesWhatEachSettingAllows(config_schema::ExampleFor machine) {
+    SCOPED_TRACE(nameOf(machine));
+    const std::string example = config_schema::renderExampleConfig(machine);
     EXPECT_TRUE(printsSentence(example, "Allowed: whole number, at least 2.")) << "the grid intervals";
     EXPECT_TRUE(printsSentence(example, "Allowed: number, greater than 0.")) << "the Grashof number";
     EXPECT_TRUE(printsSentence(example, "Allowed: one of \"dirichlet\", \"neumann\".")) << "the boundary conditions";
@@ -492,17 +520,101 @@ TEST(ConfigSchemaTest, TheExampleFileStatesWhatEachBoundedOrChosenSettingAllows)
     EXPECT_EQ(allowedLines, expected) << "every setting with a range or a list of choices says what it allows, and no other does";
 }
 
-TEST(ConfigSchemaTest, TheExampleFileCanBeStrippedOfItsCommentsAndStillLoadsTheSame) {
+/// @return `example` without the lines that are only comments, so that what is left is the JSON that the comments sit among.
+std::string withoutCommentLines(const std::string& example) {
     std::string stripped;
-    std::istringstream lines(config_schema::renderExampleConfig());
+    std::istringstream lines(example);
     std::string line;
     while (std::getline(lines, line)) {
         const size_t first = line.find_first_not_of(' ');
         if (first != std::string::npos && line.compare(first, 2, "//") == 0) continue;
         stripped += line + "\n";
     }
-    const json parsed = json::parse(stripped);
-    EXPECT_EQ(parsed, fullDocument()) << "what the comments sit among is the same document as the one built from the table";
+    return stripped;
+}
+
+} // namespace
+
+TEST(ConfigSchemaTest, TheGeneratedExampleFilesLoadGiveEverySettingAndShowTheDocumentedValues) {
+    for (config_schema::ExampleFor machine : bothMachines()) expectTheExampleLoadsAndExplainsEverySetting(machine);
+}
+
+TEST(ConfigSchemaTest, TheExampleFilesStateWhatEachBoundedOrChosenSettingAllows) {
+    for (config_schema::ExampleFor machine : bothMachines()) expectTheExampleStatesWhatEachSettingAllows(machine);
+}
+
+TEST(ConfigSchemaTest, TheExampleFilesCanBeStrippedOfTheirCommentsAndStillLoadTheSame) {
+    for (config_schema::ExampleFor machine : bothMachines())
+        EXPECT_EQ(json::parse(withoutCommentLines(config_schema::renderExampleConfig(machine))), fullDocumentFor(machine))
+            << nameOf(machine) << ": what the comments sit among is the same document as the one built from the table";
+}
+
+/// A file is named for the computer it suits, and the request that prints it takes the same two words.
+TEST(ConfigSchemaTest, TheTwoExampleFilesAreNamedForTheComputerTheySuitAndAskedForByTwoWords) {
+    EXPECT_EQ(config_schema::exampleFileName(config_schema::ExampleFor::OneGpu), "default_config_one_gpu_machine.json");
+    EXPECT_EQ(config_schema::exampleFileName(config_schema::ExampleFor::TwoGpus), "default_config_two_gpu_machine.json");
+    EXPECT_EQ(config_schema::exampleForWord("one-gpu"), config_schema::ExampleFor::OneGpu);
+    EXPECT_EQ(config_schema::exampleForWord("two-gpus"), config_schema::ExampleFor::TwoGpus);
+    for (const char* word : {"", "one-gpus", "two-gpu", "three-gpus", "ONE-GPU", "one gpu", "1"}) EXPECT_FALSE(config_schema::exampleForWord(word).has_value()) << "\"" << word << "\"";
+}
+
+/// A person who opens either file sees at once which computer it is for, and is pointed to the other one.
+TEST(ConfigSchemaTest, EachExampleFileStatesInItsTitleWhichComputerItIsForAndPointsToTheOther) {
+    const std::string one = config_schema::renderExampleConfig(config_schema::ExampleFor::OneGpu);
+    const std::string two = config_schema::renderExampleConfig(config_schema::ExampleFor::TwoGpus);
+    EXPECT_TRUE(contains(one, "DEFAULT CONFIGURATION FOR A COMPUTER WITH ONE GPU"));
+    EXPECT_FALSE(contains(one, "COMPUTER WITH TWO GPUS"));
+    EXPECT_TRUE(contains(two, "DEFAULT CONFIGURATION FOR A COMPUTER WITH TWO GPUS"));
+    EXPECT_FALSE(contains(two, "COMPUTER WITH ONE GPU"));
+    EXPECT_TRUE(printsSentence(headerOf(one), "default_config_two_gpu_machine.json")) << "the one-GPU file names the two-GPU file";
+    EXPECT_TRUE(printsSentence(headerOf(two), "default_config_one_gpu_machine.json")) << "the two-GPU file names the one-GPU file";
+    EXPECT_FALSE(contains(headerOf(one), "default_config_one_gpu_machine.json")) << "a file does not send its reader to itself";
+    EXPECT_FALSE(contains(headerOf(two), "default_config_two_gpu_machine.json"));
+}
+
+/// The two files are one default configuration: they differ in the GPU of each field that the default places beyond GPU 0, and in nothing else.
+TEST(ConfigSchemaTest, TheTwoExampleFilesDifferOnlyInTheGpuOfTheFieldsTheDefaultPlacesBeyondTheFirstGpu) {
+    const json one = fullDocumentFor(config_schema::ExampleFor::OneGpu);
+    const json two = fullDocumentFor(config_schema::ExampleFor::TwoGpus);
+    int differing = 0;
+    for (const Setting& setting : config_schema::allSettings()) {
+        const bool differs = setting.exampleValueFor(config_schema::ExampleFor::OneGpu) != setting.exampleValueFor(config_schema::ExampleFor::TwoGpus);
+        differing += differs ? 1 : 0;
+        if (differs) EXPECT_EQ(setting.name, "gpu_index_that_holds_and_solves_this_field") << setting.path();
+    }
+    EXPECT_EQ(differing, fieldsTheDefaultPlacesBeyondTheFirstGpu()) << "one GPU index for each field that the one-GPU file moves to GPU 0";
+    EXPECT_GT(differing, 0);
+    EXPECT_NE(one, two);
+}
+
+/// The file for one GPU runs on any computer with a GPU; the file for two GPUs is the placement that measured fastest, which is the program's default.
+TEST(ConfigSchemaTest, TheFileForOneGpuPutsEveryFieldOnTheFirstGpuAndTheFileForTwoIsTheMeasuredFastestPlacement) {
+    const SimulationConfig one = config_schema::loadConfig(config_schema::renderExampleConfig(config_schema::ExampleFor::OneGpu), "the one-GPU file").config;
+    const SimulationConfig two = config_schema::loadConfig(config_schema::renderExampleConfig(config_schema::ExampleFor::TwoGpus), "the two-GPU file").config;
+    EXPECT_EQ(one.fieldDevices(), std::set<int>({0}));
+    EXPECT_EQ(two.fieldDevices(), std::set<int>({0, 1}));
+    const SimulationConfig defaults;
+    EXPECT_EQ(two.gpuTemperature.device, defaults.gpuTemperature.device);
+    EXPECT_EQ(two.gpuVelocity.x.device, defaults.gpuVelocity.x.device);
+    EXPECT_EQ(two.gpuVelocity.y.device, defaults.gpuVelocity.y.device);
+    EXPECT_EQ(two.gpuVelocity.z.device, defaults.gpuVelocity.z.device);
+    EXPECT_EQ(two.gpuPressure.device, defaults.gpuPressure.device);
+    EXPECT_EQ(two.gpuPotential.device, defaults.gpuPotential.device);
+}
+
+/// Solving each field the way the default does is not a question of how many GPUs there are: both files keep the default method for every field.
+TEST(ConfigSchemaTest, BothExampleFilesSolveEveryFieldTheWayTheProgramDefaultsTo) {
+    const SimulationConfig defaults;
+    for (config_schema::ExampleFor machine : bothMachines()) {
+        const SimulationConfig loaded = config_schema::loadConfig(config_schema::renderExampleConfig(machine), nameOf(machine)).config;
+        SCOPED_TRACE(nameOf(machine));
+        EXPECT_EQ(loaded.gpuTemperature.useThomasAlgorithm, defaults.gpuTemperature.useThomasAlgorithm);
+        EXPECT_EQ(loaded.gpuVelocity.x.useThomasAlgorithm, defaults.gpuVelocity.x.useThomasAlgorithm);
+        EXPECT_EQ(loaded.gpuVelocity.y.useThomasAlgorithm, defaults.gpuVelocity.y.useThomasAlgorithm);
+        EXPECT_EQ(loaded.gpuVelocity.z.useThomasAlgorithm, defaults.gpuVelocity.z.useThomasAlgorithm);
+        EXPECT_EQ(loaded.gpuPressure.useThomasAlgorithm, defaults.gpuPressure.useThomasAlgorithm);
+        EXPECT_EQ(loaded.gpuPotential.useThomasAlgorithm, defaults.gpuPotential.useThomasAlgorithm);
+    }
 }
 
 TEST(ConfigSchemaTest, TheManualTheListAndTheHelpMentionEverySettingAndWhatItReplaces) {
@@ -629,7 +741,7 @@ TEST(ConfigSchemaTest, TheStepLimitEndsARunOnlyWhenTheFileTurnsItOn) {
         if (setting.name == "stop_run_when_maximum_number_of_time_steps_is_reached") limit = &setting;
     ASSERT_NE(limit, nullptr);
     EXPECT_FALSE(limit->valueOf(SimulationConfig{}).get<bool>()) << "the documented default must be the program's";
-    EXPECT_FALSE(limit->exampleValue.get<bool>()) << "the example file must show the default";
+    for (config_schema::ExampleFor machine : bothMachines()) EXPECT_FALSE(limit->exampleValueFor(machine).get<bool>()) << "the example files must show the default";
 }
 
 TEST(ConfigSchemaTest, RangesKnowTheirLimitsAndDescribeThemInWords) {
@@ -1031,7 +1143,8 @@ TEST(ConfigCommandsTest, HelpListsEveryRequestAndReturnsZero) {
     const CommandResult result = runCommand({"--help"});
     EXPECT_EQ(result.status, 0);
     EXPECT_EQ(result.out, config_schema::usageText());
-    for (const char* request : {"--check-config", "--explain", "--list-settings", "--example-config", "--reference-manual"}) EXPECT_TRUE(contains(result.out, request)) << request;
+    for (const char* request : {"--check-config", "--explain", "--list-settings", "--example-config one-gpu", "--example-config two-gpus", "--reference-manual"})
+        EXPECT_TRUE(contains(result.out, request)) << request;
     EXPECT_EQ(result.err, "");
 }
 
@@ -1039,9 +1152,12 @@ TEST(ConfigCommandsTest, TheListingTheExampleAndTheManualAreWhatTheRenderersProd
     CommandResult result = runCommand({"--list-settings"});
     EXPECT_EQ(result.status, 0);
     EXPECT_EQ(result.out, config_schema::renderSettingList());
-    result = runCommand({"--example-config"});
+    result = runCommand({"--example-config", "one-gpu"});
     EXPECT_EQ(result.status, 0);
-    EXPECT_EQ(result.out, config_schema::renderExampleConfig());
+    EXPECT_EQ(result.out, config_schema::renderExampleConfig(config_schema::ExampleFor::OneGpu));
+    result = runCommand({"--example-config", "two-gpus"});
+    EXPECT_EQ(result.status, 0);
+    EXPECT_EQ(result.out, config_schema::renderExampleConfig(config_schema::ExampleFor::TwoGpus));
     result = runCommand({"--reference-manual"});
     EXPECT_EQ(result.status, 0);
     EXPECT_EQ(result.out, config_schema::renderReferenceMarkdown());
@@ -1056,14 +1172,17 @@ TEST(ConfigCommandsTest, ExplainPrintsEverySettingThatMentionsTheWordAndSaysSoWh
     EXPECT_TRUE(contains(result.out, "No setting mentions \"qqqqzzzz\"."));
 }
 
-TEST(ConfigCommandsTest, CheckConfigAcceptsTheExampleFileAndShowsEverySettingAsFromTheFile) {
-    const TemporaryFile file("cfd_schema_test_example.json", config_schema::renderExampleConfig());
-    const CommandResult result = runCommand({"--check-config", file.path()});
-    EXPECT_EQ(result.status, 0) << result.err;
-    EXPECT_TRUE(contains(result.out, file.path() + " is a valid configuration.")) << result.out;
-    EXPECT_EQ(result.err, "");
-    EXPECT_FALSE(contains(result.out, "(default)")) << "the example gives every setting";
-    for (const Setting& setting : config_schema::allSettings()) EXPECT_TRUE(contains(result.out, "  " + setting.name + " = ")) << setting.path();
+TEST(ConfigCommandsTest, CheckConfigAcceptsBothExampleFilesAndShowsEverySettingAsFromTheFile) {
+    for (config_schema::ExampleFor machine : bothMachines()) {
+        SCOPED_TRACE(config_schema::exampleFileName(machine));
+        const TemporaryFile file("cfd_schema_test_example.json", config_schema::renderExampleConfig(machine));
+        const CommandResult result = runCommand({"--check-config", file.path()});
+        EXPECT_EQ(result.status, 0) << result.err << "a file is valid wherever it is checked; whether this computer can run it is for the report to say";
+        EXPECT_TRUE(contains(result.out, file.path() + " is a valid configuration.")) << result.out;
+        EXPECT_EQ(result.err, "");
+        EXPECT_FALSE(contains(result.out, "(default)")) << "the example gives every setting";
+        for (const Setting& setting : config_schema::allSettings()) EXPECT_TRUE(contains(result.out, "  " + setting.name + " = ")) << setting.path();
+    }
 }
 
 TEST(ConfigCommandsTest, CheckConfigShowsWhichValuesAreDefaults) {
@@ -1097,8 +1216,9 @@ TEST(ConfigCommandsTest, CheckConfigNamesAFileThatCannotBeOpened) {
 
 TEST(ConfigCommandsTest, AnUnknownOrIncompleteRequestPrintsTheUsageAndReturnsOne) {
     for (const std::vector<std::string>& arguments : std::vector<std::vector<std::string>>{
-             {"--bogus"}, {"--check-config"}, {"--explain"}, {"--list-settings", "extra"}, {"--example-config", "extra"}, {"--reference-manual", "extra"},
-             {"--explain", "a", "b"}, {"--check-config", "a.json", "b.json"}}) {
+             {"--bogus"}, {"--check-config"}, {"--explain"}, {"--list-settings", "extra"}, {"--example-config"}, {"--example-config", "extra"},
+             {"--example-config", "three-gpus"}, {"--example-config", "one-gpu", "extra"}, {"--reference-manual", "extra"}, {"--explain", "a", "b"},
+             {"--check-config", "a.json", "b.json"}}) {
         SCOPED_TRACE(arguments.front() + (arguments.size() > 1 ? " ..." : ""));
         const CommandResult result = runCommand(arguments);
         EXPECT_EQ(result.status, 1);
@@ -1122,9 +1242,15 @@ std::string wholeFile(const std::string& path) {
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
+/// @return The path of the default configuration for `machine`, which ships in the folder exampleConfigs of cfdSolver's source folder.
+std::string shippedExampleFilePath(config_schema::ExampleFor machine) { return shippedFilePath("exampleConfigs/" + config_schema::exampleFileName(machine)); }
+
+/// @return The word that asks the program to print the default configuration for `machine`.
+std::string requestWordFor(config_schema::ExampleFor machine) { return machine == config_schema::ExampleFor::OneGpu ? "one-gpu" : "two-gpus"; }
+
 } // namespace
 
-/// What `cfdSolver` with no arguments ran before example_config.json was rewritten: the old file, in the names it used.
+/// The example file that shipped before the default configurations for one and for two GPUs replaced it, in the names it used.
 const char* const kOldExampleConfig = R"JSON({
   "grid": { "Nx": 100, "Ny": 100, "Nz": 100 },
   "physics": {
@@ -1190,12 +1316,16 @@ TEST(ConfigSchemaTest, AnEarlierFilesSingleKindPerAxisSetsBothWalls) {
     }
 }
 
-/// The two documents that ship with the program are copies of what it prints; a copy that has fallen behind the table of settings would tell Alex something untrue.
-TEST(ShippedConfigFilesTest, TheExampleConfigFileIsWhatTheProgramPrints) {
-    const std::string shipped = wholeFile(shippedFilePath("example_config.json"));
-    ASSERT_NE(shipped.rfind("COULD NOT OPEN", 0), 0u) << shipped;
-    EXPECT_TRUE(shipped == config_schema::renderExampleConfig())
-        << "src/cfdSolver/example_config.json is not what `cfdSolver --example-config` prints. Regenerate it with: cfdSolver --example-config > src/cfdSolver/example_config.json";
+/// The documents that ship with the program are copies of what it prints; a copy that has fallen behind the table of settings would tell Alex something untrue.
+TEST(ShippedConfigFilesTest, TheTwoDefaultConfigFilesAreWhatTheProgramPrints) {
+    for (config_schema::ExampleFor machine : bothMachines()) {
+        const std::string shipped = wholeFile(shippedExampleFilePath(machine));
+        ASSERT_NE(shipped.rfind("COULD NOT OPEN", 0), 0u) << shipped;
+        const std::string where = "src/cfdSolver/exampleConfigs/" + config_schema::exampleFileName(machine);
+        EXPECT_TRUE(shipped == config_schema::renderExampleConfig(machine))
+            << where << " is not what `cfdSolver --example-config " << requestWordFor(machine) << "` prints. Regenerate it with: cfdSolver --example-config "
+            << requestWordFor(machine) << " > " << where;
+    }
 }
 
 TEST(ShippedConfigFilesTest, TheReferenceManualFileIsWhatTheProgramPrints) {
@@ -1205,12 +1335,29 @@ TEST(ShippedConfigFilesTest, TheReferenceManualFileIsWhatTheProgramPrints) {
         << "src/cfdSolver/CONFIG_REFERENCE.md is not what `cfdSolver --reference-manual` prints. Regenerate it with: cfdSolver --reference-manual > src/cfdSolver/CONFIG_REFERENCE.md";
 }
 
-TEST(ShippedConfigFilesTest, TheExampleConfigFileLoadsThroughTheEntryPointTheProgramUses) {
-    SimulationConfig config;
-    ASSERT_NO_THROW(config = SimulationConfig::loadFromFile(shippedFilePath("example_config.json")));
-    EXPECT_EQ(config.gridIntervals.x, 100);
-    EXPECT_EQ(config.gridIntervals.z, 100);
-    EXPECT_FALSE(config.restartFile.has_value());
+TEST(ShippedConfigFilesTest, TheTwoDefaultConfigFilesLoadThroughTheEntryPointTheProgramUses) {
+    for (config_schema::ExampleFor machine : bothMachines()) {
+        SCOPED_TRACE(config_schema::exampleFileName(machine));
+        SimulationConfig config;
+        ASSERT_NO_THROW(config = SimulationConfig::loadFromFile(shippedExampleFilePath(machine)));
+        EXPECT_EQ(config.gridIntervals.x, 100);
+        EXPECT_EQ(config.gridIntervals.z, 100);
+        EXPECT_FALSE(config.restartFile.has_value());
+    }
+}
+
+/// The file for one GPU runs on a computer with one GPU, where every field has to be on GPU 0; the file for two GPUs is the placement that measured fastest.
+TEST(ShippedConfigFilesTest, TheDefaultConfigFileForOneGpuUsesOnlyTheFirstGpuAndTheOneForTwoUsesBoth) {
+    const SimulationConfig one = SimulationConfig::loadFromFile(shippedExampleFilePath(config_schema::ExampleFor::OneGpu));
+    const SimulationConfig two = SimulationConfig::loadFromFile(shippedExampleFilePath(config_schema::ExampleFor::TwoGpus));
+    EXPECT_EQ(one.fieldDevices(), std::set<int>({0}));
+    EXPECT_EQ(two.fieldDevices(), std::set<int>({0, 1}));
+    EXPECT_EQ(two.gpuTemperature.device, 1);
+    EXPECT_EQ(two.gpuVelocity.x.device, 0);
+    EXPECT_EQ(two.gpuVelocity.y.device, 1);
+    EXPECT_EQ(two.gpuVelocity.z.device, 0);
+    EXPECT_EQ(two.gpuPressure.device, 1);
+    EXPECT_EQ(two.gpuPotential.device, 0);
 }
 
 namespace {
@@ -1373,17 +1520,19 @@ TEST(ShippedConfigFilesTest, TheReadmeNamesOnlySettingsSectionsAndRequestsThatEx
 }
 
 /**
- * Alex starts from example_config.json, so rewriting it must not change the case it describes, except where it has been made to follow the
- * Conv.dat that the original ships with, and it must run on a machine with one GPU, where every field has to be on GPU 0.
+ * Alex starts from the default configuration for his computer, so rewriting it must not change the case it describes, except where it has been
+ * made to follow the Conv.dat that the original ships with. The old example ran on a machine with one GPU, where every field has to be on GPU 0,
+ * so it is the file for one GPU that has to mean what it meant; the file for two GPUs differs from it in the GPU of each field and in nothing else.
  *
  * One such change has been made: the electric potential's boundary on both x walls was dirichlet in the old file and is neumann in the
  * Conv.dat, whose EVD_Pot is 1 on every axis. The old file's max_iterations, which earlier versions applied as a step limit, is now
  * only a number that nothing applies unless the switch for the limit is on, as the original's ItMax is; the old file never turned the
  * switch on, because it had none.
  */
-TEST(ShippedConfigFilesTest, TheExampleConfigFileMeansWhatTheOldExampleMeantExceptWhereItNowFollowsTheOriginalsConvDat) {
+TEST(ShippedConfigFilesTest, TheDefaultConfigFileForOneGpuMeansWhatTheOldExampleMeantExceptWhereItNowFollowsTheOriginalsConvDat) {
     const config_schema::LoadedConfig before = config_schema::loadConfig(kOldExampleConfig, "the old example_config.json");
-    const config_schema::LoadedConfig after = config_schema::loadConfig(wholeFile(shippedFilePath("example_config.json")), "example_config.json");
+    const std::string fileName = config_schema::exampleFileName(config_schema::ExampleFor::OneGpu);
+    const config_schema::LoadedConfig after = config_schema::loadConfig(wholeFile(shippedExampleFilePath(config_schema::ExampleFor::OneGpu)), fileName);
     const std::map<std::string, std::pair<json, json>> changedToFollowConvDat = {
         {"electric_potential.boundary_x1", {json("dirichlet"), json("neumann")}},
         {"electric_potential.boundary_x2", {json("dirichlet"), json("neumann")}}};
@@ -1402,21 +1551,50 @@ TEST(ShippedConfigFilesTest, TheExampleConfigFileMeansWhatTheOldExampleMeantExce
     EXPECT_EQ(after.config.fieldDevices(), std::set<int>{0}) << "the example would not run on a machine with one GPU";
 }
 
-/// The example file shows the default of every setting that has one, except where a default would not suit a first run; there it says so.
-TEST(ShippedConfigFilesTest, TheExampleSaysWhereItShowsAValueThatIsNotTheDefault) {
-    const std::string example = config_schema::renderExampleConfig();
+namespace {
+
+/**
+ * Checks that the example file for `machine` shows the default of every setting that has one, except where a default would not suit a first run, and says so there.
+ * @param minimumThatDiffer How many settings the file must show a value other than the default for; fewer would mean that the check has found nothing to check.
+ */
+void expectTheExampleSaysWhereItShowsAValueThatIsNotTheDefault(config_schema::ExampleFor machine, int minimumThatDiffer) {
+    SCOPED_TRACE(config_schema::exampleFileName(machine));
+    const std::string example = config_schema::renderExampleConfig(machine);
     int settingsThatDiffer = 0;
     for (const Setting& setting : config_schema::allSettings()) {
         if (setting.isRequired) continue;
         const json defaultValue = setting.valueOf(SimulationConfig{});
+        const json shown = setting.exampleValueFor(machine);
         const std::string sentence = "The default is " + (defaultValue.is_null() ? std::string("null (not set)") : defaultValue.dump()) + ", but this file shows ";
-        if (setting.exampleValue != defaultValue) {
-            ++settingsThatDiffer;
-            EXPECT_TRUE(printsSentence(example, sentence + setting.exampleValue.dump() + ". " + setting.exampleReason)) << setting.path();
-        }
+        if (shown == defaultValue) continue;
+        ++settingsThatDiffer;
+        EXPECT_TRUE(printsSentence(example, sentence + shown.dump() + ". " + setting.exampleReasonFor(machine))) << setting.path();
     }
-    EXPECT_GE(settingsThatDiffer, 5) << "the Fourier frequencies, the output folder and the three GPU indices that default to 1";
+    EXPECT_GE(settingsThatDiffer, minimumThatDiffer);
     size_t notes = 0;
     for (size_t at = 0; (at = flattened(example).find("The default is ", at)) != std::string::npos; ++at) ++notes;
     EXPECT_EQ(notes, static_cast<size_t>(settingsThatDiffer)) << "every note belongs to a setting whose example differs from its default, and none is missing";
+}
+
+} // namespace
+
+/// An example file shows the default of every setting that has one, except where a default would not suit a first run; there it says so.
+TEST(ShippedConfigFilesTest, TheFileForOneGpuSaysWhereItShowsAValueThatIsNotTheDefault) {
+    expectTheExampleSaysWhereItShowsAValueThatIsNotTheDefault(config_schema::ExampleFor::OneGpu, 5);
+}
+
+TEST(ShippedConfigFilesTest, TheFileForTwoGpusSaysWhereItShowsAValueThatIsNotTheDefault) {
+    expectTheExampleSaysWhereItShowsAValueThatIsNotTheDefault(config_schema::ExampleFor::TwoGpus, 2);
+}
+
+/// The file for two GPUs is the default placement, so it shows the default GPU of every field; the file for one GPU differs in exactly the three fields that default to GPU 1.
+TEST(ShippedConfigFilesTest, TheFileForOneGpuDiffersFromTheDefaultPlacementInTheThreeFieldsThatDefaultToTheSecondGpu) {
+    std::set<std::string> movedToTheFirstGpu;
+    for (const Setting& setting : config_schema::allSettings()) {
+        if (setting.name != "gpu_index_that_holds_and_solves_this_field") continue;
+        const json defaultValue = setting.valueOf(SimulationConfig{});
+        EXPECT_EQ(setting.exampleValueFor(config_schema::ExampleFor::TwoGpus), defaultValue) << setting.path();
+        if (setting.exampleValueFor(config_schema::ExampleFor::OneGpu) != defaultValue) movedToTheFirstGpu.insert(setting.section);
+    }
+    EXPECT_EQ(movedToTheFirstGpu, (std::set<std::string>{"gpu.temperature", "gpu.velocity_y", "gpu.pressure"}));
 }

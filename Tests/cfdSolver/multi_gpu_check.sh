@@ -3,8 +3,8 @@
 #   build   configures the project in <project root>/build-term and builds cfdSolver and run_unit_tests.
 #   tests   runs every cfdSolver unit test except the golden comparison (which needs Alex's Fortran program), so that the tests that need
 #           two GPUs run here instead of skipping.
-#   memory  asks `cfdSolver --check-config` how large a cube of intervals fits with every field on GPU 0 and with the default split over
-#           GPUs 0 and 1 (temperature, x velocity and pressure on 0; y velocity, z velocity and electric potential on 1), in double and in
+#   memory  asks `cfdSolver --check-config` how large a cube of intervals fits with every field on GPU 0 and with the default placement over
+#           GPUs 0 and 1 (x velocity, z velocity and electric potential on 0; temperature, y velocity and pressure on 1), in double and in
 #           single precision. Nothing runs; the numbers are the estimate that every run prints beforehand.
 #   timing  asks `cfdSolver --measure-speed` for the time of one step in both placements on a grid of 100 intervals each way, on the largest
 #           cube that fits on one GPU, and, for the split alone, on the largest cube that fits only when the fields are split.
@@ -24,7 +24,7 @@ ROOT=$(realpath "$HERE/../..")
 BUILD="$ROOT/build-term"; LOG="$ROOT/ForClaud.txt"
 PROGRESS="$BUILD/multi_gpu_check_progress.txt"; PIDFILE="$BUILD/multi_gpu_check.pid"
 WORK="$BUILD/multi_gpu_check_runs"; SCRATCH="$BUILD/test_scratch"
-BASE_CONFIG="$ROOT/src/cfdSolver/example_config.json"
+BASE_CONFIG="$ROOT/src/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json"
 ALL_STAGES="build tests memory timing"
 REFERENCE_SIZE=100
 GRID_SIZES=(100 128 160 192 224 256 288 320 352 384 416 448 480 512 544 576 608 640 672 704 736 768 800 832 864 896 928 960 992 1024)
@@ -148,8 +148,8 @@ locate_cfd() {
     [ -n "$CFD" ] || { problem "there is no cfdSolver program in $BUILD; run the build stage first"; return 1; }
 }
 
-# Writes to $1 the example configuration with an n x n x n grid ($4), the precision $3, and the fields as $2 says:
-# "one" has every field on GPU 0, "split" is the default placement, with y velocity, z velocity and electric potential on GPU 1.
+# Writes to $1 the default configuration for two GPUs with an n x n x n grid ($4), the precision $3, and the fields as $2 says:
+# "one" has every field on GPU 0, "split" is the default placement, with temperature, y velocity and pressure on GPU 1.
 make_config() {
     awk -v n="$4" -v placement="$2" -v precision="$3" -v folder="$WORK/out" '
         /^[ \t]*"grid_length_[xyz]"[ \t]*:/ { sub(/: *[0-9]+/, ": " n) }
@@ -160,7 +160,7 @@ make_config() {
             match($0, /"[a-z_]+"/); field = substr($0, RSTART + 1, RLENGTH - 2)
         }
         in_gpu && /^[ \t]*"gpu_index_that_holds_and_solves_this_field"[ \t]*:/ {
-            on_gpu_1 = placement == "split" && (field == "velocity_y" || field == "velocity_z" || field == "electric_potential")
+            on_gpu_1 = placement == "split" && (field == "temperature" || field == "velocity_y" || field == "pressure")
             sub(/: *[0-9]+/, ": " (on_gpu_1 ? 1 : 0))
         }
         { print }' "$BASE_CONFIG" > "$1"

@@ -259,7 +259,14 @@ set(DEP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 set(_RELEASE_LIB "${DEP_ROOT}/cmake-build-release/libCudaBandedLib.a")
 set(_DEBUG_LIB   "${DEP_ROOT}/cmake-build-debug/libCudaBandedLib.a")
 
-if(EXISTS "${_RELEASE_LIB}" AND EXISTS "${_DEBUG_LIB}")
+# A folder that is given with -DDEP_LIB_DIR=<folder with libCudaBandedLib.a and its modules/ folder> is
+# used as it is, and the choice below is not made. The top-level project gives it, to build this program
+# against the library that it has just built:  cmake --build <build folder> --target fortran_reference
+# The build folder keeps what was given, so later configures of it use the same folder too; configure
+# once with -UDEP_LIB_DIR to go back to the choice below.
+if(DEFINED DEP_LIB_DIR)
+    message(STATUS "CudaBandedLib folder given with -DDEP_LIB_DIR: ${DEP_LIB_DIR}")
+elseif(EXISTS "${_RELEASE_LIB}" AND EXISTS "${_DEBUG_LIB}")
     file(TIMESTAMP "${_RELEASE_LIB}" _RELEASE_TS "%Y%m%d%H%M%S")
     file(TIMESTAMP "${_DEBUG_LIB}"   _DEBUG_TS   "%Y%m%d%H%M%S")
     if(_DEBUG_TS VERSION_GREATER _RELEASE_TS)

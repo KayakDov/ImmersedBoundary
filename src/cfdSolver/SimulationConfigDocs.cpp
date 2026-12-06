@@ -126,8 +126,8 @@ Node buildTree() {
     return root;
 }
 
-/// @brief Writes a node of the example file, and the nodes below it.
-void printNode(const Node& node, size_t depth, std::ostringstream& out) {
+/// @brief Writes a node of the example file for `machine`, and the nodes below it.
+void printNode(const Node& node, size_t depth, ExampleFor machine, std::ostringstream& out) {
     const std::string pad(depth * 2 + 2, ' ');
     const std::string comment = pad + "// ";
     std::vector<std::string> items;
@@ -142,10 +142,11 @@ void printNode(const Node& node, size_t depth, std::ostringstream& out) {
             if (setting->kind == ValueKind::Choice) item << choiceLines(*setting, comment + "  ");
         }
         const json defaultValue = setting->valueOf(SimulationConfig{});
-        if (!setting->isRequired && setting->exampleValue != defaultValue)
-            item << wrapText("The default is " + describeValue(defaultValue) + ", but this file shows " + describeValue(setting->exampleValue) + ". " +
-                                 setting->exampleReason, 100, comment);
-        item << pad << "\"" << setting->name << "\": " << setting->exampleValue.dump();
+        const json shown = setting->exampleValueFor(machine);
+        if (!setting->isRequired && shown != defaultValue)
+            item << wrapText("The default is " + describeValue(defaultValue) + ", but this file shows " + describeValue(shown) + ". " +
+                                 setting->exampleReasonFor(machine), 100, comment);
+        item << pad << "\"" << setting->name << "\": " << shown.dump();
         items.push_back(item.str());
     }
     for (const Node& child : node.children) {
@@ -157,11 +158,62 @@ void printNode(const Node& node, size_t depth, std::ostringstream& out) {
         }
         item << pad << "\"" << child.name << "\": {";
         std::ostringstream inner;
-        printNode(child, depth + 1, inner);
+        printNode(child, depth + 1, machine, inner);
         item << inner.str() << pad << "}";
         items.push_back(item.str());
     }
     for (size_t i = 0; i < items.size(); ++i) out << items[i] << (i + 1 < items.size() ? "," : "") << "\n";
+}
+
+/// @brief A field of a run and the GPU that the configuration puts it on.
+struct FieldOnGpu {
+    std::string name;
+    int device;
+};
+
+/// @return Every field with its GPU in `config`, in the order of the gpu section of the file.
+std::vector<FieldOnGpu> fieldsOf(const SimulationConfig& config) {
+    return {{"temperature", config.gpuTemperature.device}, {"velocity_x", config.gpuVelocity.x.device}, {"velocity_y", config.gpuVelocity.y.device},
+            {"velocity_z", config.gpuVelocity.z.device},   {"pressure", config.gpuPressure.device},    {"electric_potential", config.gpuPotential.device}};
+}
+
+/// @return The fields that `config` puts on GPU `device`, written as a sentence would, such as "velocity_x, velocity_z and electric_potential".
+std::string fieldsOnGpu(const SimulationConfig& config, int device) {
+    std::vector<std::string> names;
+    for (const FieldOnGpu& field : fieldsOf(config))
+        if (field.device == device) names.push_back(field.name);
+    std::string text;
+    for (size_t i = 0; i < names.size(); ++i) text += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
+    return text;
+}
+
+/// @return The title of the example file for `machine`, which says in capitals which computer the file is for.
+std::string exampleTitle(ExampleFor machine) {
+    return machine == ExampleFor::OneGpu ? "DEFAULT CONFIGURATION FOR A COMPUTER WITH ONE GPU" : "DEFAULT CONFIGURATION FOR A COMPUTER WITH TWO GPUS";
+}
+
+/// @return What the example file for `machine` says about where its fields are, and which file a computer of the other kind starts from.
+std::string exampleGpuParagraph(ExampleFor machine) {
+    if (machine == ExampleFor::OneGpu)
+        return "Every field is solved on GPU 0, which every computer with a GPU has. A computer with two GPUs starts from " +
+               exampleFileName(ExampleFor::TwoGpus) + " instead, which splits the fields over both.";
+    const SimulationConfig placement;
+    return "GPU 0 solves " + fieldsOnGpu(placement, 0) + ", and GPU 1 solves " + fieldsOnGpu(placement, 1) +
+           ". This placement measured fastest on two GPUs, and gives them the same memory. A computer with one GPU starts from " +
+           exampleFileName(ExampleFor::OneGpu) + " instead, which has every field on GPU 0.";
+}
+
+/// @return The comment at the top of the example file for `machine`: its title, which computer it is for, and how to read it.
+std::string exampleHeader(ExampleFor machine) {
+    const std::string rule = "// " + std::string(96, '=') + "\n";
+    const std::string comment = "// ";
+    return rule + comment + exampleTitle(machine) + "\n" + rule + "//\n" + wrapText(exampleGpuParagraph(machine), 100, comment) + "//\n" +
+           wrapText("This file gives every setting of cfdSolver. Lines that begin with // are comments, and the program ignores them. So does any "
+                    "entry whose name begins with an underscore, which is a place for notes to yourself. Every setting shown has its default value, "
+                    "or for the required settings a typical value; where a setting shows another value, the comment above it says so. Delete any "
+                    "setting you do not want to change, except the required ones.\n\n"
+                    "Run `cfdSolver --check-config <file>` to check a file without running it, and `cfdSolver --explain <word>` for the full "
+                    "documentation of any setting.", 100, comment);
 }
 
 } // namespace
@@ -258,21 +310,24 @@ std::string renderSearch(const std::string& word) {
     return text + "\nRun `cfdSolver --list-settings` to see them all.\n";
 }
 
-std::string renderExampleConfig() {
+std::string renderExampleConfig(ExampleFor machine) {
     std::ostringstream out;
-    out << "// An example configuration for cfdSolver, with every setting written out.\n"
-        << "//\n"
-        << "// Lines that begin with // are comments, and the program ignores them. So does any entry whose name begins with\n"
-        << "// an underscore, which is a place for notes to yourself. Every setting shown has its default value, or for the\n"
-        << "// required settings a typical value. Delete any setting you do not want to change, except the required ones.\n"
-        << "// Run `cfdSolver --check-config <file>` to check a file without running it, and\n"
-        << "// `cfdSolver --explain <word>` for the full documentation of any setting.\n"
-        << "{";
+    out << exampleHeader(machine) << "{";
     Node root = buildTree();
     std::ostringstream body;
-    printNode(root, 0, body);
+    printNode(root, 0, machine, body);
     out << body.str() << "}\n";
     return out.str();
+}
+
+std::string exampleFileName(ExampleFor machine) {
+    return machine == ExampleFor::OneGpu ? "default_config_one_gpu_machine.json" : "default_config_two_gpu_machine.json";
+}
+
+std::optional<ExampleFor> exampleForWord(const std::string& word) {
+    if (word == "one-gpu") return ExampleFor::OneGpu;
+    if (word == "two-gpus") return ExampleFor::TwoGpus;
+    return std::nullopt;
 }
 
 std::string renderReferenceMarkdown() {
@@ -287,7 +342,8 @@ std::string renderReferenceMarkdown() {
         << "- A misspelt name, a value of the wrong type or outside its range, or a missing required setting stops the program\n"
         << "  before it starts, with every problem listed together.\n"
         << "- `cfdSolver --check-config <file>` checks a file without running it. `cfdSolver --explain <word>` prints the\n"
-        << "  documentation of every setting that mentions the word. `cfdSolver --example-config` prints a complete example file.\n\n"
+        << "  documentation of every setting that mentions the word. `cfdSolver --example-config one-gpu` and `cfdSolver --example-config two-gpus`\n"
+        << "  print a complete default configuration for a computer with one GPU and for one with two.\n\n"
         << "## Contents\n\n";
     for (const SectionInfo& section : allSections())
         out << "- [" << section.title << "](#section-" << section.path << ") (`" << section.path << "`)\n";

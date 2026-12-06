@@ -71,6 +71,11 @@ inline fs::path fortranExecutable() {
     return fortranProjectFolder() / "cmake-build-debug" / "CFDSolver";
 }
 
+/// @return The one command that builds Alex's Fortran program where the golden test looks for it, which can be run from any computer that has the project.
+inline std::string fortranBuildCommand() {
+    return "cmake --build <your build folder> --target fortran_reference";
+}
+
 /// @return The Conv.dat of the Fortran project, which every Conv.dat that the golden test renders starts from.
 inline fs::path fortranBaseConvDat() {
     return fortranProjectFolder() / "Conv.dat";

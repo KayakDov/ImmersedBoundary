@@ -26,12 +26,14 @@ This runs a tiny case on GPU 0 and writes its files into `basicTestOutput`.
 
 ## 2. Run your experiment
 
-An experiment is one JSON file that gives every setting. Start from a copy of `example_config.json`, which is complete and has a
-comment on every line, and change the values you want:
+An experiment is one JSON file that gives every setting. Start from a copy of the default file for your computer, which is complete
+and has a comment on every line, and change the values you want. A computer with one GPU starts from
+`default_config_one_gpu_machine.json`, a computer with two GPUs from `default_config_two_gpu_machine.json`. Both are in
+`src/cfdSolver/exampleConfigs`, and they differ only in which GPU holds which field:
 
 ```sh
 mkdir -p ~/cfd_runs/first && cd ~/cfd_runs/first
-cp /path/to/src/cfdSolver/example_config.json my_run.json
+cp /path/to/src/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json my_run.json   # or ..._one_gpu_machine.json
 # edit my_run.json
 cfdSolver --check-config my_run.json
 cfdSolver --measure-speed my_run.json
@@ -41,8 +43,8 @@ cfdSolver my_run.json
 `--check-config` runs nothing. It lists every mistake in the file at once, or else prints each setting with its value and ends with
 what the run will need: the memory of each GPU beside what that GPU has free, the computer's memory, and the disk space, with every
 file and its size. `--measure-speed` takes a few steps of the run on this computer, times them and says how long the whole run will
-take; it writes nothing. A run writes its files into the folder named by `output.output_directory` (the example uses `./output`), so give each experiment a
-folder of its own. `example_config.json` is a 100 x 100 x 100 case with every field on GPU 0; on a laptop GPU it takes about a
+take; it writes nothing. A run writes its files into the folder named by `output.output_directory` (the default files use `./output`), so give each experiment a
+folder of its own. The default files describe a 100 x 100 x 100 case; with the one-GPU file on a laptop GPU it takes about a
 minute.
 
 **Finding the setting you want:**
@@ -55,7 +57,8 @@ cfdSolver --list-settings          # every setting with a one-line summary
 
 The same documentation is in files, all in `src/cfdSolver` beside this README: `CONFIG_REFERENCE.md` describes every setting (what it
 does, what values it takes, its default, and the Fortran variable it replaces), `CONFIG_GUIDE.md` says where each line of the
-original's Conv.dat went, and `example_config.json` shows every setting with its default.
+original's Conv.dat went, and the two default files in `exampleConfigs` show every setting with its default (`cfdSolver --example-config one-gpu`
+and `cfdSolver --example-config two-gpus` print them).
 
 The settings you will change most:
 
@@ -78,9 +81,8 @@ The settings you will change most:
 | Which GPU solves which field | The six `gpu.<field>.gpu_index_that_holds_and_solves_this_field` settings: see **Using two GPUs** below |
 | Whether GPUs read each other's memory or copy it | `gpu.how_gpus_share_fields` (the default, "automatic", reads directly where the machine allows it and copies where it does not; this machine's two GPUs cannot read each other, so it copies) |
 
-**Using two GPUs.** One GPU: leave every field on GPU 0, as `example_config.json` has it. Two GPUs: set the six numbers in the `gpu` section of your
-file to the ones in this block (the other `gpu` settings stay as they are). On this machine GPU 0 is the RTX 4080 SUPER and
-GPU 1 the RTX 4070 Ti SUPER, both 16 GiB.
+**Using two GPUs.** The default placement is the one that measured fastest on this machine's two GPUs (GPU 0 is the RTX 4080 SUPER and
+GPU 1 the RTX 4070 Ti SUPER, both 16 GiB), so `default_config_two_gpu_machine.json`, and a file that leaves the GPU settings out, use it:
 
 ```json
 {
@@ -95,27 +97,24 @@ GPU 1 the RTX 4070 Ti SUPER, both 16 GiB.
 }
 ```
 
-Each GPU then solves two fields by the Thomas algorithm and one by eigendecomposition, and the GPUs need equal memory. Measured here, in
-double precision (each placement was timed once):
+A computer with one GPU must have every field on GPU 0, as `default_config_one_gpu_machine.json` has it. A GPU number that the machine does
+not have stops the run before it starts, with a message that names it; `nvidia-smi -L` lists the GPUs. In the placement above each GPU solves two fields by the
+Thomas algorithm and one by eigendecomposition, and the GPUs need equal memory. Measured here, in double precision (each placement was timed once):
 
 | Placement | 448 x 448 x 448, seconds per step |
 |---|---|
-| The block above | 2.90 |
-| The program's default (temperature, velocity_x, pressure on GPU 0; the rest on GPU 1) | 3.20 |
+| The block above, which is the default | 2.90 |
+| The default of earlier versions (temperature, velocity_x, pressure on GPU 0; the rest on GPU 1) | 3.20 |
 | Everything on GPU 0 | 3.47 |
 | temperature, velocity_y, electric_potential on one GPU and the other three on the other (either way round): avoid | about 4.1 |
 
-| Largest cube that fits two 16 GiB GPUs, by `--check-config` (a size it calls tight is left out) | The block above | The default |
-|---|---|---|
-| Double precision | 544 | 512 |
-| Single precision | 704 | 672 |
-
-At 512 x 512 x 512 in double precision the block above needs 11.1 GiB on each GPU and the default 12.1 and 11.1. CUDA keeps a few hundred
-MiB beyond what `--check-config` counts, so leave room; a single-precision grid above about 642 also needs
-`restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint` set to false, because a record of Conv.ddd is limited to 2 GiB. Split only a grid that does not fit one GPU or that is large: at 100 x 100 x 100 the split took 1.07 to 1.10 times as long as one GPU.
-To time the twelve placements that give each GPU one eigendecomposition and two Thomas fields on your own grid, run `bash Tests/cfdSolver/gpu_placement_trial.sh 448` from the
-project folder (the number is the grid length); `cfdSolver --measure-speed my_run.json` times any one file. A GPU number that the machine
-does not have stops the run before it starts, with a message that names it; `nvidia-smi -L` lists the GPUs.
+The largest cube that fits two 16 GiB GPUs, by `--check-config` (a size it calls tight is left out), is 544 in double precision and 704 in
+single; the default of earlier versions managed 512 and 672. At 512 x 512 x 512 in double precision the default needs 11.1 GiB on each GPU (the earlier
+one 12.1 and 11.1). CUDA keeps a few hundred MiB beyond what `--check-config` counts, so leave room; a single-precision grid above about 642 also needs
+`restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint` set to false, because a record of Conv.ddd is limited to 2 GiB. Split only a grid that
+does not fit one GPU or that is large: at 100 x 100 x 100 the split took 1.07 to 1.10 times as long as one GPU. To time the twelve placements that give each GPU one
+eigendecomposition and two Thomas fields on your own grid, run `bash Tests/cfdSolver/gpu_placement_trial.sh 448` from the project folder (the number is the grid
+length); `cfdSolver --measure-speed my_run.json` times any one file.
 
 **Writing the JSON**, for someone used to Fortran:
 
@@ -184,10 +183,10 @@ steps and at the end; Ctrl-C writes none, so continue from the last one written.
 |---|---|
 | `cfdSolver: command not found` | Do the `export` line of section 1 again, or type the full path of `build/cfdSolver`. |
 | `... is not a setting the program knows. Did you mean ...?` | A misspelt name. `cfdSolver --list-settings` has them all. |
-| `... is required but missing from the config file` | The file lacks a setting. Copy it from `example_config.json`. |
+| `... is required but missing from the config file` | The file lacks a setting. Copy it from the default file for your computer (section 2). |
 | `Malformed JSON ... line 14` | A missing comma, a comma before a closing brace, a `D` exponent or a number like `1000.`: look at that line and the one above. |
-| `The configuration puts fields on GPU 1 (...), and this computer has 1 GPU, numbered 0.` | The file puts those fields on a GPU the machine does not have. Set `gpu_index_that_holds_and_solves_this_field` of each field it names to a GPU the machine has, such as 0. |
-| `Simulation error: ...` with the word memory | The grid does not fit the GPU. Use the two-GPU block of section 2, `numerics.floating_point_precision` "single", or a smaller grid. `--check-config` says beforehand how much each GPU needs. |
+| `The configuration puts fields on GPU 1 (...), and this computer has 1 GPU, numbered 0.` | The file puts those fields on a GPU the machine does not have, as the two-GPU default does on a computer with one GPU. Start from `default_config_one_gpu_machine.json`, or set `gpu_index_that_holds_and_solves_this_field` of each field the message names to a GPU the machine has, such as 0. |
+| `Simulation error: ...` with the word memory | The grid does not fit the GPU. Use the two-GPU placement of section 2, `numerics.floating_point_precision` "single", or a smaller grid. `--check-config` says beforehand how much each GPU needs. |
 | `restart: ... was written for a 8x8x8 grid, but this run's grid is ...` | Use the grid of the file, or set `restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs` to true. |
 | A run ends after very few steps | The residuals fell below the stopping value, as usual when resuming from a settled flow. Set `numerics.stop_early_when_largest_residual_is_below` to 0. |
 | Nothing is printed for a long time | On a large grid 1000 steps take minutes; `--measure-speed` says how many. `tail -f Conv.out` and `nvidia-smi` show that it is alive. |

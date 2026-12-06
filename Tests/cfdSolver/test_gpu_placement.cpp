@@ -3,10 +3,10 @@
  * @brief GoogleTest verification of the placement of the six fields over two GPUs that the documentation recommends.
  *
  * The recommendation rests on a measurement on one machine (see README_Alex_CFD_ENGINE.md), which no test can repeat. What these tests hold
- * to is everything the program itself can say about it: that the placement gives each GPU two of the four fields solved with the Thomas
- * algorithm and one of the two solved by eigendecomposition, that the memory estimate puts less on the fullest GPU than the default split does,
- * that it asks for fewer copies of the other GPU's fields, and that the placement the README shows in its block of JSON is the one that the
- * recommendation names.
+ * to is everything the program itself can say about it: that the program's default placement is the recommended one, that it gives each GPU
+ * two of the four fields solved with the Thomas algorithm and one of the two solved by eigendecomposition, that the memory estimate puts less
+ * on the fullest GPU than the split that was the default before does, that it asks for fewer copies of the other GPU's fields, and that the
+ * placement the README shows in its block of JSON is the one that the recommendation names.
  */
 #include <gtest/gtest.h>
 
@@ -48,8 +48,8 @@ FieldGpuConfig& gpuSettingsOf(SimulationConfig& config, const std::string& field
     return config.gpuPotential;
 }
 
-/// @return A run on a grid of 64 intervals each way whose fields are placed as the program places them when the file says nothing, and whose GPUs copy what they read from each other.
-SimulationConfig defaultPlacement() {
+/// @return A run on a grid of 64 intervals each way, whose fields are placed as the program places them when the file says nothing, and whose GPUs copy what they read from each other.
+SimulationConfig programsDefault() {
     SimulationConfig config;
     config.gridIntervals = XYZ<int>(64, 64, 64);
     config.aspectRatio = 1.0;
@@ -61,13 +61,19 @@ SimulationConfig defaultPlacement() {
     return config;
 }
 
-/// @return The same run, with the default algorithms, whose fields are placed as the README recommends.
-SimulationConfig recommendedPlacement() {
-    SimulationConfig config = defaultPlacement();
-    for (const std::string& field : kFields) gpuSettingsOf(config, field).device = recommendedOnGpuZero(field) ? 0 : 1;
+/// @return The same run with the split that was the program's default before the recommended placement replaced it: temperature, x velocity and pressure on GPU 0, the rest on GPU 1.
+SimulationConfig previousSplit() {
+    SimulationConfig config = programsDefault();
+    for (const std::string& field : kFields) gpuSettingsOf(config, field).device = (field == "temperature" || field == "velocity_x" || field == "pressure") ? 0 : 1;
     return config;
 }
 
+/// @return The same run with the fields placed as the README recommends, each by name, whatever the program's default is.
+SimulationConfig recommendedPlacement() {
+    SimulationConfig config = programsDefault();
+    for (const std::string& field : kFields) gpuSettingsOf(config, field).device = recommendedOnGpuZero(field) ? 0 : 1;
+    return config;
+}
 
 /// @return The most memory, copies of the other GPU's fields included, that the estimate puts on one GPU.
 uint64_t fullestGpu(const SimulationConfig& config) {
@@ -124,17 +130,24 @@ TEST(GpuPlacementTest, EachGpuOfTheRecommendedPlacementSolvesTwoFieldsByThomasAn
     EXPECT_EQ(eigendecompositionFields[1], 1);
 }
 
-/// The estimate puts less on the fullest GPU than the default split does, so a larger grid fits.
-TEST(GpuPlacementTest, TheRecommendedPlacementLeavesTheFullestGpuWithLessMemoryThanTheDefaultSplit) {
-    EXPECT_LT(fullestGpu(recommendedPlacement()), fullestGpu(defaultPlacement()));
+/// A file that says nothing about the placement gets the one that measured fastest, so Alex needs to do nothing on a machine with two GPUs.
+TEST(GpuPlacementTest, TheProgramsDefaultPlacementIsTheRecommendedOne) {
+    SimulationConfig config;
+    for (const std::string& field : kFields)
+        EXPECT_EQ(gpuSettingsOf(config, field).device, recommendedOnGpuZero(field) ? 0 : 1) << field;
 }
 
-/// The placement asks each GPU for fewer copies of the other GPU's fields than the default split does, when the GPUs have to copy.
-TEST(GpuPlacementTest, TheRecommendedPlacementNeedsLessMemoryForCopiesThanTheDefaultSplit) {
-    EXPECT_LT(copiesOnAllGpus(recommendedPlacement()), copiesOnAllGpus(defaultPlacement()));
+/// The estimate puts less on the fullest GPU than the previous split did, so a larger grid fits.
+TEST(GpuPlacementTest, TheRecommendedPlacementLeavesTheFullestGpuWithLessMemoryThanThePreviousSplit) {
+    EXPECT_LT(fullestGpu(recommendedPlacement()), fullestGpu(previousSplit()));
 }
 
-/// With the copies counted, the two GPUs of the recommended placement hold the same memory, where the default split leaves one GPU with an array more.
+/// The placement asks the GPUs for fewer copies of each other's fields than the previous split did, when the GPUs have to copy.
+TEST(GpuPlacementTest, TheRecommendedPlacementNeedsLessMemoryForCopiesThanThePreviousSplit) {
+    EXPECT_LT(copiesOnAllGpus(recommendedPlacement()), copiesOnAllGpus(previousSplit()));
+}
+
+/// With the copies counted, the two GPUs of the recommended placement hold the same memory, where the previous split left one GPU with an array more.
 TEST(GpuPlacementTest, TheRecommendedPlacementLeavesTheTwoGpusWithTheSameMemory) {
     const auto differenceBetweenTheGpus = [](const SimulationConfig& config) {
         const std::vector<resource_estimate::GpuUse> gpus = resource_estimate::estimate(config).gpus;
@@ -144,7 +157,7 @@ TEST(GpuPlacementTest, TheRecommendedPlacementLeavesTheTwoGpusWithTheSameMemory)
     };
     const uint64_t oneArray = 64ull * 64ull * 64ull * sizeof(double);
     EXPECT_LT(differenceBetweenTheGpus(recommendedPlacement()), oneArray / 4);
-    EXPECT_GT(differenceBetweenTheGpus(defaultPlacement()), oneArray / 2);
+    EXPECT_GT(differenceBetweenTheGpus(previousSplit()), oneArray / 2);
 }
 
 /// The block of JSON in the README is the placement that the tests above check, not an older one.

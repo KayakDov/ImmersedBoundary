@@ -341,9 +341,9 @@ TEST(FieldSharingEstimateTest, TheDefaultSplitNeedsACopyOfEachFieldTheOtherGpuHo
     ASSERT_EQ(estimate.gpus.size(), 2u);
     const StaggeredGrid grid(config);
     const uint64_t vx = cellsOf(grid.velocity(0)), vy = cellsOf(grid.velocity(1)), vz = cellsOf(grid.velocity(2));
-    const uint64_t centred = cellsOf(grid.cellCentred()), potential = cellsOf(grid.potential());
-    EXPECT_EQ(estimate.gpus[0].copyBytes, (vy + vz + potential) * sizeof(double)) << "GPU 0 reads the y and z velocity and the potential";
-    EXPECT_EQ(estimate.gpus[1].copyBytes, (vx + 2 * centred) * sizeof(double)) << "GPU 1 reads the x velocity, the pressure and the temperature";
+    const uint64_t centred = cellsOf(grid.cellCentred());
+    EXPECT_EQ(estimate.gpus[0].copyBytes, (vy + 2 * centred) * sizeof(double)) << "GPU 0 reads the y velocity, the pressure and the temperature";
+    EXPECT_EQ(estimate.gpus[1].copyBytes, (vx + vz) * sizeof(double)) << "GPU 1 reads the x and z velocity";
 }
 
 /// Everything on one GPU needs no copies, whatever the setting.

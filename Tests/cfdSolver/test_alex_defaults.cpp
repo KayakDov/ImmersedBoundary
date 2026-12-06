@@ -308,18 +308,18 @@ std::vector<Row> theOriginalsBehaviour() {
         {"output.append_to_an_existing_conv_out_instead_of_replacing_it", Kind::DecidedBySource, constant(false),
          main + ":26 opens Conv.out with status='unknown' and no position='append', so each run replaces it; :43 to :45 open Serie.dat, History.dat and Cpu.dat for appending", {}, {}},
 
-        {"gpu.temperature.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
+        {"gpu.temperature.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
         {"gpu.temperature.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":46 `Call EVD_Thomas (TmpNew`", {}, {}},
         {"gpu.velocity_x.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
         {"gpu.velocity_x.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":106 `Call EVD_Thomas (VMxNew`", {}, {}},
         {"gpu.velocity_y.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
         {"gpu.velocity_y.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":115 `Call EVD_Thomas (VMyNew`", {}, {}},
-        {"gpu.velocity_z.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
+        {"gpu.velocity_z.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
         {"gpu.velocity_z.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":124 `Call EVD_Thomas (VMzNew`", {}, {}},
         {"gpu.how_gpus_share_fields", Kind::NothingLikeItThere, constant("automatic"), "the original ran on the CPU", {}, {}},
-        {"gpu.pressure.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
+        {"gpu.pressure.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
         {"gpu.pressure.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(false), step + ":157 `Call EVDmethod (Dprs`, with the EVD_Thomas call at :150 a comment", {}, {}},
-        {"gpu.electric_potential.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
+        {"gpu.electric_potential.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
         {"gpu.electric_potential.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(false),
          "EM_forcing.f90:30 `Call EVDmethod (Potential`, with the EVD_Thomas call at :36 a comment", {}, {}},
     };
@@ -342,6 +342,33 @@ std::string wholeFile(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return "COULD NOT OPEN " + path;
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+/// @return The path of the default configuration for `machine`, which ships in the folder exampleConfigs of cfdSolver's source folder.
+std::string shippedExampleFilePath(config_schema::ExampleFor machine) { return shippedFilePath("exampleConfigs/" + config_schema::exampleFileName(machine)); }
+
+/// @return The two kinds of computer that a default configuration is written for.
+std::vector<config_schema::ExampleFor> bothMachines() { return {config_schema::ExampleFor::OneGpu, config_schema::ExampleFor::TwoGpus}; }
+
+/// Checks that the default configuration for `machine` holds, for every setting that Conv.dat holds, the number that the original's Conv.dat holds.
+void expectTheFileShowsTheValuesOfTheConvDat(config_schema::ExampleFor machine) {
+    const std::string fileName = config_schema::exampleFileName(machine);
+    const std::string text = wholeFile(shippedExampleFilePath(machine));
+    ASSERT_NE(text.rfind("COULD NOT OPEN", 0), 0u) << text;
+    const config_schema::LoadedConfig example = config_schema::loadConfig(text, fileName);
+    const ConvDat conv(kOriginalConvDat);
+    int compared = 0;
+    for (const Row& row : theOriginalsBehaviour()) {
+        if (row.convDatVariables.empty()) continue;
+        const Setting* setting = settingAt(row.path);
+        ASSERT_NE(setting, nullptr) << row.path;
+        const json shown = setting->valueOf(example.config);
+        const json expected = row.shownByExample ? row.shownByExample(conv) : row.value(conv);
+        EXPECT_EQ(shown, expected) << row.path << " in " << fileName << " is not what the original's Conv.dat holds: " << row.source;
+        EXPECT_TRUE(example.settingsGivenByFile.count(row.path)) << row.path << " is missing from " << fileName;
+        ++compared;
+    }
+    EXPECT_GE(compared, 25);
 }
 
 } // namespace
@@ -431,39 +458,26 @@ TEST(AlexDefaultsTest, ASettingThatTheOriginalHasNothingLikeSaysSoInItsDocumenta
 }
 
 /**
- * The example file is what Alex copies and edits, so each number in it is the number of the Conv.dat he has been running with,
- * for every setting that Conv.dat holds. The one place where the file shows more than the original would use is the list of Fourier
- * frequencies: it gives both Omega lines of the Conv.dat, although the N_Fourier of 1 makes the original read only the first; the
- * file says so beside the list.
+ * The default configurations are what Alex copies and edits, so each number in them is the number of the Conv.dat he has been running with,
+ * for every setting that Conv.dat holds, whether his computer has one GPU or two. The one place where a file shows more than the original
+ * would use is the list of Fourier frequencies: it gives both Omega lines of the Conv.dat, although the N_Fourier of 1 makes the original
+ * read only the first; the file says so beside the list.
  */
-TEST(AlexDefaultsTest, TheExampleFileShowsTheValuesOfTheConvDatTheOriginalShips) {
-    const std::string text = wholeFile(shippedFilePath("example_config.json"));
-    ASSERT_NE(text.rfind("COULD NOT OPEN", 0), 0u) << text;
-    const config_schema::LoadedConfig example = config_schema::loadConfig(text, "example_config.json");
-    const ConvDat conv(kOriginalConvDat);
-    int compared = 0;
-    for (const Row& row : theOriginalsBehaviour()) {
-        if (row.convDatVariables.empty()) continue;
-        const Setting* setting = settingAt(row.path);
-        ASSERT_NE(setting, nullptr) << row.path;
-        const json shown = setting->valueOf(example.config);
-        const json expected = row.shownByExample ? row.shownByExample(conv) : row.value(conv);
-        EXPECT_EQ(shown, expected) << row.path << " in example_config.json is not what the original's Conv.dat holds: " << row.source;
-        EXPECT_TRUE(example.settingsGivenByFile.count(row.path)) << row.path << " is missing from example_config.json";
-        ++compared;
-    }
-    EXPECT_GE(compared, 25);
+TEST(AlexDefaultsTest, TheDefaultConfigFilesShowTheValuesOfTheConvDatTheOriginalShips) {
+    for (config_schema::ExampleFor machine : bothMachines()) expectTheFileShowsTheValuesOfTheConvDat(machine);
 }
 
 /**
  * exampleConfigs/basicTest.json is the file the README sends Alex to for a first trial. Like every file that ships, it gives every setting,
- * and it differs from example_config.json only in the numbers that make the case tiny and put its files in a folder of their own.
+ * and it differs from the default configuration for one GPU, which every computer can run, only in the numbers that make the case tiny and
+ * put its files in a folder of their own.
  */
 TEST(AlexDefaultsTest, TheBasicTestFileGivesEverySettingAndOnlyShrinksTheCase) {
     const std::string text = wholeFile(shippedFilePath("exampleConfigs/basicTest.json"));
     ASSERT_NE(text.rfind("COULD NOT OPEN", 0), 0u) << text;
     const config_schema::LoadedConfig basic = config_schema::loadConfig(text, "exampleConfigs/basicTest.json");
-    const config_schema::LoadedConfig example = config_schema::loadConfig(wholeFile(shippedFilePath("example_config.json")), "example_config.json");
+    const std::string oneGpuFile = config_schema::exampleFileName(config_schema::ExampleFor::OneGpu);
+    const config_schema::LoadedConfig example = config_schema::loadConfig(wholeFile(shippedExampleFilePath(config_schema::ExampleFor::OneGpu)), oneGpuFile);
     std::set<std::string> everySetting;
     for (const Setting& setting : config_schema::allSettings()) everySetting.insert(setting.path());
     EXPECT_EQ(basic.settingsGivenByFile, everySetting) << "basicTest.json must give every setting";

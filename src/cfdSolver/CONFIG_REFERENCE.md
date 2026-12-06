@@ -10,7 +10,8 @@ variable of Alex's Fortran program that the setting replaces.
 - A misspelt name, a value of the wrong type or outside its range, or a missing required setting stops the program
   before it starts, with every problem listed together.
 - `cfdSolver --check-config <file>` checks a file without running it. `cfdSolver --explain <word>` prints the
-  documentation of every setting that mentions the word. `cfdSolver --example-config` prints a complete example file.
+  documentation of every setting that mentions the word. `cfdSolver --example-config one-gpu` and `cfdSolver --example-config two-gpus`
+  print a complete default configuration for a computer with one GPU and for one with two.
 
 ## Contents
 
@@ -473,7 +474,7 @@ The electromagnetic force comes from an electric potential, which is solved at e
   - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
   - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
 
-Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_x sets both walls of the axis.
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example files show. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_x sets both walls of the axis.
 
 ### `electric_potential.boundary_x2`
 
@@ -487,7 +488,7 @@ Each wall has its own setting, so the two walls of an axis may differ. The origi
   - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
   - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
 
-Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_x sets both walls of the axis.
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example files show. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_x sets both walls of the axis.
 
 ### `electric_potential.boundary_y1`
 
@@ -501,7 +502,7 @@ Each wall has its own setting, so the two walls of an axis may differ. The origi
   - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
   - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
 
-Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_y sets both walls of the axis.
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example files show. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_y sets both walls of the axis.
 
 ### `electric_potential.boundary_y2`
 
@@ -515,7 +516,7 @@ Each wall has its own setting, so the two walls of an axis may differ. The origi
   - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
   - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
 
-Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_y sets both walls of the axis.
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example files show. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_y sets both walls of the axis.
 
 ### `electric_potential.boundary_z1`
 
@@ -529,7 +530,7 @@ Each wall has its own setting, so the two walls of an axis may differ. The origi
   - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
   - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
 
-Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_z sets both walls of the axis.
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example files show. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_z sets both walls of the axis.
 
 ### `electric_potential.boundary_z2`
 
@@ -543,7 +544,7 @@ Each wall has its own setting, so the two walls of an axis may differ. The origi
   - "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
   - "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
 
-Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example file shows. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_z sets both walls of the axis.
+Each wall has its own setting, so the two walls of an axis may differ. The original has one setting per axis, so a file whose two walls differ on an axis has no counterpart in the original to compare with. In Conv.dat the value is 0 for dirichlet and 1 for neumann. Physically a neumann wall is electrically insulating and a dirichlet wall is perfectly conducting. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1), which is what the example files show. The setting has no default, because the original reads it from Conv.dat and a wrong guess would solve a different problem. A file that still gives boundary_z sets both walls of the axis.
 
 <a id="section-mesh"></a>
 ## Mesh spacing (`mesh`)
@@ -1111,7 +1112,9 @@ Serie.dat and History.dat are always appended to, as in the original, so that th
 
 Which GPU holds and solves each field, and how. The sections inside it name the fields.
 
-On one GPU, set every field's gpu_index_that_holds_and_solves_this_field to 0. On two GPUs, the placement measured fastest (2.90 s per step at 448 x 448 x 448 in double precision, against 3.20 s for the default split and 3.47 s on one GPU) and the one that needs the least memory is: GPU 0 holds velocity_x, velocity_z and electric_potential; GPU 1 holds temperature, velocity_y and pressure. Each GPU then solves two fields by the Thomas algorithm and one by eigendecomposition, and the two GPUs need the same memory. The split {temperature, velocity_y, electric_potential} against {velocity_x, velocity_z, pressure}, in either order, measured about 4.1 s: avoid it. Measured on one machine, one run of each placement: `bash Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on yours, and `cfdSolver --measure-speed` times any one. A run that fits on one GPU is faster on one GPU at small grids (the split took 1.07 to 1.10 times as long at 100 x 100 x 100): split only a large grid or one that does not fit.
+A file that says nothing about this section gets the placement measured fastest on two GPUs, and so needs two GPUs: GPU 0 holds velocity_x, velocity_z and electric_potential, and GPU 1 holds temperature, velocity_y and pressure. Each GPU then solves two fields by the Thomas algorithm and one by eigendecomposition, and the two GPUs need the same memory. default_config_two_gpu_machine.json writes that placement out. On a computer with one GPU every field goes on GPU 0, which default_config_one_gpu_machine.json does.
+
+Measured at 448 x 448 x 448 in double precision on one machine, one run of each placement: 2.90 s per step for that placement, 3.20 s for the split the program used before (temperature, velocity_x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one GPU. The split {temperature, velocity_y, electric_potential} against {velocity_x, velocity_z, pressure}, in either order, measured about 4.1 s: avoid it. `bash Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on yours, and `cfdSolver --measure-speed` times any one. A run that fits on one GPU is faster on one GPU at small grids (the split took 1.07 to 1.10 times as long at 100 x 100 x 100): split only a large grid or one that does not fit.
 
 ### `gpu.how_gpus_share_fields`
 
@@ -1127,7 +1130,7 @@ On one GPU, set every field's gpu_index_that_holds_and_solves_this_field to 0. O
 
 Only a run that places fields on more than one GPU is affected. Some GPUs cannot read each other's memory: GeForce cards often cannot, and some motherboards' chipsets do not allow it. `nvidia-smi topo -p2p r` shows OK between two GPUs that can and something else, such as CNS (chipset not supported), between two that cannot.
 
-With "copy" (and with "automatic" on a machine that cannot read directly) the solver copies each field a GPU needs into that GPU's own memory just before the GPU reads it, and drops the copy when the step no longer needs it. The numbers in the results are the same either way. The copies cost GPU memory, about three fields' worth on each GPU in the default split, and time, about nine copies through the computer's memory in each step; `--check-config` includes the memory in its estimate. The placement described under "GPU placement" needs less copy memory than the default. A run that fits on one GPU is usually faster there at small grids: see that section for what was measured.
+With "copy" (and with "automatic" on a machine that cannot read directly) the solver copies each field a GPU needs into that GPU's own memory just before the GPU reads it, and drops the copy when the step no longer needs it. The numbers in the results are the same either way. The copies cost GPU memory, about three fields' worth on GPU 0 and two on GPU 1 in the default placement, and time, about eight copies through the computer's memory in each step; `--check-config` includes the memory in its estimate. A run that fits on one GPU is usually faster there at small grids: see "GPU placement" for what was measured.
 
 <a id="section-gpu.temperature"></a>
 ## GPU: temperature (`gpu.temperature`)
@@ -1139,11 +1142,11 @@ Where the temperature is solved.
 **The GPU that stores the temperature and solves its equation, numbered as nvidia-smi numbers them.**
 
 - Type: whole number, at least 0
-- Default: `0`
+- Default: `1`
 - Earlier names, still accepted: `device`
 - Fortran: None. The original ran on the CPU.
 
-Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1. For two GPUs the faster and smaller placement is velocity_x, velocity_z and electric_potential on GPU 0 and temperature, velocity_y and pressure on GPU 1 (see "GPU placement"). A run that asks for a GPU the machine lacks stops with an error before it starts.
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a computer with one GPU every field must be on GPU 0, as in default_config_one_gpu_machine.json. The default puts the x velocity, z velocity and electric potential on GPU 0 and the temperature, y velocity and pressure on GPU 1, which measured fastest on two GPUs (see "GPU placement"). A run that asks for a GPU the computer lacks stops with an error before it starts.
 
 ### `gpu.temperature.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
 
@@ -1172,7 +1175,7 @@ Where the x component of the velocity is solved.
 - Earlier names, still accepted: `device`
 - Fortran: None. The original ran on the CPU.
 
-Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1. For two GPUs the faster and smaller placement is velocity_x, velocity_z and electric_potential on GPU 0 and temperature, velocity_y and pressure on GPU 1 (see "GPU placement"). A run that asks for a GPU the machine lacks stops with an error before it starts.
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a computer with one GPU every field must be on GPU 0, as in default_config_one_gpu_machine.json. The default puts the x velocity, z velocity and electric potential on GPU 0 and the temperature, y velocity and pressure on GPU 1, which measured fastest on two GPUs (see "GPU placement"). A run that asks for a GPU the computer lacks stops with an error before it starts.
 
 ### `gpu.velocity_x.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
 
@@ -1201,7 +1204,7 @@ Where the y component of the velocity is solved.
 - Earlier names, still accepted: `device`
 - Fortran: None. The original ran on the CPU.
 
-Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1. For two GPUs the faster and smaller placement is velocity_x, velocity_z and electric_potential on GPU 0 and temperature, velocity_y and pressure on GPU 1 (see "GPU placement"). A run that asks for a GPU the machine lacks stops with an error before it starts.
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a computer with one GPU every field must be on GPU 0, as in default_config_one_gpu_machine.json. The default puts the x velocity, z velocity and electric potential on GPU 0 and the temperature, y velocity and pressure on GPU 1, which measured fastest on two GPUs (see "GPU placement"). A run that asks for a GPU the computer lacks stops with an error before it starts.
 
 ### `gpu.velocity_y.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
 
@@ -1226,11 +1229,11 @@ Where the z component of the velocity is solved.
 **The GPU that stores the z velocity and solves its equation, numbered as nvidia-smi numbers them.**
 
 - Type: whole number, at least 0
-- Default: `1`
+- Default: `0`
 - Earlier names, still accepted: `device`
 - Fortran: None. The original ran on the CPU.
 
-Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1. For two GPUs the faster and smaller placement is velocity_x, velocity_z and electric_potential on GPU 0 and temperature, velocity_y and pressure on GPU 1 (see "GPU placement"). A run that asks for a GPU the machine lacks stops with an error before it starts.
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a computer with one GPU every field must be on GPU 0, as in default_config_one_gpu_machine.json. The default puts the x velocity, z velocity and electric potential on GPU 0 and the temperature, y velocity and pressure on GPU 1, which measured fastest on two GPUs (see "GPU placement"). A run that asks for a GPU the computer lacks stops with an error before it starts.
 
 ### `gpu.velocity_z.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
 
@@ -1255,11 +1258,11 @@ Where the pressure correction is solved.
 **The GPU that stores the pressure and solves its equation, numbered as nvidia-smi numbers them.**
 
 - Type: whole number, at least 0
-- Default: `0`
+- Default: `1`
 - Earlier names, still accepted: `device`
 - Fortran: None. The original ran on the CPU.
 
-Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1. For two GPUs the faster and smaller placement is velocity_x, velocity_z and electric_potential on GPU 0 and temperature, velocity_y and pressure on GPU 1 (see "GPU placement"). A run that asks for a GPU the machine lacks stops with an error before it starts.
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a computer with one GPU every field must be on GPU 0, as in default_config_one_gpu_machine.json. The default puts the x velocity, z velocity and electric potential on GPU 0 and the temperature, y velocity and pressure on GPU 1, which measured fastest on two GPUs (see "GPU placement"). A run that asks for a GPU the computer lacks stops with an error before it starts.
 
 ### `gpu.pressure.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
 
@@ -1284,11 +1287,11 @@ Where the electric potential is solved.
 **The GPU that stores the electric potential and solves its equation, numbered as nvidia-smi numbers them.**
 
 - Type: whole number, at least 0
-- Default: `1`
+- Default: `0`
 - Earlier names, still accepted: `device`
 - Fortran: None. The original ran on the CPU.
 
-Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a machine with one GPU every field must be on GPU 0. The default puts the temperature, x velocity and pressure on GPU 0 and the y velocity, z velocity and electric potential on GPU 1. For two GPUs the faster and smaller placement is velocity_x, velocity_z and electric_potential on GPU 0 and temperature, velocity_y and pressure on GPU 1 (see "GPU placement"). A run that asks for a GPU the machine lacks stops with an error before it starts.
+Each field lives wholly on one GPU, and fields on different GPUs are solved at the same time. On a computer with one GPU every field must be on GPU 0, as in default_config_one_gpu_machine.json. The default puts the x velocity, z velocity and electric potential on GPU 0 and the temperature, y velocity and pressure on GPU 1, which measured fastest on two GPUs (see "GPU placement"). A run that asks for a GPU the computer lacks stops with an error before it starts.
 
 ### `gpu.electric_potential.use_thomas_algorithm_instead_of_eigendecomposition_along_y`
 

@@ -127,10 +127,12 @@ struct SimulationConfig {
     /// Omega(1) to Omega(N_Fourier). The Conv.dat the original ships with has N_Fourier = 1 and Omega1 = 1.17114, so it reads that one frequency (its Omega2 line, 3.32, is beyond N_Fourier and never read). May be empty.
     std::vector<double> fourierFrequencies{1.17114};
 
-    FieldGpuConfig gpuTemperature{0, true};
-    XYZ<FieldGpuConfig> gpuVelocity{FieldGpuConfig{0, true}, FieldGpuConfig{1, true}, FieldGpuConfig{1, true}}; ///< The three velocity components, each on its own GPU.
-    FieldGpuConfig gpuPressure{0, false};
-    FieldGpuConfig gpuPotential{1, false};
+    /// Where each field lives and how it is solved. The placement is the one measured fastest on two GPUs, and the one that gives them the same memory:
+    /// velocity_x, velocity_z and electric_potential on GPU 0; temperature, velocity_y and pressure on GPU 1. A run on one GPU puts every field on GPU 0.
+    FieldGpuConfig gpuTemperature{1, true};
+    XYZ<FieldGpuConfig> gpuVelocity{FieldGpuConfig{0, true}, FieldGpuConfig{1, true}, FieldGpuConfig{0, true}}; ///< The three velocity components.
+    FieldGpuConfig gpuPressure{1, false};
+    FieldGpuConfig gpuPotential{0, false};
     FieldSharing fieldSharing = FieldSharing::Automatic; ///< How a GPU gets at the fields that another GPU holds; matters only when the fields are on more than one GPU.
 
     double meshStretchingFactor = 10.0; ///< Strength of the tanh clustering towards the walls, on every axis that has no value of its own.

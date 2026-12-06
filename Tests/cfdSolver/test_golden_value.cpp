@@ -62,7 +62,7 @@ TEST_P(GoldenValueTest, MatchesFortranReference) {
     const auto& scenario = GetParam();
     ASSERT_TRUE(fs::is_regular_file(CFD_CPP_EXE)) << "Set CFD_CPP_EXE to the C++ executable";
     ASSERT_TRUE(fs::is_regular_file(fortranExecutable())) << "Alex's Fortran program is not built at " << fortranExecutable()
-        << ": build the project in '" << fortranProjectFolder().string() << "' into its folder cmake-build-debug";
+        << ". Build it with one command: " << fortranBuildCommand();
     ASSERT_TRUE(fs::is_regular_file(fortranBaseConvDat())) << "The Fortran project's Conv.dat is missing at " << fortranBaseConvDat();
     const auto root = uniqueRunDirectory(scenario.name);
     const auto cppDir = root / "cpp", fortranDir = root / "fortran";

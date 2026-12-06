@@ -29,6 +29,9 @@ namespace config_schema {
 /// @brief The kind of JSON value a setting holds.
 enum class ValueKind { WholeNumber, RealNumber, Switch, Text, RealNumberList, Choice };
 
+/// @brief The kind of computer an example file is written for.
+enum class ExampleFor { OneGpu, TwoGpus };
+
 /// @brief One legal value of a setting that picks from a list.
 struct ChoiceOption {
     std::string name;                        ///< The value as the documentation writes it.
@@ -64,8 +67,10 @@ struct Setting {
     std::string summary;                   ///< One line saying what it does.
     std::string details;                   ///< Paragraphs, separated by blank lines, with the full story.
     std::string cost;                      ///< What it costs in time or memory; empty when it costs nothing.
-    nlohmann::json exampleValue;           ///< What the example file shows; the default unless the setting is required or the example is chosen.
-    std::string exampleReason;             ///< Why the example shows a value other than the default; empty when it shows the default.
+    nlohmann::json exampleValue;           ///< What the example files show; the default unless the setting is required or the example is chosen.
+    std::string exampleReason;             ///< Why the example files show a value other than the default; empty when they show the default.
+    std::optional<nlohmann::json> exampleValueOnOneGpu; ///< What the example file for a computer with one GPU shows instead, where it differs from the file for two.
+    std::string exampleReasonOnOneGpu;     ///< Why the example file for one GPU shows a value other than the default; empty when exampleValueOnOneGpu is unset.
 
     /// @brief Stores a value the loader has already type-checked.
     std::function<void(SimulationConfig&, const nlohmann::json&)> assign;
@@ -75,6 +80,16 @@ struct Setting {
 
     /// @return The setting's dotted path, such as "numerics.time_step_size".
     std::string path() const { return section + "." + name; }
+
+    /// @return What the example file written for `machine` shows for this setting.
+    nlohmann::json exampleValueFor(ExampleFor machine) const {
+        return machine == ExampleFor::OneGpu && exampleValueOnOneGpu ? *exampleValueOnOneGpu : exampleValue;
+    }
+
+    /// @return Why the example file written for `machine` shows a value other than the default; empty when it shows the default.
+    std::string exampleReasonFor(ExampleFor machine) const {
+        return machine == ExampleFor::OneGpu && exampleValueOnOneGpu ? exampleReasonOnOneGpu : exampleReason;
+    }
 };
 
 /// @brief One section of the JSON file: a named group of settings, possibly holding subsections.
@@ -134,8 +149,24 @@ std::string renderSettingList();
 /// @return Every setting whose name, earlier name, Fortran variable or summary contains `word`, in full.
 std::string renderSearch(const std::string& word);
 
-/// @return An example file that sets every setting, commented line by line; the file loader reads it.
-std::string renderExampleConfig();
+/**
+ * @param machine The kind of computer the file is for.
+ * @return An example file that sets every setting, commented line by line, with the fields placed for `machine` and a title that says which computer it is for;
+ * the file loader reads it.
+ */
+std::string renderExampleConfig(ExampleFor machine);
+
+/**
+ * @param machine The kind of computer an example file is for.
+ * @return The name the file for that computer is shipped under, in the folder exampleConfigs.
+ */
+std::string exampleFileName(ExampleFor machine);
+
+/**
+ * @param word What a person typed after `--example-config`.
+ * @return The kind of computer it names, which is "one-gpu" or "two-gpus"; nothing if it names neither.
+ */
+std::optional<ExampleFor> exampleForWord(const std::string& word);
 
 /// @return The reference manual, in Markdown.
 std::string renderReferenceMarkdown();
