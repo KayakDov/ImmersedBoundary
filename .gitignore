@@ -54,3 +54,4 @@ perf_singlegpu.data
 
 # JetBrains IDE settings, personal to each machine
 .idea/
+build/
