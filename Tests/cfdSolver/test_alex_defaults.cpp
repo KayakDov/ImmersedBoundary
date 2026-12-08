@@ -21,6 +21,8 @@
  */
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -316,6 +318,7 @@ std::vector<Row> theOriginalsBehaviour() {
         {"gpu.velocity_y.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":115 `Call EVD_Thomas (VMyNew`", {}, {}},
         {"gpu.velocity_z.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
         {"gpu.velocity_z.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":124 `Call EVD_Thomas (VMzNew`", {}, {}},
+        {"program.what_to_do_with_this_file", Kind::NothingLikeItThere, constant("run"), "the original did one thing, which was to run the simulation", {}, {}},
         {"gpu.how_gpus_share_fields", Kind::NothingLikeItThere, constant("automatic"), "the original ran on the CPU", {}, {}},
         {"gpu.pressure.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
         {"gpu.pressure.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(false), step + ":157 `Call EVDmethod (Dprs`, with the EVD_Thomas call at :150 a comment", {}, {}},
@@ -473,30 +476,18 @@ TEST(AlexDefaultsTest, TheDefaultConfigFilesShowTheValuesOfTheConvDatTheOriginal
 }
 
 /**
- * exampleConfigs/basicTest.json is the file the README sends Alex to for a first trial. Like every file that ships, it gives every setting,
- * and it differs from the default configuration for one GPU, which every computer can run, only in the numbers that make the case tiny and
- * put its files in a folder of their own.
+ * The folder exampleConfigs holds files to start from, and no file that is a test. A trial of the program is a GoogleTest, which takes a default file and changes
+ * the values that make the case tiny (test_default_run.cu); a file of its own in this folder would be a second thing to keep in step with the first, and would
+ * send Alex to run a test by hand.
  */
-TEST(AlexDefaultsTest, TheBasicTestFileGivesEverySettingAndOnlyShrinksTheCase) {
-    const std::string text = wholeFile(shippedFilePath("exampleConfigs/basicTest.json"));
-    ASSERT_NE(text.rfind("COULD NOT OPEN", 0), 0u) << text;
-    const config_schema::LoadedConfig basic = config_schema::loadConfig(text, "exampleConfigs/basicTest.json");
-    const std::string oneGpuFile = config_schema::exampleFileName(config_schema::ExampleFor::OneGpu);
-    const config_schema::LoadedConfig example = config_schema::loadConfig(wholeFile(shippedExampleFilePath(config_schema::ExampleFor::OneGpu)), oneGpuFile);
-    std::set<std::string> everySetting;
-    for (const Setting& setting : config_schema::allSettings()) everySetting.insert(setting.path());
-    EXPECT_EQ(basic.settingsGivenByFile, everySetting) << "basicTest.json must give every setting";
-    const std::set<std::string> shrunk = {"grid.grid_length_x", "grid.grid_length_y", "grid.grid_length_z", "physics.grashof", "physics.hartmann",
-                                          "numerics.delta_t", "numerics.stop_early_when_largest_residual_is_below", "numerics.print_every_n_steps",
-                                          "output.output_directory"};
-    for (const Setting& setting : config_schema::allSettings()) {
-        if (shrunk.count(setting.path())) {
-            EXPECT_NE(setting.valueOf(basic.config), setting.valueOf(example.config)) << setting.path();
-        } else {
-            EXPECT_EQ(setting.valueOf(basic.config), setting.valueOf(example.config)) << setting.path();
-        }
+TEST(AlexDefaultsTest, NoFileOfExampleConfigsIsATest) {
+    const std::filesystem::path folder = shippedFilePath("exampleConfigs");
+    ASSERT_TRUE(std::filesystem::is_directory(folder)) << folder;
+    for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+        std::string name = entry.path().filename().string();
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        EXPECT_EQ(name.find("test"), std::string::npos) << entry.path().filename().string() << " is a test, and a test is a GoogleTest";
     }
-    EXPECT_EQ(basic.config.fieldDevices(), std::set<int>{0}) << "the trial would not run on a machine with one GPU";
 }
 
 /**

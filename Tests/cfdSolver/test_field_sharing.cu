@@ -357,7 +357,7 @@ TEST(FieldSharingEstimateTest, FieldsOnOneGpuNeedNoCopies) {
     EXPECT_EQ(estimate.gpus[0].totalWithCopies(), estimate.gpus[0].total());
 }
 
-/// The text of --check-config counts copies when they are asked for or the machine needs them, and leaves its text as it was otherwise.
+/// The report of a file that says to check it counts copies when they are asked for or the machine needs them, and leaves its text as it was otherwise.
 TEST(FieldSharingEstimateTest, TheReportCountsCopiesExactlyWhenTheRunMakesThem) {
     const auto reportOf = [](FieldSharing sharing, std::optional<bool> machineReads) {
         MachineResources machine{2, {}, std::nullopt, "", std::nullopt, machineReads};

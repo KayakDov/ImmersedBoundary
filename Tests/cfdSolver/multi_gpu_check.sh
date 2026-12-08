@@ -3,10 +3,10 @@
 #   build   configures the project in <project root>/build-term and builds cfdSolver and run_unit_tests.
 #   tests   runs every cfdSolver unit test except the golden comparison (which needs Alex's Fortran program), so that the tests that need
 #           two GPUs run here instead of skipping.
-#   memory  asks `cfdSolver --check-config` how large a cube of intervals fits with every field on GPU 0 and with the default placement over
+#   memory  gives `cfdSolver` files that say "check" how large a cube of intervals fits with every field on GPU 0 and with the default placement over
 #           GPUs 0 and 1 (x velocity, z velocity and electric potential on 0; temperature, y velocity and pressure on 1), in double and in
 #           single precision. Nothing runs; the numbers are the estimate that every run prints beforehand.
-#   timing  asks `cfdSolver --measure-speed` for the time of one step in both placements on a grid of 100 intervals each way, on the largest
+#   timing  gives `cfdSolver` files that say "measure_speed" for the time of one step in both placements on a grid of 100 intervals each way, on the largest
 #           cube that fits on one GPU, and, for the split alone, on the largest cube that fits only when the fields are split.
 # Usage: bash Tests/cfdSolver/multi_gpu_check.sh [stage ...] [--even-if-gpus-are-busy] [--foreground]
 # With no stage named all four run, in the order above. A stage named alone needs the stages before it to have run once in this folder.
@@ -150,11 +150,16 @@ locate_cfd() {
 
 # Writes to $1 the default configuration for two GPUs with an n x n x n grid ($4), the precision $3, and the fields as $2 says:
 # "one" has every field on GPU 0, "split" is the default placement, with temperature, y velocity and pressure on GPU 1.
+# The file says to do $5 with it: "check", which prints what the run needs and runs nothing, or "measure_speed", which times a few steps and writes nothing.
 make_config() {
-    awk -v n="$4" -v placement="$2" -v precision="$3" -v folder="$WORK/out" '
+    local has_what
+    has_what=$(grep -c '"what_to_do_with_this_file"' "$BASE_CONFIG")
+    awk -v n="$4" -v placement="$2" -v precision="$3" -v what="$5" -v has_what="$has_what" -v folder="$WORK/out" '
         /^[ \t]*"grid_length_[xyz]"[ \t]*:/ { sub(/: *[0-9]+/, ": " n) }
         /^[ \t]*"floating_point_precision"[ \t]*:/ { sub(/: *"[a-z]+"/, ": \"" precision "\"") }
         /^[ \t]*"output_directory"[ \t]*:/ { sub(/: *"[^"]*"/, ": \"" folder "\"") }
+        /^[ \t]*"what_to_do_with_this_file"[ \t]*:/ { sub(/: *"[a-z_]+"/, ": \"" what "\"") }
+        /^\{[ \t]*$/ && !has_what && !opened { print; print "  \"program\": { \"what_to_do_with_this_file\": \"" what "\" },"; opened = 1; next }
         /^[ \t]*"gpu"[ \t]*:/ { in_gpu = 1 }
         in_gpu && /^[ \t]*"(temperature|velocity_x|velocity_y|velocity_z|pressure|electric_potential)"[ \t]*:[ \t]*\{/ {
             match($0, /"[a-z_]+"/); field = substr($0, RSTART + 1, RLENGTH - 2)
@@ -166,10 +171,10 @@ make_config() {
         { print }' "$BASE_CONFIG" > "$1"
 }
 
-# Reads the output of --check-config and prints the part about GPU memory as one line.
+# Reads the output of a file that says "check" and prints the part about GPU memory as one line.
 memory_section() { tr '\n' ' ' | tr -s ' ' | sed -E 's/.*GPU memory, in //; s/ Computer memory:.*//'; }
 
-# Reads the output of --check-config and prints fits, tight (it fits with less than a tenth to spare), no, or unknown.
+# Reads the output of a file that says "check" and prints fits, tight (it fits with less than a tenth to spare), no, or unknown.
 verdict() {
     local text holders
     text=$(memory_section)
@@ -182,7 +187,7 @@ verdict() {
     fi
 }
 
-# Reads the output of --check-config and prints what each GPU needs, for example "GPU0 4.21 GiB, GPU1 3.9 GiB".
+# Reads the output of a file that says "check" and prints what each GPU needs, for example "GPU0 4.21 GiB, GPU1 3.9 GiB".
 memory_use() {
     memory_section | grep -oE 'GPU [0-9]+: [0-9.]+ [KMGT]iB' | sed -E 's/GPU ([0-9]+): /GPU\1 /' | paste -sd, - | sed 's/,/, /g'
 }
@@ -193,16 +198,16 @@ fit_ladder() {
     local low=-1 high=${#GRID_SIZES[@]} middle output best=""
     while [ $(( high - low )) -gt 1 ]; do
         middle=$(( (low + high) / 2 ))
-        make_config "$WORK/ladder.json" "$1" "$2" "${GRID_SIZES[$middle]}"
-        output=$(timeout 120 "$CFD" --check-config "$WORK/ladder.json" 2>&1)
-        printf '== check-config %s %s %s^3: %s\n' "$1" "$2" "${GRID_SIZES[$middle]}" "$(memory_section <<< "$output")" >> "$LOG"
+        make_config "$WORK/ladder.json" "$1" "$2" "${GRID_SIZES[$middle]}" check
+        output=$(timeout 120 "$CFD" "$WORK/ladder.json" 2>&1)
+        printf '== check %s %s %s^3: %s\n' "$1" "$2" "${GRID_SIZES[$middle]}" "$(memory_section <<< "$output")" >> "$LOG"
         if [ "$(verdict <<< "$output")" = fits ]; then low=$middle; best=$output; else high=$middle; fi
     done
     FIT_N=0; FIT_USE=""
     if [ "$low" -ge 0 ]; then FIT_N=${GRID_SIZES[$low]}; FIT_USE=$(memory_use <<< "$best"); fi
 }
 
-# Prints, for the output of --check-config of a split run, a line for each GPU whose name differs from the one nvidia-smi gives
+# Prints, for the output of a check of a split run, a line for each GPU whose name differs from the one nvidia-smi gives
 # the GPU of the same number.
 numbering_differences() {
     local k cuda_name smi_name
@@ -216,12 +221,12 @@ numbering_differences() {
 }
 
 # Prints the seconds that one step of the run with the fields placed as $1 says (one or split), on a cube of $2 intervals in double
-# precision, takes according to `cfdSolver --measure-speed`; or one line that starts with FAILED and says why not.
+# precision, takes according to a file that says "measure_speed"; or one line that starts with FAILED and says why not.
 seconds_per_step() {
     local file="$WORK/timing_$1_$2.json" output status stepping
-    make_config "$file" "$1" double "$2"
-    output=$(timeout 1800 "$CFD" --measure-speed "$file" 2>&1); status=$?
-    printf '== measure-speed %s %s^3 (exit status %s)\n%s\n' "$1" "$2" "$status" "$output" >> "$LOG"
+    make_config "$file" "$1" double "$2" measure_speed
+    output=$(timeout 1800 "$CFD" "$file" 2>&1); status=$?
+    printf '== measure_speed %s %s^3 (exit status %s)\n%s\n' "$1" "$2" "$status" "$output" >> "$LOG"
     stepping=$(tr '\n' ' ' <<< "$output" | tr -s ' ' | sed -nE 's/.*Stepping: ([0-9.]+) (ms|s|min|h|days) a step.*/\1 \2/p')
     if [ "$status" -ne 0 ] || [ -z "$stepping" ]; then
         echo "FAILED: $( (grep -m1 -iE 'error' <<< "$output" || head -n 1 <<< "$output") | cut -c1-160)"; return 0
@@ -291,10 +296,10 @@ stage_memory() {
     require_idle_gpus "the memory table" || return 1
     locate_cfd || return 1
     local precision placement output differences
-    stage "asking --check-config how large a cube fits (nothing runs)"
+    stage "checking how large a cube fits (the files say \"check\", so nothing runs)"
     : > "$WORK/fit_sizes.txt"
-    make_config "$WORK/first.json" split double "$REFERENCE_SIZE"
-    output=$("$CFD" --check-config "$WORK/first.json" 2>&1)
+    make_config "$WORK/first.json" split double "$REFERENCE_SIZE" check
+    output=$("$CFD" "$WORK/first.json" 2>&1)
     if [ "$(verdict <<< "$output")" != fits ]; then
         problem "the cube of $REFERENCE_SIZE intervals does not fit, or could not be checked, with the fields split over two GPUs; the output is in $LOG"
         printf '%s\n' "$output" >> "$LOG"; return 0
@@ -326,7 +331,7 @@ stage_timing() {
     largest_one=${FIT[double,one]:-0}; largest_split=${FIT[double,split]:-0}
     sizes="$REFERENCE_SIZE"
     [ "$largest_one" -gt "$REFERENCE_SIZE" ] && sizes="$sizes $largest_one"
-    stage "timing a step with --measure-speed (a few steps each; double precision)"
+    stage "timing a step (the files say \"measure_speed\"; a few steps each; double precision)"
     for n in $sizes; do
         one=$(seconds_per_step one "$n"); split=$(seconds_per_step split "$n")
         case "$one$split" in

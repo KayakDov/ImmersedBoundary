@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "ConfigCommands.h"
+#include "FileActions.h"
 #include "MarkdownTables.h"
 #include "SimulationConfigSchema.h"
 
@@ -211,6 +212,30 @@ CommandResult runCommand(std::vector<std::string> arguments) {
     result.out = testing::internal::GetCapturedStdout();
     result.err = testing::internal::GetCapturedStderr();
     return result;
+}
+
+/// @return What `cfdSolver` prints and returns when it is given the configuration file at `path` and nothing else.
+CommandResult runFile(const std::string& path) {
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    CommandResult result;
+    result.status = carryOutWhatTheFileSays(path);
+    result.out = testing::internal::GetCapturedStdout();
+    result.err = testing::internal::GetCapturedStderr();
+    return result;
+}
+
+/**
+ * @param what What the file is to say to do: "run", "check" or "measure_speed".
+ * @param exampleText The text of an example file, which says "run".
+ * @return The text with the value of program.what_to_do_with_this_file changed to `what`.
+ */
+std::string sayingTo(const std::string& what, std::string exampleText) {
+    const std::string run = "\"what_to_do_with_this_file\": \"run\"";
+    const size_t at = exampleText.find(run);
+    EXPECT_NE(at, std::string::npos) << "the example file does not give program.what_to_do_with_this_file as \"run\"";
+    if (at != std::string::npos) exampleText.replace(at, run.size(), "\"what_to_do_with_this_file\": \"" + what + "\"");
+    return exampleText;
 }
 
 /// @brief A file in the temporary directory that is removed when the object goes.
@@ -549,13 +574,10 @@ TEST(ConfigSchemaTest, TheExampleFilesCanBeStrippedOfTheirCommentsAndStillLoadTh
             << nameOf(machine) << ": what the comments sit among is the same document as the one built from the table";
 }
 
-/// A file is named for the computer it suits, and the request that prints it takes the same two words.
-TEST(ConfigSchemaTest, TheTwoExampleFilesAreNamedForTheComputerTheySuitAndAskedForByTwoWords) {
+/// A file is named for the computer it suits.
+TEST(ConfigSchemaTest, TheTwoExampleFilesAreNamedForTheComputerTheySuit) {
     EXPECT_EQ(config_schema::exampleFileName(config_schema::ExampleFor::OneGpu), "default_config_one_gpu_machine.json");
     EXPECT_EQ(config_schema::exampleFileName(config_schema::ExampleFor::TwoGpus), "default_config_two_gpu_machine.json");
-    EXPECT_EQ(config_schema::exampleForWord("one-gpu"), config_schema::ExampleFor::OneGpu);
-    EXPECT_EQ(config_schema::exampleForWord("two-gpus"), config_schema::ExampleFor::TwoGpus);
-    for (const char* word : {"", "one-gpus", "two-gpu", "three-gpus", "ONE-GPU", "one gpu", "1"}) EXPECT_FALSE(config_schema::exampleForWord(word).has_value()) << "\"" << word << "\"";
 }
 
 /// A person who opens either file sees at once which computer it is for, and is pointed to the other one.
@@ -1143,21 +1165,42 @@ TEST(ConfigCommandsTest, HelpListsEveryRequestAndReturnsZero) {
     const CommandResult result = runCommand({"--help"});
     EXPECT_EQ(result.status, 0);
     EXPECT_EQ(result.out, config_schema::usageText());
-    for (const char* request : {"--check-config", "--explain", "--list-settings", "--example-config one-gpu", "--example-config two-gpus", "--reference-manual"})
+    for (const char* request : {"--explain", "--list-settings", "--reference-manual", "program.what_to_do_with_this_file"})
         EXPECT_TRUE(contains(result.out, request)) << request;
     EXPECT_EQ(result.err, "");
 }
 
-TEST(ConfigCommandsTest, TheListingTheExampleAndTheManualAreWhatTheRenderersProduce) {
+/// A file is acted on by giving the program its name and nothing else, whatever is to be done with it: the file says so. The two requests that took a file's name after a
+/// flag are gone, and asking for one is refused like any request the program does not know.
+TEST(ConfigCommandsTest, ThereIsNoRequestThatActsOnAFileButGivingItsName) {
+    const std::string usage = config_schema::usageText();
+    for (const char* request : {"--check-config", "--measure-speed"}) {
+        EXPECT_FALSE(contains(usage, request)) << request;
+        const CommandResult result = runCommand({request, "config.json"});
+        EXPECT_EQ(result.status, 1) << request;
+        EXPECT_EQ(result.out, "");
+        EXPECT_TRUE(contains(result.err, std::string("Unrecognized or incomplete request \"") + request + "\".")) << result.err;
+    }
+}
+
+/// A run is given its configuration file and nothing else. The file says which GPUs it uses, so no request is told how many the computer has, and the two
+/// default files are run by their names like any other.
+TEST(ConfigCommandsTest, NoRequestIsToldHowManyGpusTheComputerHas) {
+    const std::string usage = config_schema::usageText();
+    for (const char* word : {"--example-config", "one-gpu", "two-gpus"}) EXPECT_FALSE(contains(usage, word)) << word;
+    for (const char* word : {"one-gpu", "two-gpus"}) {
+        const CommandResult result = runCommand({"--example-config", word});
+        EXPECT_EQ(result.status, 1) << "the request that took " << word << " no longer exists";
+        EXPECT_EQ(result.out, "");
+    }
+    EXPECT_TRUE(contains(usage, config_schema::exampleFileName(config_schema::ExampleFor::OneGpu))) << "the usage says where to start from";
+    EXPECT_TRUE(contains(usage, config_schema::exampleFileName(config_schema::ExampleFor::TwoGpus)));
+}
+
+TEST(ConfigCommandsTest, TheListingAndTheManualAreWhatTheRenderersProduce) {
     CommandResult result = runCommand({"--list-settings"});
     EXPECT_EQ(result.status, 0);
     EXPECT_EQ(result.out, config_schema::renderSettingList());
-    result = runCommand({"--example-config", "one-gpu"});
-    EXPECT_EQ(result.status, 0);
-    EXPECT_EQ(result.out, config_schema::renderExampleConfig(config_schema::ExampleFor::OneGpu));
-    result = runCommand({"--example-config", "two-gpus"});
-    EXPECT_EQ(result.status, 0);
-    EXPECT_EQ(result.out, config_schema::renderExampleConfig(config_schema::ExampleFor::TwoGpus));
     result = runCommand({"--reference-manual"});
     EXPECT_EQ(result.status, 0);
     EXPECT_EQ(result.out, config_schema::renderReferenceMarkdown());
@@ -1172,11 +1215,11 @@ TEST(ConfigCommandsTest, ExplainPrintsEverySettingThatMentionsTheWordAndSaysSoWh
     EXPECT_TRUE(contains(result.out, "No setting mentions \"qqqqzzzz\"."));
 }
 
-TEST(ConfigCommandsTest, CheckConfigAcceptsBothExampleFilesAndShowsEverySettingAsFromTheFile) {
+TEST(ConfigCommandsTest, AFileThatSaysToCheckItIsAcceptedForBothExampleFilesAndShowsEverySettingAsFromTheFile) {
     for (config_schema::ExampleFor machine : bothMachines()) {
         SCOPED_TRACE(config_schema::exampleFileName(machine));
-        const TemporaryFile file("cfd_schema_test_example.json", config_schema::renderExampleConfig(machine));
-        const CommandResult result = runCommand({"--check-config", file.path()});
+        const TemporaryFile file("cfd_schema_test_example.json", sayingTo("check", config_schema::renderExampleConfig(machine)));
+        const CommandResult result = runFile(file.path());
         EXPECT_EQ(result.status, 0) << result.err << "a file is valid wherever it is checked; whether this computer can run it is for the report to say";
         EXPECT_TRUE(contains(result.out, file.path() + " is a valid configuration.")) << result.out;
         EXPECT_EQ(result.err, "");
@@ -1185,22 +1228,22 @@ TEST(ConfigCommandsTest, CheckConfigAcceptsBothExampleFilesAndShowsEverySettingA
     }
 }
 
-TEST(ConfigCommandsTest, CheckConfigShowsWhichValuesAreDefaults) {
-    json minimal = fullDocument();
+TEST(ConfigCommandsTest, AFileThatSaysToCheckItShowsWhichValuesAreDefaults) {
+    json minimal = with(fullDocument(), "program", "what_to_do_with_this_file", "check");
     minimal.erase("restart");
     const TemporaryFile file("cfd_schema_test_minimal.json", minimal.dump(2));
-    const CommandResult result = runCommand({"--check-config", file.path()});
+    const CommandResult result = runFile(file.path());
     EXPECT_EQ(result.status, 0) << result.err;
     EXPECT_TRUE(contains(result.out, "write_checkpoint_every_this_many_time_steps = 1000   (default)")) << result.out;
     EXPECT_TRUE(contains(result.out, "grid_length_x = 100   (from the file)")) << result.out;
 }
 
-TEST(ConfigCommandsTest, CheckConfigRefusesABadFileListingEveryProblemAndReturnsOne) {
-    json broken = fullDocument();
+TEST(ConfigCommandsTest, AFileThatSaysToCheckItIsRefusedWhenBadListingEveryProblemAndReturnsOne) {
+    json broken = with(fullDocument(), "program", "what_to_do_with_this_file", "check");
     broken["grid"]["grid_length_x"] = 1;
     broken["physics"]["prandtl"] = "slow";
     const TemporaryFile file("cfd_schema_test_broken.json", broken.dump(2));
-    const CommandResult result = runCommand({"--check-config", file.path()});
+    const CommandResult result = runFile(file.path());
     EXPECT_EQ(result.status, 1);
     EXPECT_EQ(result.out, "");
     EXPECT_TRUE(contains(result.err, "Config error: " + file.path() + " has 2 problems:")) << result.err;
@@ -1208,8 +1251,8 @@ TEST(ConfigCommandsTest, CheckConfigRefusesABadFileListingEveryProblemAndReturns
     EXPECT_TRUE(contains(result.err, "physics.prandtl must be a number")) << result.err;
 }
 
-TEST(ConfigCommandsTest, CheckConfigNamesAFileThatCannotBeOpened) {
-    const CommandResult result = runCommand({"--check-config", testing::TempDir() + "cfd_schema_test_no_such_file.json"});
+TEST(ConfigCommandsTest, AFileThatCannotBeOpenedIsNamedInTheConfigurationError) {
+    const CommandResult result = runFile(testing::TempDir() + "cfd_schema_test_no_such_file.json");
     EXPECT_EQ(result.status, 1);
     EXPECT_TRUE(contains(result.err, "Could not open config file: " + testing::TempDir() + "cfd_schema_test_no_such_file.json")) << result.err;
 }
@@ -1218,7 +1261,7 @@ TEST(ConfigCommandsTest, AnUnknownOrIncompleteRequestPrintsTheUsageAndReturnsOne
     for (const std::vector<std::string>& arguments : std::vector<std::vector<std::string>>{
              {"--bogus"}, {"--check-config"}, {"--explain"}, {"--list-settings", "extra"}, {"--example-config"}, {"--example-config", "extra"},
              {"--example-config", "three-gpus"}, {"--example-config", "one-gpu", "extra"}, {"--reference-manual", "extra"}, {"--explain", "a", "b"},
-             {"--check-config", "a.json", "b.json"}}) {
+             {"--check-config", "a.json"}, {"--measure-speed", "a.json"}}) {
         SCOPED_TRACE(arguments.front() + (arguments.size() > 1 ? " ..." : ""));
         const CommandResult result = runCommand(arguments);
         EXPECT_EQ(result.status, 1);
@@ -1250,8 +1293,16 @@ std::string wholeFile(const std::string& path) {
 /// @return The path of the default configuration for `machine`, which ships in the folder exampleConfigs of cfdSolver's source folder.
 std::string shippedExampleFilePath(config_schema::ExampleFor machine) { return shippedFilePath("exampleConfigs/" + config_schema::exampleFileName(machine)); }
 
-/// @return The word that asks the program to print the default configuration for `machine`.
-std::string requestWordFor(config_schema::ExampleFor machine) { return machine == config_schema::ExampleFor::OneGpu ? "one-gpu" : "two-gpus"; }
+/**
+ * @param name What to call the file.
+ * @param text What the file holds.
+ * @return The path of a file with that name, holding `text`, in the temporary folder, where it is left for a person to copy.
+ */
+std::string leftInTheTemporaryFolder(const std::string& name, const std::string& text) {
+    const std::string path = testing::TempDir() + name;
+    std::ofstream(path, std::ios::binary) << text;
+    return path;
+}
 
 } // namespace
 
@@ -1321,15 +1372,26 @@ TEST(ConfigSchemaTest, AnEarlierFilesSingleKindPerAxisSetsBothWalls) {
     }
 }
 
-/// The documents that ship with the program are copies of what it prints; a copy that has fallen behind the table of settings would tell Alex something untrue.
-TEST(ShippedConfigFilesTest, TheTwoDefaultConfigFilesAreWhatTheProgramPrints) {
+/// The two files are run by their names, and they are copies of what the table of settings renders; a copy that has fallen behind it would tell Alex something untrue.
+TEST(ShippedConfigFilesTest, TheTwoDefaultConfigFilesAreWhatTheTableOfSettingsRenders) {
     for (config_schema::ExampleFor machine : bothMachines()) {
         const std::string shipped = wholeFile(shippedExampleFilePath(machine));
         ASSERT_NE(shipped.rfind("COULD NOT OPEN", 0), 0u) << shipped;
+        const std::string rendered = config_schema::renderExampleConfig(machine);
+        if (shipped == rendered) continue;
         const std::string where = "src/cfdSolver/exampleConfigs/" + config_schema::exampleFileName(machine);
-        EXPECT_TRUE(shipped == config_schema::renderExampleConfig(machine))
-            << where << " is not what `cfdSolver --example-config " << requestWordFor(machine) << "` prints. Regenerate it with: cfdSolver --example-config "
-            << requestWordFor(machine) << " > " << where;
+        const std::string current = leftInTheTemporaryFolder(config_schema::exampleFileName(machine), rendered);
+        ADD_FAILURE() << where << " is not what the table of settings renders. The current text is in " << current << "; copy it over the shipped file with: cp " << current << " " << where;
+    }
+}
+
+/// Either default file is run by its name, as any configuration is, so each says to run: a file that Alex copies and edits runs the simulation until he asks otherwise.
+TEST(ShippedConfigFilesTest, EachDefaultConfigFileGivesProgramWhatToDoWithThisFileAsRun) {
+    for (config_schema::ExampleFor machine : bothMachines()) {
+        SCOPED_TRACE(config_schema::exampleFileName(machine));
+        const config_schema::LoadedConfig loaded = config_schema::loadConfigFile(shippedExampleFilePath(machine));
+        EXPECT_EQ(loaded.config.whatToDo, WhatToDo::Run);
+        EXPECT_TRUE(loaded.settingsGivenByFile.count("program.what_to_do_with_this_file")) << "the file gives the setting, so Alex can see that it is there";
     }
 }
 
@@ -1480,6 +1542,14 @@ std::string shippedDocument(const std::string& name) {
     return text;
 }
 
+/// @return The path of a file of the project, given from the project root, which is two folders above this test file.
+std::string projectFilePath(const std::string& fromTheProjectRoot) {
+    return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / fromTheProjectRoot).lexically_normal().string();
+}
+
+/// Where the default files are, from the project root, as the documents write it.
+const std::string kDefaultFilesFolderAsTheDocumentsWriteIt = "src/cfdSolver/exampleConfigs/";
+
 } // namespace
 
 /**
@@ -1491,20 +1561,22 @@ std::string shippedDocument(const std::string& name) {
 TEST(ShippedConfigFilesTest, TheGuideNamesOnlySettingsSectionsAndRequestsThatExist) {
     const NamesChecked found = checkEveryNameIn(splitFences(shippedDocument("CONFIG_GUIDE.md")).prose, "CONFIG_GUIDE.md", {});
     EXPECT_GE(found.paths, 40) << "the guide should name most settings by path; the reading of it has probably gone wrong";
-    EXPECT_GE(found.requests, 4);
+    EXPECT_GE(found.requests, 2);
     EXPECT_GE(found.bareNames, 1);
 }
 
 /**
  * The README is the first thing Alex opens, and it names settings, sections and requests too, so the same reading applies to it. The
  * commands that it shows in its blocks of shell are read as well, since a request that the program lacks fails the same way there.
+ * The README is short on purpose. Besides `cfdSolver <file>`, which is not a request, it names only the requests that find a setting,
+ * `--explain` and `--list-settings`, so the thresholds below are what that reading finds in it.
  */
 TEST(ShippedConfigFilesTest, TheReadmeNamesOnlySettingsSectionsAndRequestsThatExist) {
     const MarkdownFile readme = splitFences(shippedDocument("README_Alex_CFD_ENGINE.md"));
     const std::set<std::string> theBuildsOwnNames = {"run_unit_tests", "run_benchmarks", "--target", "--gtest_filter=..."};
     const NamesChecked found = checkEveryNameIn(readme.prose, "README_Alex_CFD_ENGINE.md", theBuildsOwnNames);
     EXPECT_GE(found.paths, 12) << "the README should name many settings by path; the reading of it has probably gone wrong";
-    EXPECT_GE(found.requests, 3);
+    EXPECT_GE(found.requests, 2);
 
     const std::string usage = config_schema::usageText();
     int commandsInBlocks = 0;
@@ -1522,6 +1594,21 @@ TEST(ShippedConfigFilesTest, TheReadmeNamesOnlySettingsSectionsAndRequestsThatEx
         }
     }
     EXPECT_GE(commandsInBlocks, 2);
+}
+
+/**
+ * The README gives Alex the two default files to run as they are and to write his own files by, one for a computer with one GPU and one for a computer with two,
+ * so a default file that it does not name leaves him without his starting point, and one that is not in the project, or that the program does not accept, fails him
+ * before anything else can. The README names each by its place from the project root, in a span of code, as the guide does.
+ */
+TEST(ShippedConfigFilesTest, TheReadmeNamesTheDefaultFileOfEachMachineAndTheProgramAcceptsIt) {
+    const std::string prose = splitFences(shippedDocument("README_Alex_CFD_ENGINE.md")).prose;
+    for (config_schema::ExampleFor machine : bothMachines()) {
+        const std::string place = kDefaultFilesFolderAsTheDocumentsWriteIt + config_schema::exampleFileName(machine);
+        EXPECT_NE(prose.find("`" + place + "`"), std::string::npos) << "the README should name " << place << " in a span of code";
+        EXPECT_TRUE(std::filesystem::exists(projectFilePath(place))) << "the README names " << place << ", which is not in the project";
+        EXPECT_NO_THROW(config_schema::loadConfigFile(projectFilePath(place))) << "the README names " << place << ", which the program does not accept";
+    }
 }
 
 /**

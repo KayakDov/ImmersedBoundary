@@ -9,6 +9,10 @@
  * empty, the number of lines Serie.dat and History.dat get, and that nothing but the time and the residuals ends the run.
  * Nothing here depends on the numbers of the solution.
  *
+ * The last tests run the two default files that ship in exampleConfigs, with nine values changed to make the case tiny: Alex copies a
+ * default file, edits some values and gives the program the file's name, and nothing else. That trial was once a file of its own that
+ * the README sent him to; a test is a GoogleTest.
+ *
  * Needs a real CUDA device; the tests skip themselves without one.
  */
 #include <gtest/gtest.h>
@@ -17,15 +21,23 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "CfdSimulation.h"
+#include "FileActions.h"
 #include "SimulationConfig.h"
+#include "SimulationConfigSchema.h"
 
 namespace {
+
+using json = nlohmann::json;
 
 /// @return The number of CUDA devices; 0 if the query fails.
 int deviceCount() {
@@ -132,20 +144,16 @@ private:
 };
 
 /**
- * @param folders Where the test's runs may leave their files.
- * @param name The name of this run's own folder.
- * @param more What the file gives besides what Conv.dat must give.
- * @return What running the file printed and left.
+ * @param folder The folder the run's files go into.
+ * @param start Starts the run.
+ * @return What the run printed to the terminal, and where its files are. A run that throws has its terminal taken back first, so that it is not left captured.
  */
-FinishedRun runOf(const TemporaryFolder& folders, const std::string& name, const MoreSettings& more) {
-    const SimulationConfig config = SimulationConfig::loadFromText(fileGivingOnlyWhatConvDatMustGive(folders.subfolder(name).string(), more), "the test");
+FinishedRun capturedRun(const std::filesystem::path& folder, const std::function<void()>& start) {
     FinishedRun run;
-    run.folder = folders.subfolder(name);
+    run.folder = folder;
     testing::internal::CaptureStdout();
     try {
-        CfdSimulation<double> simulation(config);
-        simulation.initialize();
-        simulation.run();
+        start();
     } catch (...) {
         run.terminal = testing::internal::GetCapturedStdout();
         throw;
@@ -153,6 +161,110 @@ FinishedRun runOf(const TemporaryFolder& folders, const std::string& name, const
     run.terminal = testing::internal::GetCapturedStdout();
     run.convOut = textOf(run.folder / "Conv.out");
     return run;
+}
+
+/**
+ * @param folders Where the test's runs may leave their files.
+ * @param name The name of this run's own folder.
+ * @param more What the file gives besides what Conv.dat must give.
+ * @return What running the file printed and left.
+ */
+FinishedRun runOf(const TemporaryFolder& folders, const std::string& name, const MoreSettings& more) {
+    const SimulationConfig config = SimulationConfig::loadFromText(fileGivingOnlyWhatConvDatMustGive(folders.subfolder(name).string(), more), "the test");
+    return capturedRun(folders.subfolder(name), [&config] {
+        CfdSimulation<double> simulation(config);
+        simulation.initialize();
+        simulation.run();
+    });
+}
+
+/// @return The names of the files that README_Alex_CFD_ENGINE.md says a run writes, which are the files that a run with the default settings leaves in its folder.
+std::set<std::string> filesTheReadmeSays() {
+    return {"Conv.out", "Conv.ddd", "checkpoint.cfdc", "Serie.dat", "History.dat", "Cpu.dat", "SteadyState.ddd", "Tmpr.dat", "Vx.dat", "Vy.dat", "Vz.dat",
+            "Pres.dat", "Potential.dat", "Tmpr_av.dat", "Vx_av.dat", "Vy_av.dat", "Vz_av.dat", "Pres_av.dat", "Psi_Yaverage.dat", "Tmpr_Yaverage.dat"};
+}
+
+/// @return The names of the files that `run` left in its folder.
+std::set<std::string> filesLeftBy(const FinishedRun& run) {
+    std::set<std::string> left;
+    for (const auto& entry : std::filesystem::directory_iterator(run.folder)) left.insert(entry.path().filename().string());
+    return left;
+}
+
+/// @return The path of the default file for `machine`, which ships in the folder exampleConfigs of cfdSolver's source folder, found from the place of this test file, which is two folders below the project root.
+std::filesystem::path shippedDefaultFile(config_schema::ExampleFor machine) {
+    return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "src" / "cfdSolver" / "exampleConfigs" / config_schema::exampleFileName(machine)).lexically_normal();
+}
+
+/// @return What the file at `path` gives, read as the program reads a configuration, which leaves its comments out.
+json parsedFile(const std::filesystem::path& path) {
+    if (!std::filesystem::exists(path)) throw std::runtime_error("there is no file " + path.string());
+    return json::parse(textOf(path), nullptr, true, true);
+}
+
+/// @brief A setting that the tiny case changes: where it is in the file, as a JSON pointer, and the value that it takes.
+using Change = std::pair<std::string, json>;
+
+/**
+ * @param folder Where the run's files go.
+ * @return The nine settings that make a default file a tiny case, with the values that the README once had Alex run by hand: six intervals each way, the physics and the
+ * time step of the original's smallest trial, which advances the time in six steps, no stop on the residuals, a line on the screen every second step, and the folder.
+ */
+std::vector<Change> theTinyCase(const std::string& folder) {
+    return {{"/grid/grid_length_x", 6}, {"/grid/grid_length_y", 6}, {"/grid/grid_length_z", 6}, {"/physics/grashof", 1000.0}, {"/physics/hartmann", 10.0},
+            {"/numerics/delta_t", 5.5e-4}, {"/numerics/stop_early_when_largest_residual_is_below", 0}, {"/numerics/print_every_n_steps", 2},
+            {"/output/output_directory", folder}};
+}
+
+/**
+ * @param machine Whose default file to start from.
+ * @param folder Where the run's files go.
+ * @return The default file for `machine` as it ships, with the nine settings of the tiny case changed and nothing else, which is what Alex does when he copies the file and
+ * edits the values.
+ * @throws std::runtime_error if the file has no such setting, which means that a setting of the tiny case has been renamed.
+ */
+json tinyCaseOfTheDefaultFor(config_schema::ExampleFor machine, const std::string& folder) {
+    json document = parsedFile(shippedDefaultFile(machine));
+    for (const Change& change : theTinyCase(folder)) {
+        const json::json_pointer where(change.first);
+        if (!document.contains(where)) throw std::runtime_error(config_schema::exampleFileName(machine) + " has no setting " + change.first);
+        document[where] = change.second;
+    }
+    return document;
+}
+
+/**
+ * @param folder Where to write; it is made if it is not there.
+ * @param name What to call the file.
+ * @param document What the file holds.
+ * @return The path of the file.
+ */
+std::string writtenInto(const std::filesystem::path& folder, const std::string& name, const json& document) {
+    std::filesystem::create_directories(folder);
+    std::ofstream(folder / name, std::ios::binary) << document.dump(2) << '\n';
+    return (folder / name).string();
+}
+
+/// @brief Checks that a run leaves what a run of the default settings leaves: the outputs that are on by default, a line of Serie.dat for each of the six steps, and no other file.
+void expectTheRunOfTheTinyCase(const FinishedRun& run) {
+    EXPECT_EQ(run.defaultOutputsPresent(), "initial-line mesh-tables serie-and-history conv-ddd") << run.terminal;
+    EXPECT_EQ(run.linesOf("Serie.dat"), 6) << "one line for each of the six steps that the tiny case takes";
+    EXPECT_EQ(filesLeftBy(run), filesTheReadmeSays()) << "README_Alex_CFD_ENGINE.md says which files a run writes; if a run now leaves others, or fewer, it is out of date";
+}
+
+/**
+ * @brief Does what Alex does with a default file: changes the nine values that make the case tiny, and gives the program the file's name and nothing else, as `cfdSolver <file>` does.
+ * @param machine Whose default file it starts from.
+ * @param gpusTheFileUses The GPUs that the file puts the six fields on.
+ */
+void expectTheTinyDefaultToRun(config_schema::ExampleFor machine, const std::set<int>& gpusTheFileUses) {
+    const TemporaryFolder folders;
+    const std::string file = writtenInto(folders.subfolder("files"), config_schema::exampleFileName(machine), tinyCaseOfTheDefaultFor(machine, folders.subfolder("run").string()));
+    EXPECT_EQ(SimulationConfig::loadFromFile(file).fieldDevices(), gpusTheFileUses);
+    int status = -1;
+    const FinishedRun run = capturedRun(folders.subfolder("run"), [&] { status = carryOutWhatTheFileSays(file); });
+    EXPECT_EQ(status, 0) << run.terminal;
+    expectTheRunOfTheTinyCase(run);
 }
 
 } // namespace
@@ -301,4 +413,21 @@ TEST(DefaultRunTest, ASecondRunInTheSameFolderReplacesConvOutContinuesTheSeriesA
     const FinishedRun third = runOf(folders, "twice", {"", R"(, "append_to_an_existing_conv_out_instead_of_replacing_it": true)", ""});
     EXPECT_EQ(occurrences(third.convOut, headerOfARun), 2) << "the setting keeps the Conv.out of the run before and adds this run's\n" << third.convOut;
     EXPECT_EQ(third.linesOf("Serie.dat"), 18);
+}
+
+/**
+ * Alex copies the default file for a computer with one GPU, changes some values and gives the program the file's name and nothing else. With the nine values
+ * that make the case tiny, the run is what the README says a run is: the outputs that are on by default, a line of Serie.dat for each step, and the files that the
+ * README lists and no others. This is the trial that a file of its own once made, and it is made from the default file itself, so that the default file is the one
+ * that is tried.
+ */
+TEST(ShippedDefaultRunTest, TheDefaultFileForOneGpuRunsByItsNameWithTheValuesOfATinyCase) {
+    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    expectTheTinyDefaultToRun(config_schema::ExampleFor::OneGpu, {0});
+}
+
+/// The same for the default file for two GPUs, which places the six fields on both and so needs both.
+TEST(ShippedDefaultRunTest, TheDefaultFileForTwoGpusRunsByItsNameWithTheValuesOfATinyCase) {
+    if (deviceCount() < 2) GTEST_SKIP() << "needs two CUDA devices";
+    expectTheTinyDefaultToRun(config_schema::ExampleFor::TwoGpus, {0, 1});
 }

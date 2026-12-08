@@ -818,7 +818,8 @@ void laplacianBattery(int kindLo, int kindHi, bool fullValueMatrix) {
                                                                      double tolerance = 1e-11 * std::sqrt(static_cast<double>(dim.size()));
 
 
-                                                                     // if (++count % 500 == 0)
+                                                                     ++count;
+                                                                     // if (count % 500 == 0)
                                                                      //     std::cout << "  [battery] config " << count
                                                                      //               << "  kind=" << isStag
                                                                      //               << " dim=(" << rows << "," << cols << "," << layers << ")"

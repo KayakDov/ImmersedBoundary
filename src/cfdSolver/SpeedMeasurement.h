@@ -1,7 +1,7 @@
 /**
  * @file SpeedMeasurement.h
  * @ingroup cfd_solver
- * @brief What a rehearsal of a run measured, and how `cfdSolver --measure-speed` reports it.
+ * @brief What a rehearsal of a run measured, and how a file that says "measure_speed" (program.what_to_do_with_this_file) reports it.
  *
  * The settings say how many time steps a run takes (ResourceEstimate.h) but not how long they take, which depends on the GPU and on the grid. A rehearsal
  * builds everything a run builds, takes a few steps and times them; this file holds the numbers it produces and the text that turns them into a
@@ -62,7 +62,7 @@ std::string humanDuration(double seconds);
  * @param measurement What the rehearsal measured.
  * @param estimate What the run needs, whose `steps` is the number of steps to project to.
  * @param config The run's configuration, which says what the timed steps left out.
- * @return The text that `--measure-speed` prints, ending in a newline.
+ * @return The text that a file that says "measure_speed" prints, ending in a newline.
  */
 std::string renderSpeed(const SpeedMeasurement& measurement, const Estimate& estimate, const SimulationConfig& config);
 

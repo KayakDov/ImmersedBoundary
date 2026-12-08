@@ -3,14 +3,14 @@
  * @ingroup cfd_solver
  * @brief What a run will need, worked out from its settings before anything is run: GPU memory, computer memory, disk space and time steps.
  *
- * `cfdSolver --check-config` prints this after the settings, so that a person can see whether a grid fits on the GPUs and the disk before
+ * A file that says to check it (program.what_to_do_with_this_file) gets this after the settings, so that a person can see whether a grid fits on the GPUs and the disk before
  * waiting for a run to fail. The arithmetic follows the code that allocates and the code that writes: the fields a GPU holds are the
  * buffers GpuSolverBuilder allocates for them, and each file's length comes from the function of its writer that gives it
  * (CheckpointIO::sizeInBytes, ConvDdd::fileBytes, Tecplot::scalarFileBytes and the others). Tests compare every figure with what a real
  * run allocates and writes.
  *
  * The estimate is made from the settings alone. It says how many time steps there are and not how long they take, which depends on the GPU:
- * `cfdSolver --measure-speed` times a few steps on the computer that runs it.
+ * a file that says "measure_speed" times a few steps on the computer that runs it.
  */
 
 #ifndef CFDSOLVER_RESOURCEESTIMATE_H
@@ -126,7 +126,7 @@ std::string lackingGpusMessage(const Estimate& estimate, int gpuCount);
 std::string lackingGpusMessage(const SimulationConfig& config);
 
 /**
- * @brief Writes the estimate as the text that `--check-config` prints, with what this computer has beside each figure.
+ * @brief Writes the estimate as the text that a file that says to check it prints, with what this computer has beside each figure.
  * @param estimate What the run needs.
  * @param machine What this computer has.
  * @return The text, ending in a newline.

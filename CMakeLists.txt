@@ -373,8 +373,10 @@ target_link_libraries(CudaBandedLib
 # =========================
 # src/cfdSolver/main.cu is deliberately excluded from LIB_SOURCES above (a
 # library can't contain a main()), but nothing previously built it into a
-# runnable program. This is that program: loads a JSON config (see
-# src/cfdSolver/example_config.json) and runs one simulation to completion,
+# runnable program. This is that program: it takes the name of a JSON config
+# file (examples are in src/cfdSolver/exampleConfigs/) and does what the file
+# says with it, which is to run one simulation to completion unless the file
+# asks to be checked or timed first (program.what_to_do_with_this_file),
 # matching ConvMain_3D_Q2D.f90's standalone executable. No extra include
 # dirs needed -- CfdSimulation.h's own includes ("setup/...", "physics/...")
 # resolve against its own directory (src/cfdSolver/) automatically, and

@@ -1,7 +1,7 @@
 /**
  * @file test_resource_estimate.cpp
- * @brief GoogleTest verification of what `cfdSolver --check-config` says a run will need (ResourceEstimate.h) and of how
- * `cfdSolver --measure-speed` reports a rehearsal (SpeedMeasurement.h): the arithmetic of GPU memory, computer memory, disk space and
+ * @brief GoogleTest verification of what a file that says to check it (program.what_to_do_with_this_file) says a run will need (ResourceEstimate.h) and of how
+ * a file that says "measure_speed" reports a rehearsal (SpeedMeasurement.h): the arithmetic of GPU memory, computer memory, disk space and
  * time steps, and the words of the report that put those figures beside what the computer has.
  *
  * Nothing here needs a GPU. Every expected figure is worked out by hand from the layout of the arrays and of the files, as the comments say,
@@ -751,7 +751,7 @@ TEST(ResourceEstimateTest, TheReportSaysWhereTheStepLimitCameFrom) {
     text = render(resource_estimate::estimate(config), oneGpu(kPlentiful));
     EXPECT_TRUE(says(text, "Time steps: at most 20")) << text;
     EXPECT_TRUE(says(text, "the limit that numerics.maximum_number_of_time_steps sets")) << text;
-    EXPECT_TRUE(says(text, "cfdSolver --measure-speed <file>")) << "it says how to find out how long they take";
+    EXPECT_TRUE(says(text, "set program.what_to_do_with_this_file to \"measure_speed\" in the file and run it again")) << "it says how to find out how long they take";
 }
 
 TEST(ResourceEstimateTest, AGpuThatTheComputerLacksIsNamedWithTheFieldsThatAreOnIt) {
@@ -865,9 +865,8 @@ TEST(TimedStepsRuleTest, TimingGoesOnUntilTheFewestStepsAreTimedAndTheSecondsAre
     EXPECT_TRUE(anotherStepIsToBeTimed({0, 3, 20, 0.0}, 2, 0.0));
 }
 
-TEST(UsageTextTest, TheUsageSaysWhatTheCheckAndTheRehearsalDo) {
+TEST(UsageTextTest, TheUsageSaysThatTheFileChoosesBetweenRunningCheckingAndTimingAFewSteps) {
     const std::string usage = config_schema::usageText();
-    EXPECT_TRUE(says(usage, "cfdSolver --check-config <config.json> Checks the file, prints every setting's effective value and what the run will need")) << usage;
-    EXPECT_TRUE(says(usage, "(GPU memory, disk space, time steps), and compares that with this computer; runs nothing.")) << usage;
-    EXPECT_TRUE(says(usage, "cfdSolver --measure-speed <config.json> Takes a few steps on this computer, times them and says how long the run takes; writes nothing.")) << usage;
+    EXPECT_TRUE(says(usage, "cfdSolver <config.json> Does what the file says to do with it: runs the simulation, unless the file's")) << usage;
+    EXPECT_TRUE(says(usage, "program.what_to_do_with_this_file asks for it to be checked or for a few steps to be timed.")) << usage;
 }

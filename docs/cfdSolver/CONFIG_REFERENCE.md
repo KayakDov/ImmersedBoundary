@@ -9,12 +9,15 @@ variable of Alex's Fortran program that the setting replaces.
 - A setting you leave out takes the default listed here. Settings marked required have no default.
 - A misspelt name, a value of the wrong type or outside its range, or a missing required setting stops the program
   before it starts, with every problem listed together.
-- `cfdSolver --check-config <file>` checks a file without running it. `cfdSolver --explain <word>` prints the
-  documentation of every setting that mentions the word. `cfdSolver --example-config one-gpu` and `cfdSolver --example-config two-gpus`
-  print a complete default configuration for a computer with one GPU and for one with two.
+- `cfdSolver <file>` does what the file's `program.what_to_do_with_this_file` says: it runs the simulation, or checks the file without
+  running it, or times a few steps. `cfdSolver --explain <word>` prints the
+  documentation of every setting that mentions the word. The complete default configurations are `default_config_one_gpu_machine.json`
+  (for a computer with one GPU) and `default_config_two_gpu_machine.json` (for one with two), in `src/cfdSolver/exampleConfigs`.
+  Run either by its name, as you run any configuration.
 
 ## Contents
 
+- [What the program does with this file](#section-program) (`program`)
 - [Grid](#section-grid) (`grid`)
 - [Physical problem](#section-physics) (`physics`)
 - [Time stepping and stopping](#section-numerics) (`numerics`)
@@ -34,6 +37,32 @@ variable of Alex's Fortran program that the setting replaces.
 - [GPU: z velocity](#section-gpu.velocity_z) (`gpu.velocity_z`)
 - [GPU: pressure](#section-gpu.pressure) (`gpu.pressure`)
 - [GPU: electric potential](#section-gpu.electric_potential) (`gpu.electric_potential`)
+
+<a id="section-program"></a>
+## What the program does with this file (`program`)
+
+The program takes one argument, the name of this file, and this section says what it does with it. It runs the simulation, unless the file asks to be checked or to have a few steps timed first.
+
+### `program.what_to_do_with_this_file`
+
+**What the program does when it is given this file: run the simulation, check the file, or time a few steps.**
+
+- Type: one of "run", "check", "measure_speed"
+- Default: `"run"`
+- Fortran: None. The original did one thing: it ran.
+- Cost: "check" takes no time to speak of. "measure_speed" takes as long as a few steps and the setting up that every run does.
+- Choices:
+  - "run": Runs the simulation that the file describes. The default.
+  - "check": Lists every setting with the value the run would use, says what the run will need beside what this computer has, and runs nothing.
+  - "measure_speed": Takes a few steps on this computer, times them and says how long the whole run will take; writes nothing.
+
+The program takes one argument, the name of this file, and does what this setting says. Leave it at "run" to run the simulation, which is what you want nearly always.
+
+"check" reads the file and lists every setting with its effective value and whether the file or the default gave it. It then adds up what the run will need, which is memory on each GPU, memory of the computer, disk space and the number of time steps, and sets that beside what this computer has. If the file has mistakes, every one is listed at once. Nothing runs and nothing is written.
+
+"measure_speed" builds what a run builds, takes a few steps on this computer, times them and says how long the whole run will take at that speed. It creates no folder and writes no file. It needs the GPUs that the file names.
+
+To ask one of these questions, change the value, run `cfdSolver <file>`, and change the value back to "run" before you run the simulation. A file that does not give this setting runs.
 
 <a id="section-grid"></a>
 ## Grid (`grid`)
@@ -344,7 +373,7 @@ The temperature is the deviation from the conduction profile 1 - x/aspect_ratio,
 
 Both time levels that the second-order scheme keeps start from the file's values, as they do from a constant, so the first step sees a flow that has not changed. The velocity does not have to satisfy the continuity equation exactly: the original's constants do not either, and the pressure correction of every step brings the velocity onto one that does.
 
-The program reads the file when it loads the configuration, so --check-config reports a word that is neither a number nor a field's name, a value that is not a finite number, a field that is given twice, and a field with too many or too few values, naming the number that the grid needs and the line the trouble is on. In single precision (numerics.floating_point_precision) the values are rounded to 32 bits as they are read, and a number too large for 32 bits is refused. Relative paths are relative to the folder the program is started from.
+The program reads the file when it loads the configuration, so "check" (program.what_to_do_with_this_file) reports a word that is neither a number nor a field's name, a value that is not a finite number, a field that is given twice, and a field with too many or too few values, naming the number that the grid needs and the line the trouble is on. In single precision (numerics.floating_point_precision) the values are rounded to 32 bits as they are read, and a number too large for 32 bits is refused. Relative paths are relative to the folder the program is started from.
 
 Example of the layout, on a grid of 2 x 1 x 1 intervals, which is smaller than the program accepts (each number of intervals must be at least 2) and is used only to keep the example short. The temperature deviation has 3 x 2 x 2 = 12 values and the x velocity has 2 x 2 x 2 = 8:
 
@@ -680,7 +709,7 @@ The wavelength of the sine law is the length of the z axis divided by this numbe
 - Default: `null (not set)`
 - Fortran: None. The original builds its mesh with the tanh law of MeshStretch.f90 and has no way to read one.
 
-When a file is named, the grid lines are exactly the positions in it, and every other setting of this section is ignored. The file has a section for each axis, which begins with a line that holds the axis's letter, x, y or z. The positions of that axis follow, in increasing order, separated by spaces, commas or line ends: the original's X, Y or Z, which are the cell corners including both walls. The first is 0, the last is the length of the axis (physics.aspect_ratio along x, physics.width_ratio along y, 1 along z), and there are intervals + 2 of them, where the intervals are grid.grid_length_x, grid_length_y or grid_length_z. A # begins a comment. The program checks all of this when it reads the file, and --check-config does so too.
+When a file is named, the grid lines are exactly the positions in it, and every other setting of this section is ignored. The file has a section for each axis, which begins with a line that holds the axis's letter, x, y or z. The positions of that axis follow, in increasing order, separated by spaces, commas or line ends: the original's X, Y or Z, which are the cell corners including both walls. The first is 0, the last is the length of the axis (physics.aspect_ratio along x, physics.width_ratio along y, 1 along z), and there are intervals + 2 of them, where the intervals are grid.grid_length_x, grid_length_y or grid_length_z. A # begins a comment. The program checks all of this when it reads the file, and "check" (program.what_to_do_with_this_file) does so too.
 
 Restarting with another grid (restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs) is not available with this setting, because the lines of the file's own grid are not known.
 
@@ -1114,7 +1143,7 @@ Which GPU holds and solves each field, and how. The sections inside it name the 
 
 A file that says nothing about this section gets the placement measured fastest on two GPUs, and so needs two GPUs: GPU 0 holds velocity_x, velocity_z and electric_potential, and GPU 1 holds temperature, velocity_y and pressure. Each GPU then solves two fields by the Thomas algorithm and one by eigendecomposition, and the two GPUs need the same memory. default_config_two_gpu_machine.json writes that placement out. On a computer with one GPU every field goes on GPU 0, which default_config_one_gpu_machine.json does.
 
-Measured at 448 x 448 x 448 in double precision on one machine, one run of each placement: 2.90 s per step for that placement, 3.20 s for the split the program used before (temperature, velocity_x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one GPU. The split {temperature, velocity_y, electric_potential} against {velocity_x, velocity_z, pressure}, in either order, measured about 4.1 s: avoid it. `bash Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on yours, and `cfdSolver --measure-speed` times any one. A run that fits on one GPU is faster on one GPU at small grids (the split took 1.07 to 1.10 times as long at 100 x 100 x 100): split only a large grid or one that does not fit.
+Measured at 448 x 448 x 448 in double precision on one machine, one run of each placement: 2.90 s per step for that placement, 3.20 s for the split the program used before (temperature, velocity_x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one GPU. The split {temperature, velocity_y, electric_potential} against {velocity_x, velocity_z, pressure}, in either order, measured about 4.1 s: avoid it. `bash Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on yours, and program.what_to_do_with_this_file set to "measure_speed" times any one. A run that fits on one GPU is faster on one GPU at small grids (the split took 1.07 to 1.10 times as long at 100 x 100 x 100): split only a large grid or one that does not fit.
 
 ### `gpu.how_gpus_share_fields`
 
@@ -1130,7 +1159,7 @@ Measured at 448 x 448 x 448 in double precision on one machine, one run of each 
 
 Only a run that places fields on more than one GPU is affected. Some GPUs cannot read each other's memory: GeForce cards often cannot, and some motherboards' chipsets do not allow it. `nvidia-smi topo -p2p r` shows OK between two GPUs that can and something else, such as CNS (chipset not supported), between two that cannot.
 
-With "copy" (and with "automatic" on a machine that cannot read directly) the solver copies each field a GPU needs into that GPU's own memory just before the GPU reads it, and drops the copy when the step no longer needs it. The numbers in the results are the same either way. The copies cost GPU memory, about three fields' worth on GPU 0 and two on GPU 1 in the default placement, and time, about eight copies through the computer's memory in each step; `--check-config` includes the memory in its estimate. A run that fits on one GPU is usually faster there at small grids: see "GPU placement" for what was measured.
+With "copy" (and with "automatic" on a machine that cannot read directly) the solver copies each field a GPU needs into that GPU's own memory just before the GPU reads it, and drops the copy when the step no longer needs it. The numbers in the results are the same either way. The copies cost GPU memory, about three fields' worth on GPU 0 and two on GPU 1 in the default placement, and time, about eight copies through the computer's memory in each step; "check" (program.what_to_do_with_this_file) includes the memory in its estimate. A run that fits on one GPU is usually faster there at small grids: see "GPU placement" for what was measured.
 
 <a id="section-gpu.temperature"></a>
 ## GPU: temperature (`gpu.temperature`)

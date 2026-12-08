@@ -47,6 +47,13 @@ enum class Precision {
     Single  ///< 32-bit numbers: about half the memory, and faster on GPUs that do 64-bit arithmetic slowly.
 };
 
+/// @brief What the program does with a configuration file: program.what_to_do_with_this_file.
+enum class WhatToDo {
+    Run,          ///< Runs the simulation that the file describes.
+    Check,        ///< Reads the file, lists every setting and what the run needs, and runs nothing.
+    MeasureSpeed  ///< Takes a few steps on this computer, times them and says how long the run will take; writes nothing.
+};
+
 /// @brief How a GPU gets at the fields that another GPU holds.
 enum class FieldSharing {
     Automatic, ///< Read the other GPU's memory directly where the GPUs allow it, and copy the fields over where they do not.
@@ -80,6 +87,8 @@ constexpr size_t kMaxExtraHistoryProbes = 100;
  * @brief Every setting of a run.
  */
 struct SimulationConfig {
+    WhatToDo whatToDo = WhatToDo::Run; ///< What the program does with the file; not in the original, which only ran. Only carryOutWhatTheFileSays() reads it: runSimulation() runs whatever it holds.
+
     XYZ<int> gridIntervals = XYZ<int>(0, 0, 0); ///< Nx, Ny, Nz: grid intervals along x, y, z.
 
     double aspectRatio = 1.0; ///< AspRa: the cavity's x extent over its height.

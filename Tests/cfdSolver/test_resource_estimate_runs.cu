@@ -1,13 +1,13 @@
 /**
  * @file test_resource_estimate_runs.cu
- * @brief GoogleTest verification that what `cfdSolver --check-config` says a run will need (ResourceEstimate.h) is what a real run takes: every file that a run
+ * @brief GoogleTest verification that what a file that says to check it (program.what_to_do_with_this_file) gets told about what a run will need (ResourceEstimate.h) is what a real run takes: every file that a run
  * leaves is in the estimate, each file has the length the estimate gives it or stays under the ceiling that the estimate gives, the number of steps is the number
  * of lines the run writes, and the GPU memory of a simulation is not below what the estimate counts for its fields. Also that MachineResources.h reads what this
- * computer has, and that `--check-config` puts the estimate in its report and writes nothing.
+ * computer has, and that checking a file puts the estimate in its report and writes nothing.
  *
  * The figures that test_resource_estimate.cpp works out by hand are here compared with files that the program writes: the files are the ground truth, and the
  * estimate may not contradict them. The runs need a CUDA device and skip themselves without one; the reading of the computer's resources and the report of
- * `--check-config` do not.
+ * check of a file do not.
  *
  * The runs are six steps of a cavity of 4 by 5 by 6 intervals, with every optional file switched on, in both precisions, and a second configuration with every
  * optional file off. Every run starts from fields that a few steps visibly change, as in the other run tests.
@@ -30,7 +30,7 @@
 #include <vector>
 
 #include "CfdSimulation.h"
-#include "ConfigCommands.h"
+#include "FileActions.h"
 #include "MachineResources.h"
 #include "ResourceEstimate.h"
 #include "SimulationConfig.h"
@@ -44,7 +44,7 @@ constexpr uint64_t kCudaOverheadBytes = 512ull << 20; ///< What CUDA and its lib
 /// The most of a GPU's free memory that the estimate of a grid may count for the grid to be run by the test of how the uncounted memory grows: the rest is for CUDA's own memory and the working space of the solvers.
 constexpr double kLargestShareOfFreeMemory = 0.4;
 
-/// How much of every further byte that the estimate counts may go uncounted. The report of `--check-config` calls a run safe while what it counts is at most nine tenths of the free memory of the GPU, and the last tenth has to hold CUDA's own memory too:
+/// How much of every further byte that the estimate counts may go uncounted. The report of a file that says to check it calls a run safe while what it counts is at most nine tenths of the free memory of the GPU, and the last tenth has to hold CUDA's own memory too:
 /// a larger share than this left uncounted would use that tenth up on a grid that nearly fills the GPU.
 constexpr double kUncountedShareOfGrowth = 0.05;
 
@@ -508,7 +508,7 @@ TEST_F(ResourceEstimateRunTest, TheMemoryOfTimeAveragingIsOnTheGpusOfTheFieldsIt
 /**
  * What a GPU holds beside the arrays of a simulation is CUDA's own memory: its context, the handles of its libraries and their workspaces, and what the driver adds
  * by rounding. That is a fixed amount, about the same for a small grid and a large one. If the estimate left uncounted something that grows with the grid, such as an
- * array of the size of a field, the report of `--check-config` would call a large grid safe that does not fit, although it is right for the small grids of the other
+ * array of the size of a field, the report of a file that says to check it would call a large grid safe that does not fit, although it is right for the small grids of the other
  * tests. So the same simulation is built at 64, 128 and 192 intervals along each axis, as many of them as fit comfortably in the free memory, and what is taken beside
  * the estimate at each larger grid may exceed what is taken at the smallest by no more than a small share of the arrays that it counts more.
  */
@@ -718,21 +718,18 @@ TEST_F(MissingGpuTest, ARunThatNeedsAMissingGpuIsRefusedBeforeAnythingIsMadeOrWr
 
 namespace {
 
-/// @brief What `cfdSolver` printed and returned for one request.
+/// @brief What `cfdSolver` printed and returned for one file.
 struct CommandResult {
     int status;
     std::string out, err;
 };
 
-/// @return What `cfdSolver` prints and returns when started with `arguments`.
-CommandResult runCommand(std::vector<std::string> arguments) {
-    arguments.insert(arguments.begin(), "cfdSolver");
-    std::vector<char*> argv;
-    for (std::string& argument : arguments) argv.push_back(argument.data());
+/// @return What `cfdSolver` prints and returns when it is given the configuration file at `path` and nothing else.
+CommandResult runFile(const std::string& path) {
     testing::internal::CaptureStdout();
     testing::internal::CaptureStderr();
     CommandResult result;
-    result.status = config_schema::runConfigCommand((int)argv.size(), argv.data());
+    result.status = carryOutWhatTheFileSays(path);
     result.out = testing::internal::GetCapturedStdout();
     result.err = testing::internal::GetCapturedStderr();
     return result;
@@ -740,15 +737,21 @@ CommandResult runCommand(std::vector<std::string> arguments) {
 
 } // namespace
 
-TEST_F(CheckConfigEstimateTest, TheReportOfCheckConfigEndsWithWhatTheRunWillNeedAndWritesNothing) {
+/// @return `text`, a configuration, with program.what_to_do_with_this_file given as "check".
+std::string sayingToCheck(std::string text) {
+    text.insert(text.find('{') + 1, "\n  \"program\": { \"what_to_do_with_this_file\": \"check\" },");
+    return text;
+}
+
+TEST_F(CheckConfigEstimateTest, TheReportOfAFileThatSaysToCheckEndsWithWhatTheRunWillNeedAndWritesNothing) {
     const TemporaryFolder folders;
     const std::filesystem::path outputFolder = folders.inside("never_made");
     const std::filesystem::path file = folders.inside("config.json");
     {
         std::ofstream out(file);
-        out << configText(outputFolder.string(), everythingOn("double"));
+        out << sayingToCheck(configText(outputFolder.string(), everythingOn("double")));
     }
-    const CommandResult result = runCommand({"--check-config", file.string()});
+    const CommandResult result = runFile(file.string());
     EXPECT_EQ(result.status, 0) << result.err;
     EXPECT_EQ(result.err, "");
     EXPECT_TRUE(contains(result.out, "is a valid configuration.")) << result.out;
@@ -761,6 +764,7 @@ TEST_F(CheckConfigEstimateTest, TheReportOfCheckConfigEndsWithWhatTheRunWillNeed
                                 "must be free."})
         EXPECT_TRUE(contains(flat(result.out), heading)) << heading << "\n" << result.out;
     EXPECT_FALSE(std::filesystem::exists(outputFolder)) << "checking a file must not create the output directory";
+    EXPECT_TRUE(contains(result.out, "The simulation was not run: program.what_to_do_with_this_file is \"check\" in this file. Set it to \"run\" to run it.")) << result.out;
     std::printf("%s\n", result.out.substr(needs).c_str());
 }
 
@@ -769,9 +773,9 @@ TEST_F(CheckConfigEstimateTest, AFileThatIsNotAcceptedGetsNoEstimate) {
     const std::filesystem::path file = folders.inside("bad.json");
     {
         std::ofstream out(file);
-        out << R"({ "grid": { "grid_length_x": 4 } })";
+        out << sayingToCheck(R"({ "grid": { "grid_length_x": 4 } })");
     }
-    const CommandResult result = runCommand({"--check-config", file.string()});
+    const CommandResult result = runFile(file.string());
     EXPECT_EQ(result.status, 1);
     EXPECT_FALSE(contains(result.out, "What this run will need"));
     EXPECT_TRUE(contains(result.err, "Config error:")) << result.err;

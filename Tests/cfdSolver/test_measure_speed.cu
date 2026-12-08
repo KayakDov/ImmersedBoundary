@@ -1,13 +1,13 @@
 /**
  * @file test_measure_speed.cu
- * @brief GoogleTest verification of `cfdSolver --measure-speed`: that a rehearsal takes the steps its plan asks for and times each of them, that it
- * writes nothing and creates no folder, that it fails where the run would fail, and that the command reports it and refuses what it cannot do.
+ * @brief GoogleTest verification of what a file that says "measure_speed" (program.what_to_do_with_this_file) does: that a rehearsal takes the steps its plan asks for and
+ * times each of them, that it writes nothing and creates no folder, that it fails where the run would fail, and that the program reports it and refuses what it cannot do.
  *
  * What the rehearsal measures cannot be checked against a known time, so these tests check what can be known: how many steps were taken and timed, that the
  * times are positive and ordered, that the stopping rule of the plan is the rule that the plan states, and that the files and folders that a run would make
  * are not made. test_resource_estimate.cpp checks the words of the report.
  *
- * The rehearsals need a CUDA device and skip themselves without one; the command's refusals need none.
+ * The rehearsals need a CUDA device and skip themselves without one; the refusals need none.
  */
 #include <gtest/gtest.h>
 #include <cuda_runtime.h>
@@ -26,9 +26,9 @@
 
 #include "CfdSimulation.h"
 #include "ConfigCommands.h"
+#include "FileActions.h"
 #include "ResourceEstimate.h"
 #include "SimulationConfig.h"
-#include "SpeedCommand.h"
 #include "SpeedMeasurement.h"
 
 using namespace resource_estimate;
@@ -189,21 +189,21 @@ private:
 };
 class SpeedPlanTest : public RestoresTheCurrentGpu {};
 class MeasureSpeedTest : public RestoresTheCurrentGpu {};
-class SpeedCommandTest : public RestoresTheCurrentGpu {};
+class MeasureSpeedFileTest : public RestoresTheCurrentGpu {};
 
 } // namespace
 
-TEST_F(SpeedPlanTest, TheCommandRehearsesThreeWarmUpStepsThenThreeToTwentyTimedStepsForUpToTenSeconds) {
-    const SpeedPlan plan = speedCommandPlan();
+TEST_F(SpeedPlanTest, AFileThatSaysToMeasureTheSpeedRehearsesThreeWarmUpStepsThenThreeToTwentyTimedStepsForUpToTenSeconds) {
+    const SpeedPlan plan = speedTrialPlan();
     EXPECT_EQ(plan.warmUpSteps, 3);
     EXPECT_EQ(plan.fewestTimedSteps, 3);
     EXPECT_EQ(plan.mostTimedSteps, 20);
     EXPECT_DOUBLE_EQ(plan.secondsToSpend, 10.0);
 }
 
-TEST_F(SpeedPlanTest, TheUsageTextListsTheRequest) {
+TEST_F(SpeedPlanTest, TheUsageTextSaysWhichSettingOfTheFileAsksForTheRehearsal) {
     const std::string usage = config_schema::usageText();
-    EXPECT_TRUE(contains(usage, "cfdSolver --measure-speed <config.json>")) << usage;
+    EXPECT_TRUE(contains(usage, "program.what_to_do_with_this_file")) << usage;
 }
 
 TEST_F(MeasureSpeedTest, TheRehearsalTakesTheWarmUpStepsAndTheFewestTimedStepsWhenNoTimeIsToBeSpent) {
@@ -371,18 +371,21 @@ struct CommandResult {
     std::string out, err;
 };
 
-/// @return What `cfdSolver` prints and returns for the speed request when started with `arguments`; the program's own name is added.
-CommandResult runSpeed(std::vector<std::string> arguments) {
-    arguments.insert(arguments.begin(), "cfdSolver");
-    std::vector<char*> argv;
-    for (std::string& argument : arguments) argv.push_back(argument.data());
+/// @return What `cfdSolver` prints and returns when it is given the configuration file at `path` and nothing else.
+CommandResult runFile(const std::string& path) {
     CapturedStdout out;
     CapturedStderr err;
     CommandResult result;
-    result.status = runSpeedCommand((int)argv.size(), argv.data());
+    result.status = carryOutWhatTheFileSays(path);
     result.out = out.finish();
     result.err = err.finish();
     return result;
+}
+
+/// @return `text`, a configuration, with program.what_to_do_with_this_file given as "measure_speed".
+std::string sayingToMeasureTheSpeed(std::string text) {
+    text.insert(text.find('{') + 1, "\n  \"program\": { \"what_to_do_with_this_file\": \"measure_speed\" },");
+    return text;
 }
 
 /// @brief Writes `text` to the file `path`.
@@ -393,78 +396,49 @@ void writeFile(const std::filesystem::path& path, const std::string& text) {
 
 } // namespace
 
-TEST_F(SpeedCommandTest, ArgumentsThatAreNotItsRequestAreLeftForTheOtherRequestsAndTheSimulation) {
-    for (const std::vector<std::string>& arguments : std::vector<std::vector<std::string>>{
-             {}, {"config.json"}, {"--check-config", "config.json"}, {"--explain", "x"}, {"--help"}, {"--measure"}, {"--measure-speed-please", "config.json"}, {"-measure-speed"}}) {
-        const CommandResult result = runSpeed(arguments);
-        EXPECT_EQ(result.status, -1) << (arguments.empty() ? "no argument" : arguments[0]);
-        EXPECT_EQ(result.out, "");
-        EXPECT_EQ(result.err, "");
-    }
-}
-
-TEST_F(SpeedCommandTest, ItNeedsTheConfigurationFileAndNothingMore) {
-    CommandResult result = runSpeed({"--measure-speed"});
-    EXPECT_EQ(result.status, 1);
-    EXPECT_EQ(result.out, "");
-    EXPECT_TRUE(contains(result.err, "\"--measure-speed\" needs the configuration file and nothing more.")) << result.err;
-    EXPECT_TRUE(contains(result.err, config_schema::usageText())) << "the usage text follows";
-
-    result = runSpeed({"--measure-speed", "a.json", "b.json"});
-    EXPECT_EQ(result.status, 1);
-    EXPECT_TRUE(contains(result.err, "needs the configuration file and nothing more")) << result.err;
-}
-
-TEST_F(SpeedCommandTest, AFileThatCannotBeReadIsAConfigurationError) {
-    const TemporaryFolder folders;
-    const CommandResult result = runSpeed({"--measure-speed", folders.inside("no_such_file.json").string()});
-    EXPECT_EQ(result.status, 1);
-    EXPECT_EQ(result.out, "") << "nothing is said about timing before the file is read";
-    EXPECT_TRUE(contains(result.err, "Config error:")) << result.err;
-}
-
-TEST_F(SpeedCommandTest, AFileThatIsNotAcceptedIsAConfigurationErrorAndNothingIsTimed) {
+TEST_F(MeasureSpeedFileTest, AFileThatIsNotAcceptedIsAConfigurationErrorAndNothingIsTimed) {
     const TemporaryFolder folders;
     const std::filesystem::path file = folders.inside("bad.json");
-    writeFile(file, R"({ "grid": { "grid_length_x": 4 } })");
-    const CommandResult result = runSpeed({"--measure-speed", file.string()});
+    writeFile(file, sayingToMeasureTheSpeed(R"({ "grid": { "grid_length_x": 4 } })"));
+    const CommandResult result = runFile(file.string());
     EXPECT_EQ(result.status, 1);
     EXPECT_EQ(result.out, "");
     EXPECT_TRUE(contains(result.err, "Config error:")) << result.err;
 }
 
-TEST_F(SpeedCommandTest, AFileThatIsAcceptedIsRehearsedAndTheReportSaysHowLongTheRunTakes) {
+TEST_F(MeasureSpeedFileTest, AFileThatIsAcceptedIsRehearsedAndTheReportSaysHowLongTheRunTakes) {
     if (deviceCount() < 1) GTEST_SKIP() << "no CUDA device";
     const TemporaryFolder folders;
     const std::filesystem::path outputFolder = folders.inside("never_made");
     const std::filesystem::path file = folders.inside("config.json");
-    writeFile(file, configText(outputFolder.string(), "double", ""));
-    const CommandResult result = runSpeed({"--measure-speed", file.string()});
+    writeFile(file, sayingToMeasureTheSpeed(configText(outputFolder.string(), "double", "")));
+    const CommandResult result = runFile(file.string());
     EXPECT_EQ(result.status, 0) << result.err;
     EXPECT_EQ(result.err, "");
     EXPECT_EQ(result.out.rfind("Timing a few steps of " + file.string() + " on this computer. Nothing is written.\n", 0), 0u) << result.out;
     for (const char* part : {"How long this run takes on this computer, from a rehearsal of a few steps (nothing was written):", "Setting up: ", "Stepping: ",
                              " a step in double precision, the mean of ", " steps timed after 3 warm-up steps", "The run: at most 6 steps, so about ",
-                             "Not included, and added to this: writing the files"})
+                             "Not included, and added to this: writing the files",
+                             "The simulation was not run: program.what_to_do_with_this_file is \"measure_speed\" in this file. Set it to \"run\" to run it."})
         EXPECT_TRUE(contains(flat(result.out), flat(part))) << part << "\n" << result.out;
     EXPECT_FALSE(std::filesystem::exists(outputFolder)) << "a rehearsal makes no output folder";
     std::printf("%s\n", result.out.c_str());
 }
 
-TEST_F(SpeedCommandTest, ARehearsalThatFailsIsASimulationErrorAndTheReportIsNotPrinted) {
+TEST_F(MeasureSpeedFileTest, ARehearsalThatFailsIsASimulationErrorAndTheReportIsNotPrinted) {
     if (deviceCount() < 1) GTEST_SKIP() << "no CUDA device";
     const TemporaryFolder folders;
     const std::filesystem::path file = folders.inside("config.json");
-    writeFile(file, configText(folders.inside("out").string(), "double",
-                               R"(, "restart": { "resume_from_this_restart_file": ")" + folders.inside("there_is_no_such_file.cfdc").string() + R"(" })"));
-    const CommandResult result = runSpeed({"--measure-speed", file.string()});
+    writeFile(file, sayingToMeasureTheSpeed(configText(folders.inside("out").string(), "double",
+                               R"(, "restart": { "resume_from_this_restart_file": ")" + folders.inside("there_is_no_such_file.cfdc").string() + R"(" })")));
+    const CommandResult result = runFile(file.string());
     EXPECT_EQ(result.status, 2);
     EXPECT_TRUE(contains(result.err, "Simulation error:")) << result.err;
     EXPECT_FALSE(contains(result.out, "How long this run takes")) << result.out;
     EXPECT_TRUE(contains(result.out, "Timing a few steps of ")) << "it said what it was about to do";
 }
 
-TEST_F(SpeedCommandTest, AGpuThatThisComputerLacksIsASimulationErrorThatNamesItAndTheFieldsOnIt) {
+TEST_F(MeasureSpeedFileTest, AGpuThatThisComputerLacksIsASimulationErrorThatNamesItAndTheFieldsOnIt) {
     const TemporaryFolder folders;
     std::string text = configText(folders.inside("out").string(), "double", "");
     const std::string onDevice0 = R"("pressure": { "gpu_index_that_holds_and_solves_this_field": 0 })";
@@ -472,8 +446,8 @@ TEST_F(SpeedCommandTest, AGpuThatThisComputerLacksIsASimulationErrorThatNamesItA
     ASSERT_NE(text.find(onDevice0), std::string::npos);
     text.replace(text.find(onDevice0), onDevice0.size(), onDevice99);
     const std::filesystem::path file = folders.inside("config.json");
-    writeFile(file, text);
-    const CommandResult result = runSpeed({"--measure-speed", file.string()});
+    writeFile(file, sayingToMeasureTheSpeed(text));
+    const CommandResult result = runFile(file.string());
     EXPECT_EQ(result.status, 2) << result.err;
     const int count = deviceCount();
     const std::string has = count == 0 ? "no CUDA GPU" : count == 1 ? "1 GPU, numbered 0" : std::to_string(count) + " GPUs, numbered 0 to " + std::to_string(count - 1);

@@ -470,7 +470,7 @@ TEST(InitialFieldsFileConfigTest, ANamedFileThatIsGoodLoadsAndItsPathIsKept) {
     EXPECT_EQ(config.initialPressure, 1e-6) << "the constants are still there, for the fields the file leaves out";
 }
 
-/// The file is read when the configuration is loaded, so a wrong file stops the run before a GPU is touched, and --check-config says so.
+/// The file is read when the configuration is loaded, so a wrong file stops the run before a GPU is touched, and checking the file says so.
 TEST(InitialFieldsFileConfigTest, AFileThatIsWrongIsReportedAtLoadingWithTheSettingTheFileAndTheLine) {
     const InitialFieldsTestFile tooShort("cfd_initial_fields_config_short.txt", section("x_velocity", kVelocityX - 1, 0));
     const std::string message = problemsOf(namingFile(tooShort.path()));
@@ -512,7 +512,7 @@ TEST(InitialFieldsFileConfigTest, TheFileIsCheckedAgainstThePrecisionOfTheRun) {
     EXPECT_TRUE(contains(message, "\"1e39\" is too large for single precision")) << message;
 }
 
-/// Reading the settings back is how --check-config shows them, so the path has to come back as it went in.
+/// Reading the settings back is how checking a file shows them, so the path has to come back as it went in.
 TEST(InitialFieldsFileConfigTest, ThePathReadsBackAsItWasGiven) {
     const InitialFieldsTestFile file("cfd_initial_fields_config_readback.txt", kEveryField);
     const config_schema::LoadedConfig loaded = config_schema::loadConfig(configWith(namingFile(file.path()), "", "double"), "the test");

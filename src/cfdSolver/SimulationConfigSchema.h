@@ -137,6 +137,14 @@ struct LoadedConfig {
  */
 LoadedConfig loadConfig(const std::string& text, const std::string& source);
 
+/**
+ * @brief Reads a configuration from a file; loadConfig() with the file's text.
+ * @param path Path to the JSON file.
+ * @return The configuration, and which settings the file gave.
+ * @throws std::runtime_error if the file cannot be opened, or for the reasons loadConfig() throws.
+ */
+LoadedConfig loadConfigFile(const std::string& path);
+
 /// @return Every problem the cross-setting rules find in `config`, one sentence each.
 std::vector<std::string> crossCheck(const SimulationConfig& config);
 
@@ -161,12 +169,6 @@ std::string renderExampleConfig(ExampleFor machine);
  * @return The name the file for that computer is shipped under, in the folder exampleConfigs.
  */
 std::string exampleFileName(ExampleFor machine);
-
-/**
- * @param word What a person typed after `--example-config`.
- * @return The kind of computer it names, which is "one-gpu" or "two-gpus"; nothing if it names neither.
- */
-std::optional<ExampleFor> exampleForWord(const std::string& word);
 
 /// @return The reference manual, in Markdown.
 std::string renderReferenceMarkdown();

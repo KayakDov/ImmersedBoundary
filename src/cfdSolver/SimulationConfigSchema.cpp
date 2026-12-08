@@ -239,6 +239,9 @@ private:
 /// @brief The sections, in presentation order.
 std::vector<SectionInfo> buildSections() {
     return {
+        {"program", {}, "What the program does with this file",
+         "The program takes one argument, the name of this file, and this section says what it does with it. It runs the simulation, unless the "
+         "file asks to be checked or to have a few steps timed first."},
         {"grid", {}, "Grid",
          "How finely the cavity is divided. The cavity is a box whose height runs along z, and each axis is cut into the number of "
          "intervals given here. Every run must say what grid it uses."},
@@ -280,8 +283,8 @@ std::vector<SectionInfo> buildSections() {
          "Measured at 448 x 448 x 448 in double precision on one machine, one run of each placement: 2.90 s per step for that placement, "
          "3.20 s for the split the program used before (temperature, velocity_x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one "
          "GPU. The split {temperature, velocity_y, electric_potential} against {velocity_x, velocity_z, pressure}, in either order, measured "
-         "about 4.1 s: avoid it. `bash Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on yours, and `cfdSolver "
-         "--measure-speed` times any one. A run that fits on one GPU is faster on one GPU at small grids (the split took 1.07 to 1.10 times "
+         "about 4.1 s: avoid it. `bash Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on yours, and "
+         "program.what_to_do_with_this_file set to \"measure_speed\" times any one. A run that fits on one GPU is faster on one GPU at small grids (the split took 1.07 to 1.10 times "
          "as long at 100 x 100 x 100): split only a large grid or one that does not fit."},
         {"gpu.temperature", {}, "GPU: temperature", "Where the temperature is solved."},
         {"gpu.velocity_x", {"gpu.vx"}, "GPU: x velocity", "Where the x component of the velocity is solved."},
@@ -309,8 +312,8 @@ void addFieldSharingSetting(std::vector<Setting>& settings) {
                      "With \"copy\" (and with \"automatic\" on a machine that cannot read directly) the solver copies each field a GPU needs into "
                      "that GPU's own memory just before the GPU reads it, and drops the copy when the step no longer needs it. The numbers in the "
                      "results are the same either way. The copies cost GPU memory, about three fields' worth on GPU 0 and two on GPU 1 in the "
-                     "default placement, and time, about eight copies through the computer's memory in each step; `--check-config` includes the "
-                     "memory in its estimate. A run that fits on one GPU is usually faster there at small grids: see \"GPU placement\" for what "
+                     "default placement, and time, about eight copies through the computer's memory in each step; \"check\" "
+                     "(program.what_to_do_with_this_file) includes the memory in its estimate. A run that fits on one GPU is usually faster there at small grids: see \"GPU placement\" for what "
                      "was measured.")
             .fortran("None. The original ran on the CPU.")
             .bindChoice<FieldSharing>([](auto& c) -> auto& { return c.fieldSharing; },
@@ -369,6 +372,26 @@ void addGpuSettings(std::vector<Setting>& settings, const std::string& section, 
 std::vector<Setting> buildSettings() {
     std::vector<Setting> settings;
     auto add = [&settings](Setting setting) { settings.push_back(std::move(setting)); };
+
+    // ---------------------------------------------------------------- program
+    add(Entry("program", "what_to_do_with_this_file")
+            .option("run", {}, "Runs the simulation that the file describes. The default.")
+            .option("check", {}, "Lists every setting with the value the run would use, says what the run will need beside what this computer has, and runs nothing.")
+            .option("measure_speed", {}, "Takes a few steps on this computer, times them and says how long the whole run will take; writes nothing.")
+            .summary("What the program does when it is given this file: run the simulation, check the file, or time a few steps.")
+            .details("The program takes one argument, the name of this file, and does what this setting says. Leave it at \"run\" to run the "
+                     "simulation, which is what you want nearly always.\n\n"
+                     "\"check\" reads the file and lists every setting with its effective value and whether the file or the default gave it. "
+                     "It then adds up what the run will need, which is memory on each GPU, memory of the computer, disk space and the number of "
+                     "time steps, and sets that beside what this computer has. If the file has mistakes, every one is listed at once. "
+                     "Nothing runs and nothing is written.\n\n"
+                     "\"measure_speed\" builds what a run builds, takes a few steps on this computer, times them and says how long the whole "
+                     "run will take at that speed. It creates no folder and writes no file. It needs the GPUs that the file names.\n\n"
+                     "To ask one of these questions, change the value, run `cfdSolver <file>`, and change the value back to \"run\" before you "
+                     "run the simulation. A file that does not give this setting runs.")
+            .cost("\"check\" takes no time to speak of. \"measure_speed\" takes as long as a few steps and the setting up that every run does.")
+            .fortran("None. The original did one thing: it ran.")
+            .bindChoice<WhatToDo>([](auto& c) -> auto& { return c.whatToDo; }, {WhatToDo::Run, WhatToDo::Check, WhatToDo::MeasureSpeed}));
 
     // ---------------------------------------------------------------- grid
     const char* gridDetails =
@@ -600,7 +623,7 @@ std::vector<Setting> buildSettings() {
                      "the first step sees a flow that has not changed. The velocity does not have to satisfy the continuity equation "
                      "exactly: the original's constants do not either, and the pressure correction of every step brings the velocity "
                      "onto one that does.\n\n"
-                     "The program reads the file when it loads the configuration, so --check-config reports a word that is neither a number "
+                     "The program reads the file when it loads the configuration, so \"check\" (program.what_to_do_with_this_file) reports a word that is neither a number "
                      "nor a field's name, a value that is not a finite number, a field that is given twice, and a field with too many or too "
                      "few values, naming the number that the grid needs and the line the trouble is on. In single precision "
                      "(numerics.floating_point_precision) the values are rounded to 32 bits as they are read, and a number too large for 32 "
@@ -741,7 +764,7 @@ std::vector<Setting> buildSettings() {
                      "the cell corners including both walls. The first is 0, the last is the length of the axis (physics.aspect_ratio along x, "
                      "physics.width_ratio along y, 1 along z), and there are intervals + 2 of them, where the intervals are grid.grid_length_x, "
                      "grid_length_y or grid_length_z. A # begins a comment. The program checks all of this when it reads the file, and "
-                     "--check-config does so too.\n\n"
+                     "\"check\" (program.what_to_do_with_this_file) does so too.\n\n"
                      "Restarting with another grid (restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs) is not "
                      "available with this setting, because the lines of the file's own grid are not known.\n\n"
                      "Relative paths are relative to the folder the program is started from.")

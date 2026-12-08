@@ -212,7 +212,8 @@ std::string exampleHeader(ExampleFor machine) {
                     "entry whose name begins with an underscore, which is a place for notes to yourself. Every setting shown has its default value, "
                     "or for the required settings a typical value; where a setting shows another value, the comment above it says so. Delete any "
                     "setting you do not want to change, except the required ones.\n\n"
-                    "Run `cfdSolver --check-config <file>` to check a file without running it, and `cfdSolver --explain <word>` for the full "
+                    "To check this file without running it, or to time a few steps of it, set the first setting, what_to_do_with_this_file, to "
+                    "\"check\" or \"measure_speed\", run `cfdSolver <this file>`, and set it back to \"run\". `cfdSolver --explain <word>` prints the full "
                     "documentation of any setting.", 100, comment);
 }
 
@@ -324,12 +325,6 @@ std::string exampleFileName(ExampleFor machine) {
     return machine == ExampleFor::OneGpu ? "default_config_one_gpu_machine.json" : "default_config_two_gpu_machine.json";
 }
 
-std::optional<ExampleFor> exampleForWord(const std::string& word) {
-    if (word == "one-gpu") return ExampleFor::OneGpu;
-    if (word == "two-gpus") return ExampleFor::TwoGpus;
-    return std::nullopt;
-}
-
 std::string renderReferenceMarkdown() {
     std::ostringstream out;
     out << "# cfdSolver configuration reference\n\n"
@@ -341,9 +336,11 @@ std::string renderReferenceMarkdown() {
         << "- A setting you leave out takes the default listed here. Settings marked required have no default.\n"
         << "- A misspelt name, a value of the wrong type or outside its range, or a missing required setting stops the program\n"
         << "  before it starts, with every problem listed together.\n"
-        << "- `cfdSolver --check-config <file>` checks a file without running it. `cfdSolver --explain <word>` prints the\n"
-        << "  documentation of every setting that mentions the word. `cfdSolver --example-config one-gpu` and `cfdSolver --example-config two-gpus`\n"
-        << "  print a complete default configuration for a computer with one GPU and for one with two.\n\n"
+        << "- `cfdSolver <file>` does what the file's `program.what_to_do_with_this_file` says: it runs the simulation, or checks the file without\n"
+        << "  running it, or times a few steps. `cfdSolver --explain <word>` prints the\n"
+        << "  documentation of every setting that mentions the word. The complete default configurations are `" << exampleFileName(ExampleFor::OneGpu) << "`\n"
+        << "  (for a computer with one GPU) and `" << exampleFileName(ExampleFor::TwoGpus) << "` (for one with two), in `src/cfdSolver/exampleConfigs`.\n"
+        << "  Run either by its name, as you run any configuration.\n\n"
         << "## Contents\n\n";
     for (const SectionInfo& section : allSections())
         out << "- [" << section.title << "](#section-" << section.path << ") (`" << section.path << "`)\n";

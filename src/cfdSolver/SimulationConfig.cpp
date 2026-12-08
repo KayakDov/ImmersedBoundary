@@ -17,10 +17,16 @@ SimulationConfig SimulationConfig::loadFromText(const std::string& text, const s
     return config_schema::loadConfig(text, source).config;
 }
 
-SimulationConfig SimulationConfig::loadFromFile(const std::string& path) {
+SimulationConfig SimulationConfig::loadFromFile(const std::string& path) { return config_schema::loadConfigFile(path).config; }
+
+namespace config_schema {
+
+LoadedConfig loadConfigFile(const std::string& path) {
     std::ifstream in(path);
     if (!in) throw std::runtime_error("Could not open config file: " + path);
     std::ostringstream text;
     text << in.rdbuf();
-    return loadFromText(text.str(), path);
+    return loadConfig(text.str(), path);
 }
+
+} // namespace config_schema

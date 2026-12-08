@@ -11,9 +11,25 @@
 // typical value; where a setting shows another value, the comment above it says so. Delete any
 // setting you do not want to change, except the required ones.
 //
-// Run `cfdSolver --check-config <file>` to check a file without running it, and `cfdSolver
-// --explain <word>` for the full documentation of any setting.
+// To check this file without running it, or to time a few steps of it, set the first setting,
+// what_to_do_with_this_file, to "check" or "measure_speed", run `cfdSolver <this file>`, and set it
+// back to "run". `cfdSolver --explain <word>` prints the full documentation of any setting.
 {
+  // ---- What the program does with this file ----
+  // The program takes one argument, the name of this file, and this section says what it does with
+  // it. It runs the simulation, unless the file asks to be checked or to have a few steps timed
+  // first.
+  "program": {
+    // What the program does when it is given this file: run the simulation, check the file, or time
+    // a few steps.
+    // Fortran: None. The original did one thing: it ran.
+    // Allowed: one of "run", "check", "measure_speed".
+    //   "run": Runs the simulation that the file describes. The default.
+    //   "check": Lists every setting with the value the run would use, says what the run will need beside what this computer has, and runs nothing.
+    //   "measure_speed": Takes a few steps on this computer, times them and says how long the whole run will take; writes nothing.
+    "what_to_do_with_this_file": "run"
+  },
+
   // ---- Grid ----
   // How finely the cavity is divided. The cavity is a box whose height runs along z, and each axis
   // is cut into the number of intervals given here. Every run must say what grid it uses.
@@ -546,9 +562,10 @@
   // velocity_x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one GPU. The split
   // {temperature, velocity_y, electric_potential} against {velocity_x, velocity_z, pressure}, in
   // either order, measured about 4.1 s: avoid it. `bash Tests/cfdSolver/gpu_placement_trial.sh`
-  // times the twelve placements on yours, and `cfdSolver --measure-speed` times any one. A run that
-  // fits on one GPU is faster on one GPU at small grids (the split took 1.07 to 1.10 times as long
-  // at 100 x 100 x 100): split only a large grid or one that does not fit.
+  // times the twelve placements on yours, and program.what_to_do_with_this_file set to
+  // "measure_speed" times any one. A run that fits on one GPU is faster on one GPU at small grids
+  // (the split took 1.07 to 1.10 times as long at 100 x 100 x 100): split only a large grid or one
+  // that does not fit.
   "gpu": {
     // How a field on one GPU is made available to a GPU that needs to read it, when the fields are
     // split over two GPUs.

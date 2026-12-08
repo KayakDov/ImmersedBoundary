@@ -364,7 +364,7 @@ std::string stepsSentence(const Estimate& estimate) {
          << shortNumber(estimate.timeStep) << ")";
     if (estimate.stopsAtStepLimit) text << ", the limit that numerics.maximum_number_of_time_steps sets";
     else text << ", fewer if every residual falls below numerics.stop_early_when_largest_residual_is_below first";
-    text << ". How long they take depends on the GPU and the grid, which the settings do not say.\n\nTo time a few steps on this computer, run `cfdSolver --measure-speed <file>`.";
+    text << ". How long they take depends on the GPU and the grid, which the settings do not say.\n\nTo time a few steps on this computer, set program.what_to_do_with_this_file to \"measure_speed\" in the file and run it again.";
     return text.str();
 }
 
