@@ -64,7 +64,7 @@ void requireListsOfOneLength(const SimulationConfig& config) {
     for (size_t axis = 0; axis < 3; ++axis) {
         const size_t length = config.extraHistoryProbePositions[axis].size();
         if (length == 0 || length == count) continue;
-        throw std::invalid_argument(std::string("cfdSolver: history_probe.") + axisLetters[axis] + "_positions_of_extra_probes has " + std::to_string(length) +
+        throw std::invalid_argument(std::string("cfdSolver: history_probe_extra_positions.") + axisLetters[axis] + " has " + std::to_string(length) +
                                     (length == 1 ? " entry" : " entries") + ", but the longest of the three lists of extra probe positions has " +
                                     std::to_string(count) + "; the lists that are not empty must be as long as each other");
     }

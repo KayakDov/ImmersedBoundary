@@ -1,5 +1,5 @@
 // ================================================================================================
-// DEFAULT CONFIGURATION FOR A COMPUTER WITH TWO GPUS
+// CONFIGURATION FOR A COMPUTER WITH TWO GPUS
 // ================================================================================================
 //
 // GPU 0 solves velocity_x, velocity_z and electric_potential, and GPU 1 solves temperature,
@@ -9,87 +9,74 @@
 //
 // This file gives every setting of cfdSolver. Lines that begin with // are comments, and the
 // program ignores them. So does any entry whose name begins with an underscore, which is a place
-// for notes to yourself. Every setting shown has its default value, or for the required settings a
-// typical value; where a setting shows another value, the comment above it says so. Delete any
-// setting you do not want to change, except the required ones.
+// for notes to yourself. Change the value of any setting that you want to change, and leave the
+// others as they are.
 //
-// To check this file without running it, or to time a few steps of it, set the first setting,
-// what_to_do_with_this_file, to "check" or "measure_speed", run `cfdSolver <this file>`, and set it
-// back to "run". `cfdSolver --explain <word>` prints the full documentation of any setting.
+// To check this file without running it, to time a few steps of it, or to find the largest grid
+// that fits, set the first setting, what_to_do_with_this_file, to "check", "measure_speed" or
+// "find_largest_grid", run `cfdSolver <this file>`, and set it back to "run". `cfdSolver --explain
+// <word>` prints the full documentation of any setting.
 {
   // ---- What the program does with this file ----
   // The program takes one argument, the name of this file, and this section says what it does with
   // it. It runs the simulation, unless the file asks to be checked or to have a few steps timed
   // first.
   "program": {
-    // What the program does when it is given this file: run the simulation, check the file, or time
-    // a few steps.
+    // What the program does when it is given this file: run the simulation, check the file, time a
+    // few steps, or find the largest grid that fits.
     // Fortran: None. The original did one thing: it ran.
-    // Allowed: one of "run", "check", "measure_speed".
-    //   "run": Runs the simulation that the file describes. The default.
+    // Allowed: one of "run", "check", "measure_speed", "find_largest_grid".
+    //   "run": Runs the simulation that the file describes.
     //   "check": Lists every setting with the value the run would use, says what the run will need beside what this computer has, and runs nothing.
     //   "measure_speed": Takes a few steps on this computer, times them and says how long the whole run will take; writes nothing.
+    //   "find_largest_grid": Says the largest grid that this computer's GPUs hold with this file's settings, precision included; writes nothing.
     "what_to_do_with_this_file": "run"
   },
 
   // ---- Grid ----
-  // How finely the cavity is divided. The cavity is a box whose height runs along z, and each axis
-  // is cut into the number of intervals given here. Every run must say what grid it uses.
-  "grid": {
+  // How finely the cavity is divided: the number of grid intervals along each axis. The cavity is a
+  // box whose height runs along z. Every run must say what grid it uses.
+  "grid_length": {
     // How many intervals the cavity is divided into along x.
-    // REQUIRED.
     // Fortran: Nx, Conv.dat
     // Allowed: whole number, at least 2.
-    "grid_length_x": 100,
+    "x": 100,
 
     // How many intervals the cavity is divided into along y.
-    // REQUIRED.
     // Fortran: Ny, Conv.dat
     // Allowed: whole number, at least 2.
-    "grid_length_y": 100,
+    "y": 100,
 
     // How many intervals the cavity is divided into along z, the vertical direction.
-    // REQUIRED.
     // Fortran: Nz, Conv.dat
     // Allowed: whole number, at least 2.
-    "grid_length_z": 100
+    "z": 100
   },
 
   // ---- Physical problem ----
-  // The cavity's shape and the dimensionless numbers of the problem. None of them has a default: a
-  // run that silently assumed a Grashof or Hartmann number would solve the wrong problem.
+  // The cavity's shape and the dimensionless numbers of the problem.
   "physics": {
     // The cavity's length along x divided by its height along z.
-    // REQUIRED.
     // Fortran: AspRa, Conv.dat
     // Allowed: number, greater than 0.
     "aspect_ratio": 1.0,
 
     // The cavity's length along y divided by its height along z.
-    // REQUIRED.
     // Fortran: WidRa, Conv.dat
     // Allowed: number, greater than 0.
     "width_ratio": 1.0,
 
     // The Grashof number: how strongly buoyancy drives the flow.
-    // REQUIRED.
     // Fortran: Gr, Conv.dat
     // Allowed: number, greater than 0.
     "grashof": 18518518.5,
 
-    // The Biot number. Read and printed by the original, and used by nothing in it; the same here.
-    // REQUIRED.
-    // Fortran: Bi, Conv.dat
-    "biot": 0.0,
-
     // The Prandtl number: momentum diffusivity over thermal diffusivity.
-    // REQUIRED.
     // Fortran: Prandtl, Conv.dat
     // Allowed: number, at least 0.
     "prandtl": 0.054,
 
     // The Hartmann number: the strength of the imposed magnetic field.
-    // REQUIRED.
     // Fortran: Hartmann, Conv.dat
     // Allowed: number, at least 0.
     "hartmann": 1000.0,
@@ -108,9 +95,8 @@
     // Allowed: number, greater than 0.
     "time_step_size": 0.0001,
 
-    // How much simulated time this run adds to the clock: the total, not the time step (that is
+    // How much simulated time the whole run covers: not the length of one step (that is
     // time_step_size).
-    // REQUIRED.
     // Fortran: Time, Conv.dat (the original adds the starting clock Tstart to it in
     // Solution_time_Q2D.f90)
     // Allowed: number, at least 0.
@@ -125,20 +111,16 @@
     // Fortran: The comment at the end of line 107 of Solution_time_Q2D.f90
     "include_pressure_correction_residual_in_stop_test": false,
 
-    // A cap on the number of steps, which counts only when the next switch is on.
+    // The run ends after this many time steps, if
+    // stop_run_when_maximum_number_of_time_steps_is_reached is on.
     // Fortran: ItMax, Conv.dat (read, never used; 9000 in the Conv.dat the original ships with)
     // Allowed: whole number, at least 1.
     "maximum_number_of_time_steps": 9000,
 
-    // End the run after maximum_number_of_time_steps steps, whichever of the stopping rules comes
-    // first. Off by default, as in the original.
+    // End the run after maximum_number_of_time_steps steps, if no other stopping rule has ended it
+    // first.
     // Fortran: None. ItMax of the original does nothing.
     "stop_run_when_maximum_number_of_time_steps_is_reached": false,
-
-    // The original's Eps. Read and printed there, used by nothing; the same here.
-    // Fortran: Eps, Conv.dat (read, printed, never used)
-    // Allowed: number, at least 0.
-    "eps_value_not_used_by_the_solver": 1e-07,
 
     // How often a progress report goes to the terminal and to Conv.out.
     // Fortran: Iprint, Conv.dat (its magnitude)
@@ -155,148 +137,166 @@
   },
 
   // ---- Values of a fresh start ----
-  // What the fields hold at the start of a run that does not resume from a restart file: a constant
-  // for each field, and optionally a text file that gives some or all of the fields cell by cell. A
-  // run that resumes takes every field from its restart file, so it cannot also name a file here,
-  // and it ignores the constants.
+  // What the temperature and the pressure hold at the start of a run that does not resume from a
+  // restart file (the velocity has its own section, initial_velocity_everywhere), and optionally a
+  // text file that gives some or all of the fields cell by cell. A run that resumes takes every
+  // field from its restart file, so it cannot also name a file here, and it ignores the constants.
   "initial_conditions": {
     // The temperature, as a deviation from the conduction profile, at every point at the start of a
     // fresh run.
     // Fortran: `Tmpr = 1.D-06` in init_3D.f90
     "initial_temperature_deviation_everywhere": 1e-06,
 
-    // The x velocity at every point at the start of a fresh run.
-    // Fortran: `VMx = 10.D-06` in init_3D.f90
-    "initial_x_velocity_everywhere": 1e-05,
-
-    // The y velocity at every point at the start of a fresh run.
-    // Fortran: `VMy = 1.D-06` in init_3D.f90
-    "initial_y_velocity_everywhere": 1e-06,
-
-    // The z velocity at every point at the start of a fresh run.
-    // Fortran: `VMz = 1.D-06` in init_3D.f90
-    "initial_z_velocity_everywhere": 1e-06,
-
     // The pressure at every point at the start of a fresh run.
     // Fortran: `Prs = 1.D-06` in init_3D.f90
     "initial_pressure_everywhere": 1e-06,
 
     // A text file that sets the starting temperature deviation, velocities or pressure cell by
-    // cell, or null to start every field from the constants above.
+    // cell, or null to start every field from the constants of initial_conditions and
+    // initial_velocity_everywhere.
     // Fortran: None. The original starts from the constants of init_3D.f90, or from Conv.ddd.
     "read_initial_fields_from_this_file": null
   },
 
+  // ---- Velocity of a fresh start ----
+  // The x, y and z velocity at every point at the start of a run that does not resume from a
+  // restart file.
+  "initial_velocity_everywhere": {
+    // The x velocity at every point at the start of a fresh run.
+    // Fortran: `VMx = 10.D-06` in init_3D.f90
+    "x": 1e-05,
+
+    // The y velocity at every point at the start of a fresh run.
+    // Fortran: `VMy = 1.D-06` in init_3D.f90
+    "y": 1e-06,
+
+    // The z velocity at every point at the start of a fresh run.
+    // Fortran: `VMz = 1.D-06` in init_3D.f90
+    "z": 1e-06
+  },
+
   // ---- Temperature equation ----
-  // Whether the temperature equation keeps its time derivative, and what happens to the temperature
-  // at the walls of each axis.
+  // Whether the temperature equation keeps its time derivative.
   "temperature": {
     // Drop the temperature equation's time derivative, so each step solves the steady balance for
     // the current flow.
     // Fortran: Istat, Conv.dat (inverted: Istat = 0 is true here)
-    "solve_as_stationary_without_time_derivative": false,
-
-    // What the temperature does at wall x1, the one at the smallest x.
-    // REQUIRED.
-    // Fortran: EVD_BCx, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
-    // Allowed: one of "dirichlet", "neumann".
-    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
-    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
-    "boundary_x1": "dirichlet",
-
-    // What the temperature does at wall x2, the one at the largest x.
-    // REQUIRED.
-    // Fortran: EVD_BCx, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
-    // Allowed: one of "dirichlet", "neumann".
-    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
-    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
-    "boundary_x2": "dirichlet",
-
-    // What the temperature does at wall y1, the one at the smallest y.
-    // REQUIRED.
-    // Fortran: EVD_BCy, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
-    // Allowed: one of "dirichlet", "neumann".
-    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
-    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
-    "boundary_y1": "neumann",
-
-    // What the temperature does at wall y2, the one at the largest y.
-    // REQUIRED.
-    // Fortran: EVD_BCy, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
-    // Allowed: one of "dirichlet", "neumann".
-    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
-    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
-    "boundary_y2": "neumann",
-
-    // What the temperature does at wall z1, the one at the smallest z.
-    // REQUIRED.
-    // Fortran: EVD_BCz, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
-    // Allowed: one of "dirichlet", "neumann".
-    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
-    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
-    "boundary_z1": "neumann",
-
-    // What the temperature does at wall z2, the one at the largest z.
-    // REQUIRED.
-    // Fortran: EVD_BCz, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
-    // Allowed: one of "dirichlet", "neumann".
-    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
-    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
-    "boundary_z2": "neumann"
+    "solve_as_stationary_without_time_derivative": false
   },
 
-  // ---- Electric potential equation ----
+  // ---- Temperature at the walls ----
+  // What the temperature does at each of the six walls. Wall x1 is the one at the smallest x and x2
+  // the one at the largest; y1, y2, z1 and z2 likewise. Every run must say what it does at all six.
+  //
+  // "dirichlet" means the temperature deviation is zero on the wall: an isothermal wall held at the
+  // conduction profile. "neumann" means the temperature has zero gradient into the wall: an
+  // insulated wall. The usual differentially heated cavity has dirichlet on both walls along x,
+  // where the walls are held hot and cold, and neumann on the walls along y and z; that is the
+  // Conv.dat the original ships with (0, 1, 1, where 0 is dirichlet and 1 is neumann).
+  //
+  // The original has one value per axis (EVD_BCx, EVD_BCy, EVD_BCz), so to reproduce it give both
+  // walls of an axis its value. A file whose two walls differ has no counterpart in the original to
+  // compare with. A file written for an earlier version may give one value per axis, as
+  // temperature.boundary_x; the program sets both walls of the axis from it.
+  "temperature_boundary": {
+    // What the temperature does at wall x1, the one at the smallest x.
+    // Fortran: EVD_BCx, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
+    // Allowed: one of "dirichlet", "neumann".
+    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
+    "x1": "dirichlet",
+
+    // What the temperature does at wall x2, the one at the largest x.
+    // Fortran: EVD_BCx, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
+    // Allowed: one of "dirichlet", "neumann".
+    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
+    "x2": "dirichlet",
+
+    // What the temperature does at wall y1, the one at the smallest y.
+    // Fortran: EVD_BCy, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
+    // Allowed: one of "dirichlet", "neumann".
+    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
+    "y1": "neumann",
+
+    // What the temperature does at wall y2, the one at the largest y.
+    // Fortran: EVD_BCy, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
+    // Allowed: one of "dirichlet", "neumann".
+    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
+    "y2": "neumann",
+
+    // What the temperature does at wall z1, the one at the smallest z.
+    // Fortran: EVD_BCz, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
+    // Allowed: one of "dirichlet", "neumann".
+    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
+    "z1": "neumann",
+
+    // What the temperature does at wall z2, the one at the largest z.
+    // Fortran: EVD_BCz, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
+    // Allowed: one of "dirichlet", "neumann".
+    //   "dirichlet": The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.
+    //   "neumann": The temperature has zero gradient into this wall: an insulated wall.
+    "z2": "neumann"
+  },
+
+  // ---- Electric potential at the walls ----
   // The electromagnetic force comes from an electric potential, which is solved at every step (the
-  // original's Potential.dat). This section sets what that potential does at the walls of each
-  // axis.
-  "electric_potential": {
+  // original's Potential.dat). This section sets what that potential does at each of the six walls,
+  // named as in temperature_boundary. Every run must say it.
+  //
+  // "dirichlet" means the potential is zero on the wall: a perfectly conducting wall. "neumann"
+  // means the potential has zero gradient into the wall: an electrically insulating wall. The
+  // Conv.dat the original ships with has neumann on all three axes (1, 1, 1, where 0 is dirichlet
+  // and 1 is neumann), which is what the example files show.
+  //
+  // The original has one value per axis (EVD_Pot_X, EVD_Pot_Y, EVD_Pot_Z), so to reproduce it give
+  // both walls of an axis its value. A file written for an earlier version may give one value per
+  // axis, as electric_potential.boundary_x; the program sets both walls of the axis from it.
+  "electric_potential_boundary": {
     // What the electric potential does at wall x1, the one at the smallest x.
-    // REQUIRED.
-    // Fortran: EVD_Pot_X, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+    // Fortran: EVD_Pot_X, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
     // Allowed: one of "dirichlet", "neumann".
     //   "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
     //   "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
-    "boundary_x1": "neumann",
+    "x1": "neumann",
 
     // What the electric potential does at wall x2, the one at the largest x.
-    // REQUIRED.
-    // Fortran: EVD_Pot_X, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+    // Fortran: EVD_Pot_X, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
     // Allowed: one of "dirichlet", "neumann".
     //   "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
     //   "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
-    "boundary_x2": "neumann",
+    "x2": "neumann",
 
     // What the electric potential does at wall y1, the one at the smallest y.
-    // REQUIRED.
-    // Fortran: EVD_Pot_Y, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+    // Fortran: EVD_Pot_Y, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
     // Allowed: one of "dirichlet", "neumann".
     //   "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
     //   "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
-    "boundary_y1": "neumann",
+    "y1": "neumann",
 
     // What the electric potential does at wall y2, the one at the largest y.
-    // REQUIRED.
-    // Fortran: EVD_Pot_Y, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+    // Fortran: EVD_Pot_Y, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
     // Allowed: one of "dirichlet", "neumann".
     //   "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
     //   "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
-    "boundary_y2": "neumann",
+    "y2": "neumann",
 
     // What the electric potential does at wall z1, the one at the smallest z.
-    // REQUIRED.
-    // Fortran: EVD_Pot_Z, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+    // Fortran: EVD_Pot_Z, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
     // Allowed: one of "dirichlet", "neumann".
     //   "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
     //   "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
-    "boundary_z1": "neumann",
+    "z1": "neumann",
 
     // What the electric potential does at wall z2, the one at the largest z.
-    // REQUIRED.
-    // Fortran: EVD_Pot_Z, Conv.dat (0 is dirichlet, 1 is neumann); one value covers both walls
+    // Fortran: EVD_Pot_Z, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
     // Allowed: one of "dirichlet", "neumann".
     //   "dirichlet": The potential is zero on this wall: a perfectly conducting wall.
     //   "neumann": The potential has zero gradient into this wall: an electrically insulating wall.
-    "boundary_z2": "neumann"
+    "z2": "neumann"
   },
 
   // ---- Mesh spacing ----
@@ -309,21 +309,6 @@
     // Allowed: number, greater than 0.
     "tanh_clustering_strength_for_all_axes": 10.0,
 
-    // The tanh clustering strength along x alone; null uses the all-axes value.
-    // Fortran: delta_x in MeshStretch.f90 (10)
-    // Allowed: number, greater than 0, or null for "not set".
-    "tanh_clustering_strength_along_x_overriding_the_all_axes_value": null,
-
-    // The tanh clustering strength along y alone; null uses the all-axes value.
-    // Fortran: delta_y in MeshStretch.f90 (10)
-    // Allowed: number, greater than 0, or null for "not set".
-    "tanh_clustering_strength_along_y_overriding_the_all_axes_value": null,
-
-    // The tanh clustering strength along z alone; null uses the all-axes value.
-    // Fortran: delta_z in MeshStretch.f90 (10)
-    // Allowed: number, greater than 0, or null for "not set".
-    "tanh_clustering_strength_along_z_overriding_the_all_axes_value": null,
-
     // Whether to crowd grid lines towards the walls at all.
     // Fortran: The `X = 0.5d0 + 0.5d0 * tanh(...)` lines of MeshStretch.f90, active in the original
     "apply_tanh_clustering_towards_walls": true,
@@ -332,38 +317,68 @@
     // Fortran: The commented `X = X - a * Sin( 2.D0 * Pi * X )` lines of MeshStretch.f90
     "apply_sine_distortion_before_tanh_clustering": false,
 
-    // Amplitude a of the sine law along x; used only when the sine law is on.
-    // Fortran: a = 0.12D0 in MeshStretch.f90
-    "sine_distortion_amplitude_along_x": 0.12,
-
-    // Amplitude b of the sine law along y; used only when the sine law is on.
-    // Fortran: b = 0.12D0 in MeshStretch.f90
-    "sine_distortion_amplitude_along_y": 0.12,
-
-    // Amplitude c of the sine law along z; used only when the sine law is on.
-    // Fortran: c = 0.12D0 in MeshStretch.f90
-    "sine_distortion_amplitude_along_z": 0.12,
-
-    // Whole waves of the sine law along x; used only when the sine law is on.
-    // Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
-    // Allowed: whole number, at least 1.
-    "sine_distortion_number_of_waves_along_x": 1,
-
-    // Whole waves of the sine law along y; used only when the sine law is on.
-    // Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
-    // Allowed: whole number, at least 1.
-    "sine_distortion_number_of_waves_along_y": 1,
-
-    // Whole waves of the sine law along z; used only when the sine law is on.
-    // Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
-    // Allowed: whole number, at least 1.
-    "sine_distortion_number_of_waves_along_z": 1,
-
     // A text file that gives the position of every grid line, or null to use the mesh laws of this
     // section.
     // Fortran: None. The original builds its mesh with the tanh law of MeshStretch.f90 and has no
     // way to read one.
     "read_grid_line_positions_from_this_file": null
+  },
+
+  // ---- Mesh: tanh clustering strength of one axis ----
+  // Gives one axis a tanh clustering strength of its own, in place of
+  // mesh.tanh_clustering_strength_for_all_axes. null leaves the axis with that value.
+  "mesh_tanh_clustering_strength_per_axis": {
+    // The tanh clustering strength along x alone; null uses the all-axes value.
+    // Fortran: delta_x in MeshStretch.f90 (10)
+    // Allowed: number, greater than 0, or null for "not set".
+    "x": null,
+
+    // The tanh clustering strength along y alone; null uses the all-axes value.
+    // Fortran: delta_y in MeshStretch.f90 (10)
+    // Allowed: number, greater than 0, or null for "not set".
+    "y": null,
+
+    // The tanh clustering strength along z alone; null uses the all-axes value.
+    // Fortran: delta_z in MeshStretch.f90 (10)
+    // Allowed: number, greater than 0, or null for "not set".
+    "z": null
+  },
+
+  // ---- Mesh: sine law amplitude ----
+  // The amplitude of the sine law along each axis. Used only when
+  // mesh.apply_sine_distortion_before_tanh_clustering is on.
+  "mesh_sine_distortion_amplitude": {
+    // Amplitude a of the sine law along x; used only when the sine law is on.
+    // Fortran: a = 0.12D0 in MeshStretch.f90
+    "x": 0.12,
+
+    // Amplitude b of the sine law along y; used only when the sine law is on.
+    // Fortran: b = 0.12D0 in MeshStretch.f90
+    "y": 0.12,
+
+    // Amplitude c of the sine law along z; used only when the sine law is on.
+    // Fortran: c = 0.12D0 in MeshStretch.f90
+    "z": 0.12
+  },
+
+  // ---- Mesh: sine law waves ----
+  // The number of whole waves of the sine law along each axis. Used only when
+  // mesh.apply_sine_distortion_before_tanh_clustering is on.
+  "mesh_sine_distortion_number_of_waves": {
+    // Whole waves of the sine law along x; used only when the sine law is on.
+    // Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
+    // Allowed: whole number, at least 1.
+    "x": 1,
+
+    // Whole waves of the sine law along y; used only when the sine law is on.
+    // Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
+    // Allowed: whole number, at least 1.
+    "y": 1,
+
+    // Whole waves of the sine law along z; used only when the sine law is on.
+    // Fortran: None. The commented line of MeshStretch.f90 has exactly one wave.
+    // Allowed: whole number, at least 1.
+    "z": 1
   },
 
   // ---- Time averages and Fourier modes ----
@@ -376,10 +391,9 @@
 
     // Angular frequencies (omega) at which to compute Fourier amplitudes. May be empty.
     // Fortran: N_Fourier and Omega(i), Conv.dat
-    // The default is [1.17114], but this file shows [1.17114,3.32]. The Conv.dat that the original
-    // ships with lists these two frequencies, and the file shows both so that the form of a list of
-    // several is plain; its N_Fourier is 1, so the original would read only the first. They matter
-    // only while time averaging is on.
+    // The Conv.dat that the original ships with lists these two frequencies, and the file shows
+    // both so that the form of a list of several is plain; its N_Fourier is 1, so the original
+    // would read only the first. They matter only while time averaging is on.
     "fourier_angular_frequencies": [1.17114,3.32]
   },
 
@@ -387,7 +401,7 @@
   // Optional extra measurements. Each costs time, and none changes the solution.
   "diagnostics": {
     // Print the original's checks of divergence and conservation to the terminal, as its Check
-    // routine does. Off by default.
+    // routine does.
     // Fortran: Icheck, Conv.dat (inverted: Icheck = 0 is true here); the Check subroutine of
     // check_3D.f90 and the routines it calls (FDdiv, GradPx/y/z, VgrTmp, VgrdVx/y/z)
     "print_conservation_checks_to_terminal": false,
@@ -395,66 +409,60 @@
     // How many time steps pass between conservation checks; used only when the checks are on.
     // Fortran: None. The original checks at every step.
     // Allowed: whole number, at least 1.
-    "conservation_check_every_this_many_time_steps": 1,
-
-    // The original's Iexcl. Read and printed there, with no effect on the computation; the same
-    // here.
-    // Fortran: Iexcl, Conv.dat (read and printed, never used)
-    // Allowed: one of "full", "temperature_only", "flow_only".
-    //   "full": Solve temperature and flow.
-    //   "temperature_only": The original prints that only the temperature is computed.
-    //   "flow_only": The original prints that only the flow is computed.
-    "equation_selection_iexcl_not_used_by_the_solver": "full"
+    "conservation_check_every_this_many_time_steps": 1
   },
 
-  // ---- History probes ----
-  // The point of the cavity whose temperature and z velocity History.dat records at every step,
-  // and, if wanted, more points that have History files of their own.
-  "history_probe": {
+  // ---- History probe ----
+  // The point of the cavity whose temperature and z velocity History.dat records at every step.
+  "history_probe_position": {
     // Where along x History.dat samples the flow; null is the middle cell.
     // Fortran: i_x_write, the cell centre nearest x = 0.05 (`MinLoc(abs(X12(1:Nx1) - 0.05D0))`) in
     // Solution_time_Q2D.f90
     // Allowed: number, at least 0, or null for "not set".
-    "x_position_of_probe": 0.05,
+    "x": 0.05,
 
     // Where along y History.dat samples the flow; null is the middle cell.
     // Fortran: j_y_write = Ny2 / 2 in Solution_time_Q2D.f90
     // Allowed: number, at least 0, or null for "not set".
-    "y_position_of_probe": null,
+    "y": null,
 
     // Where along z History.dat samples the flow; null is the middle cell.
     // Fortran: k_z_write = Nz2 / 2 in Solution_time_Q2D.f90
     // Allowed: number, at least 0, or null for "not set".
-    "z_position_of_probe": null,
+    "z": null
+  },
 
+  // ---- Extra history probes ----
+  // More points, each with a History file of its own.
+  "history_probe_extra_positions": {
     // The x positions of extra history probes, one entry per probe, each with a History file of its
-    // own. Empty by default.
-    // Fortran: None. The original has the one probe, which is set by x_position_of_probe,
-    // y_position_of_probe and z_position_of_probe above.
-    "x_positions_of_extra_probes": [],
+    // own.
+    // Fortran: None. The original has the one probe, which is set by history_probe_position.x, .y
+    // and .z.
+    "x": [],
 
     // The y positions of extra history probes, one entry per probe, each with a History file of its
-    // own. Empty by default.
-    // Fortran: None. The original has the one probe, which is set by x_position_of_probe,
-    // y_position_of_probe and z_position_of_probe above.
-    "y_positions_of_extra_probes": [],
+    // own.
+    // Fortran: None. The original has the one probe, which is set by history_probe_position.x, .y
+    // and .z.
+    "y": [],
 
     // The z positions of extra history probes, one entry per probe, each with a History file of its
-    // own. Empty by default.
-    // Fortran: None. The original has the one probe, which is set by x_position_of_probe,
-    // y_position_of_probe and z_position_of_probe above.
-    "z_positions_of_extra_probes": []
+    // own.
+    // Fortran: None. The original has the one probe, which is set by history_probe_position.x, .y
+    // and .z.
+    "z": []
   },
 
   // ---- Restart and checkpoints ----
   // Resuming a run from a file, and saving files to resume from.
   "restart": {
-    // The file to resume from, or null to start from the fresh-start values.
+    // The file to resume from. A path resumes the run from that file; null starts a fresh run.
     // Fortran: A negative Iprint in Conv.dat, with the file Conv.ddd read by Init (init_3D.f90)
     "resume_from_this_restart_file": null,
 
-    // Which kind of restart file resume_from_this_restart_file names. The default finds out by
-    // itself.
+    // Which kind of restart file resume_from_this_restart_file names. detect_from_the_file_itself
+    // finds out by itself.
     // Fortran: None. The original read only Conv.ddd.
     // Allowed: one of "detect_from_the_file_itself", "this_programs_checkpoint", "original_fortran_conv_ddd".
     //   "detect_from_the_file_itself" (also "detect"): Look at the file: this program's checkpoint starts with a mark that the original's Conv.ddd cannot have.
@@ -487,8 +495,7 @@
   "output": {
     // The folder every output file goes into. It is created if it does not exist.
     // Fortran: None. The original wrote into its own folder.
-    // The default is ".", but this file shows "./output". A run started from the project folder
-    // then keeps all its files together in ./output.
+    // A run started from the project folder then keeps all its files together in ./output.
     "output_directory": "./output",
 
     // Record Serie.dat and History.dat, one line per step.
@@ -552,12 +559,12 @@
   // ---- GPU placement ----
   // Which GPU holds and solves each field, and how. The sections inside it name the fields.
   //
-  // A file that says nothing about this section gets the placement measured fastest on two GPUs,
-  // and so needs two GPUs: GPU 0 holds velocity_x, velocity_z and electric_potential, and GPU 1
-  // holds temperature, velocity_y and pressure. Each GPU then solves two fields by the Thomas
-  // algorithm and one by eigendecomposition, and the two GPUs need the same memory.
-  // default_config_two_gpu_machine.json writes that placement out. On a computer with one GPU every
-  // field goes on GPU 0, which default_config_one_gpu_machine.json does.
+  // The placement that measured fastest on two GPUs needs two GPUs: GPU 0 holds velocity_x,
+  // velocity_z and electric_potential, and GPU 1 holds temperature, velocity_y and pressure. Each
+  // GPU then solves two fields by the Thomas algorithm and one by eigendecomposition, and the two
+  // GPUs need the same memory. default_config_two_gpu_machine.json writes that placement out. On a
+  // computer with one GPU every field goes on GPU 0, which default_config_one_gpu_machine.json
+  // does.
   //
   // Measured at 448 x 448 x 448 in double precision on one machine, one run of each placement: 2.90
   // s per step for that placement, 3.20 s for the split the program used before (temperature,
@@ -573,7 +580,7 @@
     // split over two GPUs.
     // Fortran: None. The original ran on the CPU.
     // Allowed: one of "automatic", "direct", "copy".
-    //   "automatic" (also "auto"): Reads directly if the machine's GPUs can read each other's memory, and copies if they cannot. The default.
+    //   "automatic" (also "auto"): Reads directly if the machine's GPUs can read each other's memory, and copies if they cannot.
     //   "direct" (also "peer_access" "peer_to_peer"): Each GPU reads the other's memory in place. Stops with an error on a machine where the GPUs cannot.
     //   "copy" (also "copies" "staged"): Each GPU first copies what it needs from the other, through the computer's memory if need be. Works on any machine.
     "how_gpus_share_fields": "automatic",

@@ -113,6 +113,14 @@ std::string humanBytes(uint64_t bytes);
 
 /**
  * @param estimate What a run needs.
+ * @param use One GPU of the estimate.
+ * @param machine What this computer has.
+ * @return What the run holds on that GPU: with the copies of other GPUs' fields when the run makes them (gpu.how_gpus_share_fields, and whether the GPUs can read each other).
+ */
+uint64_t gpuBytesNeeded(const Estimate& estimate, const GpuUse& use, const MachineResources& machine);
+
+/**
+ * @param estimate What a run needs.
  * @param gpuCount How many CUDA GPUs this computer has.
  * @return A message that names the GPUs the run puts fields on and this computer lacks, with the fields, and says what to change; empty if this computer has them all.
  */

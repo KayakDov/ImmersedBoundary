@@ -74,7 +74,7 @@ bool gpusReadEachOther() { return deviceCount() >= 2 && resource_estimate::gpusC
 std::string requiredText(const std::string& more) {
     const std::string neumann = R"({ "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" })";
     return R"({ "grid": { "grid_length_x": 8, "grid_length_y": 9, "grid_length_z": 10 },
-        "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "biot": 0.0, "prandtl": 0.054, "hartmann": 10.0 },
+        "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
         "numerics": { "delta_t": 0.002, "stop_early_when_largest_residual_is_below": 0 },
         "temperature": )" + neumann + R"(, "electric_potential": )" + neumann + more + " }";
 }

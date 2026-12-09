@@ -73,10 +73,17 @@ std::string defaultDescription(const Setting& setting) {
     return describeValue(setting.valueOf(SimulationConfig{}));
 }
 
-/// @return The setting's names in the order "current, earlier...".
+/// @return The names earlier files gave the setting in its own section, separated by commas.
 std::string earlierNamesText(const Setting& setting) {
     std::string names;
     for (const std::string& earlier : setting.earlierNames) names += (names.empty() ? "" : ", ") + earlier;
+    return names;
+}
+
+/// @return The earlier names and the earlier full paths of the setting, separated by commas.
+std::string everyEarlierNameText(const Setting& setting) {
+    std::string names = earlierNamesText(setting);
+    for (const std::string& earlier : setting.earlierPaths) names += (names.empty() ? "" : ", ") + earlier;
     return names;
 }
 
@@ -135,17 +142,13 @@ void printNode(const Node& node, size_t depth, ExampleFor machine, std::ostrings
         std::ostringstream item;
         item << "\n";
         item << wrapText(setting->summary, 100, comment);
-        if (setting->isRequired) item << comment << "REQUIRED.\n";
         if (!setting->fortranOrigin.empty()) item << wrapText("Fortran: " + setting->fortranOrigin, 100, comment);
         if (!setting->range.describe().empty() || setting->kind == ValueKind::Choice) {
             item << comment << "Allowed: " << typeDescription(*setting) << ".\n";
             if (setting->kind == ValueKind::Choice) item << choiceLines(*setting, comment + "  ");
         }
-        const json defaultValue = setting->valueOf(SimulationConfig{});
         const json shown = setting->exampleValueFor(machine);
-        if (!setting->isRequired && shown != defaultValue)
-            item << wrapText("The default is " + describeValue(defaultValue) + ", but this file shows " + describeValue(shown) + ". " +
-                                 setting->exampleReasonFor(machine), 100, comment);
+        if (!setting->isRequired && shown != setting->valueOf(SimulationConfig{})) item << wrapText(setting->exampleReasonFor(machine), 100, comment);
         item << pad << "\"" << setting->name << "\": " << shown.dump();
         items.push_back(item.str());
     }
@@ -189,7 +192,7 @@ std::string fieldsOnGpu(const SimulationConfig& config, int device) {
 
 /// @return The title of the example file for `machine`, which says in capitals which computer the file is for.
 std::string exampleTitle(ExampleFor machine) {
-    return machine == ExampleFor::OneGpu ? "DEFAULT CONFIGURATION FOR A COMPUTER WITH ONE GPU" : "DEFAULT CONFIGURATION FOR A COMPUTER WITH TWO GPUS";
+    return machine == ExampleFor::OneGpu ? "CONFIGURATION FOR A COMPUTER WITH ONE GPU" : "CONFIGURATION FOR A COMPUTER WITH TWO GPUS";
 }
 
 /// @return What the example file for `machine` says about where its fields are, and which file a computer of the other kind starts from.
@@ -209,11 +212,10 @@ std::string exampleHeader(ExampleFor machine) {
     const std::string comment = "// ";
     return rule + comment + exampleTitle(machine) + "\n" + rule + "//\n" + wrapText(exampleGpuParagraph(machine), 100, comment) + "//\n" +
            wrapText("This file gives every setting of cfdSolver. Lines that begin with // are comments, and the program ignores them. So does any "
-                    "entry whose name begins with an underscore, which is a place for notes to yourself. Every setting shown has its default value, "
-                    "or for the required settings a typical value; where a setting shows another value, the comment above it says so. Delete any "
-                    "setting you do not want to change, except the required ones.\n\n"
-                    "To check this file without running it, or to time a few steps of it, set the first setting, what_to_do_with_this_file, to "
-                    "\"check\" or \"measure_speed\", run `cfdSolver <this file>`, and set it back to \"run\". `cfdSolver --explain <word>` prints the full "
+                    "entry whose name begins with an underscore, which is a place for notes to yourself. Change the value of any setting that you want "
+                    "to change, and leave the others as they are.\n\n"
+                    "To check this file without running it, to time a few steps of it, or to find the largest grid that fits, set the first setting, what_to_do_with_this_file, to "
+                    "\"check\", \"measure_speed\" or \"find_largest_grid\", run `cfdSolver <this file>`, and set it back to \"run\". `cfdSolver --explain <word>` prints the full "
                     "documentation of any setting.", 100, comment);
 }
 
@@ -259,7 +261,8 @@ std::string renderSettingHelp(const Setting& setting) {
     out << setting.path() << "\n";
     out << "    Type:        " << typeDescription(setting) << "\n";
     out << "    Default:     " << defaultDescription(setting) << "\n";
-    if (!setting.earlierNames.empty()) out << "    Also called: " << earlierNamesText(setting) << " (same section)\n";
+    const std::string earlierNames = everyEarlierNameText(setting);
+    if (!earlierNames.empty()) out << "    Earlier names: " << earlierNames << "\n";
     if (!setting.fortranOrigin.empty()) out << wrapText("Fortran: " + setting.fortranOrigin, 100, "    ");
     out << "\n" << wrapText(setting.summary, 100, "    ");
     if (setting.kind == ValueKind::Choice) out << "\n" << choiceLines(setting, "      ");
@@ -277,7 +280,7 @@ std::string renderSettingList() {
         out << "\n[" << section.path << "]  " << section.title << "\n";
         if (inSection.empty()) out << wrapText(section.description, 100, "  ");
         for (const Setting* setting : inSection) {
-            out << "  " << setting->name << (setting->isRequired ? "   (required)" : "") << "\n";
+            out << "  " << setting->name << "\n";
             out << wrapText(setting->summary, 100, "      ");
         }
     }
@@ -290,7 +293,7 @@ std::string renderSearch(const std::string& word) {
     std::ostringstream out;
     size_t matches = 0;
     for (const Setting& setting : allSettings()) {
-        std::string haystack = lowered(setting.path() + " " + earlierNamesText(setting) + " " + setting.fortranOrigin + " " + setting.summary);
+        std::string haystack = lowered(setting.path() + " " + everyEarlierNameText(setting) + " " + setting.fortranOrigin + " " + setting.summary);
         if (haystack.find(wanted) == std::string::npos) continue;
         if (matches++) out << "\n";
         out << renderSettingHelp(setting);
@@ -298,7 +301,7 @@ std::string renderSearch(const std::string& word) {
     if (matches) return out.str();
     std::vector<std::string> names;
     for (const Setting& setting : allSettings()) {
-        names.push_back(setting.name);
+        names.push_back(setting.name.size() > 2 ? setting.name : setting.path());
         for (const std::string& earlier : setting.earlierNames) names.push_back(earlier);
     }
     std::string text = "No setting mentions \"" + word + "\".";
@@ -328,8 +331,7 @@ std::string exampleFileName(ExampleFor machine) {
 std::string renderReferenceMarkdown() {
     std::ostringstream out;
     out << "# cfdSolver configuration reference\n\n"
-        << "This file is generated from the table of settings inside the program (`cfdSolver --reference-manual`), so it always\n"
-        << "matches the program. Every setting of a run lives in one JSON file. The names are long on purpose: each says what the\n"
+        << "Every setting of a run lives in one JSON file. The names are long on purpose: each says what the\n"
         << "setting does. Names that earlier versions used still work and are listed under each setting, together with the\n"
         << "variable of Alex's Fortran program that the setting replaces.\n\n"
         << "- Lines beginning with `//` in the file are comments. So is any entry whose name begins with an underscore.\n"
@@ -364,6 +366,8 @@ std::string renderReferenceMarkdown() {
             if (!setting->details.empty()) out << "\n" << setting->details << "\n";
         }
     }
+    out << "\n---\n\nThis file is generated from the table of settings inside the program (`cfdSolver --reference-manual`), so it always\n"
+        << "matches the program.\n";
     return out.str();
 }
 
@@ -376,8 +380,7 @@ std::string renderResolvedSettings(const LoadedConfig& loaded) {
             if (!header) out << "\n[" << section.path << "]\n";
             header = true;
             const json value = setting.valueOf(loaded.config);
-            const bool fromFile = loaded.settingsGivenByFile.count(setting.path()) != 0;
-            out << "  " << setting.name << " = " << (value.is_null() ? "null" : value.dump()) << "   (" << (fromFile ? "from the file" : "default") << ")\n";
+            out << "  " << setting.name << " = " << (value.is_null() ? "null" : value.dump()) << "\n";
         }
     }
     return out.str();

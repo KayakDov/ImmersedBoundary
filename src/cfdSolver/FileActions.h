@@ -1,7 +1,7 @@
 /**
  * @file FileActions.h
  * @ingroup cfd_solver
- * @brief What the program does with the configuration file it is given: runs the simulation, checks the file, or times a few steps.
+ * @brief What the program does with the configuration file it is given: runs the simulation, checks the file, times a few steps, or says the largest grid that fits.
  */
 
 #ifndef CFDSOLVER_FILEACTIONS_H
@@ -21,7 +21,7 @@ resource_estimate::SpeedPlan speedTrialPlan();
 /**
  * @ingroup cfd_solver
  * @brief Reads a configuration file and does what its program.what_to_do_with_this_file says. "run" runs the simulation; "check" prints every setting and what the run will need, and runs
- * nothing; "measure_speed" takes a few steps, times them and says how long the run will take, and creates no folder and writes no file. A file that does not give the setting runs.
+ * nothing; "measure_speed" takes a few steps, times them and says how long the run will take, and creates no folder and writes no file; "find_largest_grid" says the largest grid that the GPUs hold, and runs and writes nothing. A file that does not give the setting runs.
  *
  * Errors go to stderr, a configuration error as "Config error: ..." and a failure of the run or the rehearsal as "Simulation error: ...".
  * @param path The configuration file.

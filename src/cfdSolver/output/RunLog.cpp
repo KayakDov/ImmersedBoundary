@@ -39,8 +39,8 @@ RunLog::RunLog(const SimulationConfig& config) : directory_(createDirectory(conf
             extraHistory_.push_back(openFile(path(extraHistoryFileName(probe).c_str()), "a"));
     }
     convOut_ = openFile(path("Conv.out"), config.appendToConvOut ? "a" : "w");
-    std::fprintf(convOut_.get(), "cfdSolver run: Nx=%d Ny=%d Nz=%d  AspRa=%.8g WidRa=%.8g Gr=%.8g Bi=%.8g Prandtl=%.8g Hartmann=%.8g\n",
-                 config.gridIntervals.x, config.gridIntervals.y, config.gridIntervals.z, config.aspectRatio, config.widthRatio, config.grashof, config.biot, config.prandtl, config.hartmann);
+    std::fprintf(convOut_.get(), "cfdSolver run: Nx=%d Ny=%d Nz=%d  AspRa=%.8g WidRa=%.8g Gr=%.8g Prandtl=%.8g Hartmann=%.8g\n",
+                 config.gridIntervals.x, config.gridIntervals.y, config.gridIntervals.z, config.aspectRatio, config.widthRatio, config.grashof, config.prandtl, config.hartmann);
     std::fflush(convOut_.get());
     if (config.writeCpuTime) cpu_ = openFile(path("Cpu.dat"), "a");
     for (const char* name : kLegacyFiles) {

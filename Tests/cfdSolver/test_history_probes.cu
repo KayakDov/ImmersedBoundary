@@ -1,7 +1,7 @@
 /**
  * @file test_history_probes.cu
- * @brief GoogleTest verification of the settings history_probe.x_positions_of_extra_probes, history_probe.y_positions_of_extra_probes
- * and history_probe.z_positions_of_extra_probes: that a run which is given extra probes writes a History file for each, with the
+ * @brief GoogleTest verification of the settings history_probe_extra_positions.x, history_probe_extra_positions.y
+ * and history_probe_extra_positions.z: that a run which is given extra probes writes a History file for each, with the
  * values of the probe's own cell, that the probe of History.dat and the rest of the run are left as they were, and that a file which
  * asks for something that cannot be done is refused with a message that says what to change.
  *
@@ -144,7 +144,7 @@ std::string configText(const std::string& folder, const RunSettings& settings) {
   "grid": { "grid_length_x": )" + std::to_string(kIntervals[0]) + R"(, "grid_length_y": )" + std::to_string(kIntervals[1]) +
            R"(, "grid_length_z": )" + std::to_string(kIntervals[2]) + R"( },
   "physics": { "aspect_ratio": )" + exactText(settings.aspectRatio) + R"(, "width_ratio": )" + exactText(settings.widthRatio) +
-           R"(, "grashof": 1000.0, "biot": 0.0, "prandtl": 0.054, "hartmann": 10.0 },
+           R"(, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
   "mesh": { "apply_tanh_clustering_towards_walls": false },
   "numerics": { "delta_t": )" + exactText(settings.simulatedTime) + R"(, "stop_early_when_largest_residual_is_below": 0, "floating_point_precision": ")" +
            settings.precision + R"(" },
@@ -387,11 +387,11 @@ TEST(HistoryProbesSettingTest, TheListsReachTheConfigurationAsTheFileGivesThem) 
 TEST(HistoryProbesSettingTest, ListsOfDifferentLengthsAreRefusedByNamingEachListAndItsLength) {
     const std::string problems = problemsOf(withExtraProbes({{0.2, 0.5}, {}, {0.1}}, kSixSteps));
     EXPECT_TRUE(contains(problems, "must be as long as each other")) << problems;
-    EXPECT_TRUE(contains(problems, "history_probe.x_positions_of_extra_probes has 2 entries")) << problems;
-    EXPECT_TRUE(contains(problems, "history_probe.z_positions_of_extra_probes has 1 entry")) << problems;
-    EXPECT_FALSE(contains(problems, "history_probe.y_positions_of_extra_probes has")) << "an empty list is the middle cell, and is not part of the complaint: " << problems;
+    EXPECT_TRUE(contains(problems, "history_probe_extra_positions.x has 2 entries")) << problems;
+    EXPECT_TRUE(contains(problems, "history_probe_extra_positions.z has 1 entry")) << problems;
+    EXPECT_FALSE(contains(problems, "history_probe_extra_positions.y has")) << "an empty list is the middle cell, and is not part of the complaint: " << problems;
     const std::string three = problemsOf(withExtraProbes({{0.2, 0.5}, {0.1, 0.2, 0.3}, {0.1}}, kSixSteps));
-    EXPECT_TRUE(contains(three, "history_probe.y_positions_of_extra_probes has 3 entries")) << three;
+    EXPECT_TRUE(contains(three, "history_probe_extra_positions.y has 3 entries")) << three;
 }
 
 /**
@@ -404,16 +404,16 @@ TEST(HistoryProbesSettingTest, APositionOutsideTheCavityIsRefusedByNamingTheList
     cavity.aspectRatio = 2.0;
     cavity.widthRatio = 0.5;
     const std::string problems = problemsOf(cavity);
-    EXPECT_TRUE(contains(problems, "history_probe.x_positions_of_extra_probes has 2.5 as entry 2, outside the cavity, which spans 0 to 2 along x")) << problems;
-    EXPECT_TRUE(contains(problems, "history_probe.y_positions_of_extra_probes has -0.1 as entry 2, outside the cavity, which spans 0 to 0.5 along y")) << problems;
-    EXPECT_TRUE(contains(problems, "history_probe.y_positions_of_extra_probes has 1.2 as entry 3, outside the cavity, which spans 0 to 0.5 along y")) << problems;
-    EXPECT_TRUE(contains(problems, "history_probe.z_positions_of_extra_probes has 1.5 as entry 2, outside the cavity, which spans 0 to 1 along z")) << problems;
-    for (const char* inside : {"x_positions_of_extra_probes has 0.5 as", "x_positions_of_extra_probes has 1.5 as", "y_positions_of_extra_probes has 0.2 as",
-                               "z_positions_of_extra_probes has 0.9 as", "z_positions_of_extra_probes has 0.3 as"})
+    EXPECT_TRUE(contains(problems, "history_probe_extra_positions.x has 2.5 as entry 2, outside the cavity, which spans 0 to 2 along x")) << problems;
+    EXPECT_TRUE(contains(problems, "history_probe_extra_positions.y has -0.1 as entry 2, outside the cavity, which spans 0 to 0.5 along y")) << problems;
+    EXPECT_TRUE(contains(problems, "history_probe_extra_positions.y has 1.2 as entry 3, outside the cavity, which spans 0 to 0.5 along y")) << problems;
+    EXPECT_TRUE(contains(problems, "history_probe_extra_positions.z has 1.5 as entry 2, outside the cavity, which spans 0 to 1 along z")) << problems;
+    for (const char* inside : {"extra_positions.x has 0.5 as", "extra_positions.x has 1.5 as", "extra_positions.y has 0.2 as",
+                               "extra_positions.z has 0.9 as", "extra_positions.z has 0.3 as"})
         EXPECT_FALSE(contains(problems, inside)) << "a position inside the cavity is not a problem: " << problems;
     const std::string above = problemsOf(withExtraProbes({{}, {0.7}, {1.5}}, kSixSteps));
-    EXPECT_TRUE(contains(above, "history_probe.z_positions_of_extra_probes has 1.5 as entry 1, outside the cavity, which spans 0 to 1 along z")) << above;
-    EXPECT_FALSE(contains(above, "history_probe.y_positions_of_extra_probes has 0.7")) << "0.7 is inside a cavity whose width ratio is 1: " << above;
+    EXPECT_TRUE(contains(above, "history_probe_extra_positions.z has 1.5 as entry 1, outside the cavity, which spans 0 to 1 along z")) << above;
+    EXPECT_FALSE(contains(above, "history_probe_extra_positions.y has 0.7")) << "0.7 is inside a cavity whose width ratio is 1: " << above;
 }
 
 /// The walls themselves are inside the cavity: a probe may be given at 0 and at the length of the axis.
@@ -451,11 +451,11 @@ TEST(HistoryProbesSettingTest, AListThatIsNotAListOfNumbersIsRefusedByNamingTheS
     RunSettings text = unitCavity(kSixSteps);
     text.historyProbe = R"(, "x_positions_of_extra_probes": [0.2, "middle"])";
     const std::string notNumbers = problemsOf(text);
-    EXPECT_TRUE(contains(notNumbers, "history_probe.x_positions_of_extra_probes must hold only numbers, but entry 2 is")) << notNumbers;
+    EXPECT_TRUE(contains(notNumbers, "(now named history_probe_extra_positions.x) must hold only numbers, but entry 2 is")) << notNumbers;
     RunSettings alone = unitCavity(kSixSteps);
     alone.historyProbe = R"(, "z_positions_of_extra_probes": 0.3)";
     const std::string notAList = problemsOf(alone);
-    EXPECT_TRUE(contains(notAList, "history_probe.z_positions_of_extra_probes must be a list of numbers")) << notAList;
+    EXPECT_TRUE(contains(notAList, "(now named history_probe_extra_positions.z) must be a list of numbers")) << notAList;
 }
 
 /// Every problem of the lists is reported together, as every problem of a file is.
@@ -470,11 +470,11 @@ TEST(HistoryProbesSettingTest, EveryProblemOfTheListsIsReportedTogether) {
 
 /// The documentation that --explain prints gives the file names, the rule for an empty list and the limit that the program enforces.
 TEST(HistoryProbesSettingTest, TheDocumentationGivesTheFileNamesTheRuleForAnEmptyListAndTheLimit) {
-    for (const char* name : {"x_positions_of_extra_probes", "y_positions_of_extra_probes", "z_positions_of_extra_probes"}) {
+    for (const char* name : {"x", "y", "z"}) {
         SCOPED_TRACE(name);
         const config_schema::Setting* setting = nullptr;
         for (const config_schema::Setting& each : config_schema::allSettings())
-            if (each.path() == std::string("history_probe.") + name) setting = &each;
+            if (each.path() == std::string("history_probe_extra_positions.") + name) setting = &each;
         ASSERT_NE(setting, nullptr);
         EXPECT_EQ(setting->kind, config_schema::ValueKind::RealNumberList);
         EXPECT_EQ(setting->valueOf(SimulationConfig{}), nlohmann::json::array());
@@ -740,7 +740,7 @@ TEST(HistoryProbesRunTest, ListsOfDifferentLengthsMadeInCodeAreRefusedByTheRunBe
         runConfig(folders, "run", config);
         FAIL() << "the run must refuse lists of two and of one";
     } catch (const std::invalid_argument& error) {
-        EXPECT_TRUE(contains(error.what(), "history_probe.z_positions_of_extra_probes has 1 entry")) << error.what();
+        EXPECT_TRUE(contains(error.what(), "history_probe_extra_positions.z has 1 entry")) << error.what();
         EXPECT_TRUE(contains(error.what(), "the longest of the three lists of extra probe positions has 2")) << error.what();
     }
     EXPECT_FALSE(std::filesystem::exists(folders.inside("run") / "History.dat")) << "nothing is written before the check";

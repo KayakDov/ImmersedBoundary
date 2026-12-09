@@ -33,7 +33,7 @@ Conv.dat and all other settings are now managed in a JSON file. This guide says 
    prints every setting with its value and ends with what the run will need
    (see "What a run needs, and how long it takes").
 2. Find out how long it will take: set `program.what_to_do_with_this_file` to `"measure_speed"` and run the file.
-   Nothing is written.
+   Nothing is written. To find the largest grid that your GPUs hold, set it to `"find_largest_grid"` instead.
 3. Run it: set `program.what_to_do_with_this_file` back to `"run"`.
 
 To find a setting, give the program `--explain EpsCnv`: it prints the documentation of every setting whose name, summary or
@@ -53,41 +53,38 @@ the Conv.dat that shipped with the original.
 | `AspRa` | `physics.aspect_ratio` |
 | `WidRa` | `physics.width_ratio` |
 | `Gr` | `physics.grashof` |
-| `Bi` | `physics.biot`. The original reads and prints it and nothing uses it, and neither does this program. |
 | `Prandtl` | `physics.prandtl` |
 | `Hartmann` | `physics.hartmann` |
-| `Nx`, `Ny`, `Nz` | `grid.grid_length_x`, `grid.grid_length_y`, `grid.grid_length_z` |
-| `Eps` | `numerics.eps_value_not_used_by_the_solver`. The original reads and prints it and nothing uses it, and neither does this program. |
+| `Nx`, `Ny`, `Nz` | `grid_length.x`, `grid_length.y`, `grid_length.z` |
 | `EpsCnv` | `numerics.stop_early_when_largest_residual_is_below` |
-| `ItMax` | `numerics.maximum_number_of_time_steps`. Ends nothing unless `numerics.stop_run_when_maximum_number_of_time_steps_is_reached` is on. See the next table. |
-| `Htime` | `numerics.time_step_size` |
-| `Time` | `numerics.delta_t` |
+| `ItMax` | `numerics.maximum_number_of_time_steps`. The run ends after this many steps if `numerics.stop_run_when_maximum_number_of_time_steps_is_reached` is on; if it is off, the number does nothing. See the next table. |
+| `Htime` | `numerics.time_step_size`, the length of one time step |
+| `Time` | `numerics.delta_t`, how much simulated time the whole run covers, which is not the length of one step |
 | `Iprint` | `numerics.print_every_n_steps` and `restart.write_checkpoint_every_this_many_time_steps`. The original uses the one number for both jobs; here they are two settings. |
-| `Iprint`, when negative | `restart.resume_from_this_restart_file`, the path of the file. Null: a fresh start, which is what a positive `Iprint` does. |
+| `Iprint`, when negative | `restart.resume_from_this_restart_file`. A path resumes the run from that file. Null starts a fresh run, which is what a positive `Iprint` does. |
 | `Icheck` | `diagnostics.print_conservation_checks_to_terminal`. The switch is on where `Icheck` is 0, the other way round. |
-| `Iexcl` | `diagnostics.equation_selection_iexcl_not_used_by_the_solver`. The original reads and prints it and nothing uses it, and neither does this program. |
 | `Istat` | `temperature.solve_as_stationary_without_time_derivative`. The switch is on where `Istat` is 0, the other way round. |
-| `EVD_BCx`, `EVD_BCy`, `EVD_BCz` | `temperature.boundary_x1`, `temperature.boundary_x2`, `temperature.boundary_y1`, `temperature.boundary_y2`, `temperature.boundary_z1`, `temperature.boundary_z2`. "dirichlet" is the original's 0 and "neumann" its 1. The original has one value per axis; here each of the axis's two walls has its own, so give both walls the original's value. |
-| `EVD_Pot_X`, `EVD_Pot_Y`, `EVD_Pot_Z` | `electric_potential.boundary_x1`, `electric_potential.boundary_x2`, `electric_potential.boundary_y1`, `electric_potential.boundary_y2`, `electric_potential.boundary_z1`, `electric_potential.boundary_z2`. Coded in the same way: "dirichlet" is 0 and "neumann" is 1. |
+| `EVD_BCx`, `EVD_BCy`, `EVD_BCz` | `temperature_boundary.x1`, `temperature_boundary.x2`, `temperature_boundary.y1`, `temperature_boundary.y2`, `temperature_boundary.z1`, `temperature_boundary.z2`. "dirichlet" is the original's 0 and "neumann" its 1. The original has one value per axis; here each of the axis's two walls has its own, so give both walls the original's value. |
+| `EVD_Pot_X`, `EVD_Pot_Y`, `EVD_Pot_Z` | `electric_potential_boundary.x1`, `electric_potential_boundary.x2`, `electric_potential_boundary.y1`, `electric_potential_boundary.y2`, `electric_potential_boundary.z1`, `electric_potential_boundary.z2`. Coded in the same way: "dirichlet" is 0 and "neumann" is 1. |
 | `Ncpus` | Nothing. The original used it to share the work among CPU threads. The work is on the GPUs now, and the `gpu` section says which one holds each field. |
 | `I_Fourier` | `time_averaging.accumulate_time_averages_and_fourier_modes`. The switch is on where `I_Fourier` is 0, the other way round. |
 | `N_Fourier` and `Omega(1)` to `Omega(N_Fourier)` | `time_averaging.fourier_angular_frequencies`, a list whose length is `N_Fourier` |
 
 ## Where the original's other switches went
 
-The rest of what the original does is decided by its source, and a line that you had to comment or uncomment, or a number
+The rest of what the original does is decided by its source, nd a line that you had to comment or uncomment, or a number
 that you had to change in the source and recompile, is now a setting.
 
 | In the original | In the JSON |
 |---|---|
 | `DGr = DGr / Hartmann`, commented out | `physics.divide_gravitational_scale_by_hartmann_number` |
-| The sine law for the mesh in MeshStretch.f90, commented out | `mesh.apply_sine_distortion_before_tanh_clustering`, with `mesh.sine_distortion_amplitude_along_x`, `mesh.sine_distortion_amplitude_along_y` and `mesh.sine_distortion_amplitude_along_z`, and the number of waves across each axis in `mesh.sine_distortion_number_of_waves_along_x`, `mesh.sine_distortion_number_of_waves_along_y` and `mesh.sine_distortion_number_of_waves_along_z`. The wavelength is the length of the axis divided by the number of waves, so the walls stay where they are. |
-| The tanh clustering of grid lines, and the strength fixed in the source | `mesh.apply_tanh_clustering_towards_walls`, `mesh.tanh_clustering_strength_for_all_axes`, and one strength per axis that overrides it |
+| The sine law for the mesh in MeshStretch.f90, commented out | `mesh.apply_sine_distortion_before_tanh_clustering`, with `mesh_sine_distortion_amplitude.x`, `mesh_sine_distortion_amplitude.y` and `mesh_sine_distortion_amplitude.z`, and the number of waves across each axis in `mesh_sine_distortion_number_of_waves.x`, `mesh_sine_distortion_number_of_waves.y` and `mesh_sine_distortion_number_of_waves.z`. The wavelength is the length of the axis divided by the number of waves, so the walls stay where they are. |
+| The tanh clustering of grid lines, and the strength fixed in the source | `mesh.apply_tanh_clustering_towards_walls`, `mesh.tanh_clustering_strength_for_all_axes`, and `mesh_tanh_clustering_strength_per_axis.x`, `mesh_tanh_clustering_strength_per_axis.y`, `mesh_tanh_clustering_strength_per_axis.z`, which override it for one axis |
 | The stopping test `max(RNSx, RNSy, RNSz, RTmpr) < EpsCnv`, and the variant with RDP in a comment | `numerics.stop_early_when_largest_residual_is_below` (0 never stops early), `numerics.include_pressure_correction_residual_in_stop_test` |
 | The time loop, which ends only at the end time or when the residuals fall below `EpsCnv`. `ItMax` is read and printed, and the loop never looks at it | `numerics.maximum_number_of_time_steps` holds the number, and `numerics.stop_run_when_maximum_number_of_time_steps_is_reached` makes it a limit |
-| The constants in `Init` that every fresh run starts from | `initial_conditions.initial_temperature_deviation_everywhere`, `initial_conditions.initial_x_velocity_everywhere`, `initial_conditions.initial_y_velocity_everywhere`, `initial_conditions.initial_z_velocity_everywhere`, `initial_conditions.initial_pressure_everywhere` |
-| The cell where History.dat samples the flow: `i_x_write`, `j_y_write` and `k_z_write` | `history_probe.x_position_of_probe`, `history_probe.y_position_of_probe`, `history_probe.z_position_of_probe` |
-| More probes than the one above. The original has only that one | `history_probe.x_positions_of_extra_probes`, `history_probe.y_positions_of_extra_probes`, `history_probe.z_positions_of_extra_probes`: three lists, of which entry k of each places extra probe k. Extra probe k writes `History_extra_k.dat` in the form of History.dat, and a list that is empty puts every extra probe at the middle cell along its axis. |
+| The constants in `Init` that every fresh run starts from | `initial_conditions.initial_temperature_deviation_everywhere`, `initial_velocity_everywhere.x`, `initial_velocity_everywhere.y`, `initial_velocity_everywhere.z`, `initial_conditions.initial_pressure_everywhere` |
+| The cell where History.dat samples the flow: `i_x_write`, `j_y_write` and `k_z_write` | `history_probe_position.x`, `history_probe_position.y`, `history_probe_position.z` |
+| More probes than the one above. The original has only that one | `history_probe_extra_positions.x`, `history_probe_extra_positions.y`, `history_probe_extra_positions.z`: three lists, of which entry k of each places extra probe k. Extra probe k writes `History_extra_k.dat` in the form of History.dat, and a list that is empty puts every extra probe at the middle cell along its axis. |
 | `Nwrite`, and the commented guard around the Serie.dat and History.dat lines | `output.write_serie_dat_and_history_dat`, `output.write_serie_dat_and_history_dat_every_this_many_time_steps` |
 | The `Initial: Nu=` line that the original prints before the first step | `output.print_initial_nusselt_and_kinetic_energy` |
 | `PrMesh`, the mesh tables that the original writes to Conv.out | `output.print_mesh_tables_to_conv_out` |
@@ -113,7 +110,7 @@ each field, the format of the restart file, the output folder as a setting, the 
 ## Continuing a run, and starting from a coarser one
 
 A run ends by writing `checkpoint.cfdc` into `output.output_directory`. It holds the flow at both time levels, the
-pressure and the clock. To continue, give `restart.resume_from_this_restart_file` the path of that file and set
+pressure and the clock. The program never picks a checkpoint up by itself: it resumes only if `restart.resume_from_this_restart_file` is a path, and starts fresh if it is null. To continue, give it the path of that file and set
 `numerics.delta_t` to the time you want to add. The clock continues from where the file
 left it, unless `restart.reset_clock_to_zero_after_reading` is on.
 
@@ -127,7 +124,7 @@ Your Fortran solver's `Conv.ddd` works the same way, in both directions:
   2 GiB, so on a grid of about 640 intervals along each axis or more the program refuses to start with the setting on,
   and says so before the run begins.
 
-To resume on a different grid, as Mesh_Intrp.f90 did, set the three `grid.grid_length_*` settings to
+To resume on a different grid, as Mesh_Intrp.f90 did, set the three `grid_length` settings to
 the new grid, point `restart.resume_from_this_restart_file` at the old file, and turn on
 `restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs`. The flow is interpolated onto the new grid.
 As Mesh_Intrp leaves the file it writes, the old time level then equals the current one and the clock starts at 0. The
@@ -187,6 +184,10 @@ that the run uses (`numerics.floating_point_precision`), and the report says whi
 conservation checks are not in the time, and the report says so. The number of steps is `numerics.delta_t`
 divided by `numerics.time_step_size`, give or take a step. With `numerics.stop_run_when_maximum_number_of_time_steps_is_reached` on, it is
 at most `numerics.maximum_number_of_time_steps`. A run can end sooner if `numerics.stop_early_when_largest_residual_is_below` is set.
+
+With `program.what_to_do_with_this_file` set to `"find_largest_grid"`, running the file says the largest mesh that fits in the free memory of the
+GPUs the file names, as a number of elements and as a grid. It uses the file's precision and its placement of the fields, keeps the proportions of
+`grid_length.x`, `.y` and `.z`, and leaves a tenth of each GPU's memory unused for CUDA's own. Nothing runs and nothing is written.
 
 The solvers of the Helmholtz and Poisson equations in each step are direct (an eigendecomposition, with the Thomas algorithm along y
 where `use_thomas_algorithm_instead_of_eigendecomposition_along_y` is on), so they have no tolerance or iteration limit to set. What

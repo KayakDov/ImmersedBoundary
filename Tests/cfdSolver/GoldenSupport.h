@@ -153,8 +153,10 @@ inline std::string renderConvDat(const Json& j, const fs::path& baseline) {
     std::vector<std::string> lines;
     const auto real = [&](double x) { lines.push_back(fortranReal(x)); };
     const auto integer = [&](int x) { lines.push_back(fortranInt(x)); };
-    for (const char* k : {"aspect_ratio", "width_ratio", "grashof", "biot", "prandtl", "hartmann"})
-        real(j.at("physics").at(k).get<double>());
+    /* cfdSolver has no setting for the Biot number, which nothing in the original uses, so Conv.dat gets the 0 that its shipped file has. */
+    for (const char* k : {"aspect_ratio", "width_ratio", "grashof"}) real(j.at("physics").at(k).get<double>());
+    real(0.0);
+    for (const char* k : {"prandtl", "hartmann"}) real(j.at("physics").at(k).get<double>());
     for (const char* k : {"Nx", "Ny", "Nz"}) integer(j.at("grid").at(k).get<int>());
     real(n.value("eps", 1e-7));
     real(n.value("eps_convergence", 1e-6));
@@ -163,10 +165,7 @@ inline std::string renderConvDat(const Json& j, const fs::path& baseline) {
     real(n.at("run_duration").get<double>());
     integer(n.value("print_every", 1000));
     integer(d.value("run_conservation_checks", false) ? 0 : 1);
-    const auto mode = d.value("mode", std::string("full"));
-    if (mode != "full" && mode != "temperature_only" && mode != "flow_only")
-        throw std::runtime_error("Unsupported diagnostics.mode: " + mode);
-    integer(mode == "full" ? 0 : mode == "temperature_only" ? -1 : 1);
+    integer(0);
     integer(j.at("temperature").value("stationary", false) ? 0 : 1);
     for (const char* section : {"temperature", "potential"})
         for (const char* k : {"boundary_x", "boundary_y", "boundary_z"})
@@ -518,7 +517,7 @@ inline Comparison verifyFortranEcho(const fs::path& report, const Json& j) {
     };
     const std::vector<std::pair<const char*, const char*>> physics = {
         {"Aspect Ratio", "aspect_ratio"}, {"Width Ratio", "width_ratio"}, {"Grashof number", "grashof"},
-        {"Biot number", "biot"}, {"Prandtl number", "prandtl"}, {"Hartmann number", "hartmann"}};
+        {"Prandtl number", "prandtl"}, {"Hartmann number", "hartmann"}};
     for (const auto& p : physics) check(p.first, j.at("physics").at(p.second).get<double>());
     const auto n = j.at("numerics");
     check("Initial time step", n.value("time_step", 1e-4));

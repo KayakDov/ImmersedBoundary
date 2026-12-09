@@ -12,6 +12,8 @@
 
 #include "CfdSimulation.h"
 #include "ConfigCommands.h"
+#include "LargestGrid.h"
+#include "MachineResources.h"
 #include "ResourceEstimate.h"
 
 resource_estimate::SpeedPlan speedTrialPlan() { return {3, 3, 20, 10.0}; }
@@ -52,12 +54,16 @@ void carryOut(const config_schema::LoadedConfig& loaded, const std::string& path
             std::fputs(config_schema::checkReport(loaded, path).c_str(), stdout);
             sayTheSimulationWasNotRun("check");
             return;
+        case WhatToDo::FindLargestGrid:
+            std::fputs(resource_estimate::renderLargestGrid(loaded.config, resource_estimate::readMachineResources(loaded.config)).c_str(), stdout);
+            sayTheSimulationWasNotRun("find_largest_grid");
+            return;
         case WhatToDo::MeasureSpeed:
             printHowLongTheRunTakes(path, loaded.config);
             sayTheSimulationWasNotRun("measure_speed");
             return;
     }
-    throw std::logic_error("carryOut: program.what_to_do_with_this_file is neither run, check nor measure_speed");
+    throw std::logic_error("carryOut: program.what_to_do_with_this_file is not one of run, check, measure_speed and find_largest_grid");
 }
 
 } // namespace

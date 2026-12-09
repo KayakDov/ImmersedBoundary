@@ -17,7 +17,7 @@ std::string configWith(const std::string& restartSection) {
     return std::string(R"({
   "grid": { "grid_length_x": 8, "grid_length_y": 8, "grid_length_z": 8 },
   "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0,
-               "biot": 0.0, "prandtl": 0.054, "hartmann": 10.0 },
+               "prandtl": 0.054, "hartmann": 10.0 },
   "numerics": { "delta_t": 0.01 },
   "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
   "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" })") +

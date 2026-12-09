@@ -31,8 +31,6 @@
 
 #include "fields/BoundaryConditions.cuh"
 
-/// @brief Which equations a run solves; the original's Iexcl.
-enum class SolveMode { Full, TemperatureOnly, FlowOnly };
 
 /// @brief Which file layout a restart file has.
 enum class RestartFormat {
@@ -51,7 +49,8 @@ enum class Precision {
 enum class WhatToDo {
     Run,          ///< Runs the simulation that the file describes.
     Check,        ///< Reads the file, lists every setting and what the run needs, and runs nothing.
-    MeasureSpeed  ///< Takes a few steps on this computer, times them and says how long the run will take; writes nothing.
+    MeasureSpeed, ///< Takes a few steps on this computer, times them and says how long the run will take; writes nothing.
+    FindLargestGrid ///< Says the largest grid that this computer's GPUs hold at this file's precision; runs nothing.
 };
 
 /// @brief How a GPU gets at the fields that another GPU holds.
@@ -94,14 +93,12 @@ struct SimulationConfig {
     double aspectRatio = 1.0; ///< AspRa: the cavity's x extent over its height.
     double widthRatio = 1.0;  ///< WidRa: the cavity's y extent over its height.
     double grashof = 0.0;     ///< Gr.
-    double biot = 0.0;        ///< Bi. Read and reported only, as in the original.
     double prandtl = 0.0;     ///< Prandtl.
     double hartmann = 0.0;    ///< Hartmann.
 
     /// ConvMain_3D_Q2D.f90 line 76, commented out in the original: DGr = DGr / Hartmann.
     bool divideGravitationalScaleByHartmann = false;
 
-    double eps = 1e-7;            ///< Eps. Read for parity; nothing uses it.
     double epsConvergence = 1e-6; ///< EpsCnv: the run stops once every residual is below it.
     int maxIterations = 9000;     ///< ItMax, 9000 in the original's Conv.dat. The original reads it and never uses it.
     bool enforceMaxIterations = false; ///< Whether maxIterations ends the run. Off, as in the original, which has no step limit; on is this program's addition.
@@ -115,7 +112,6 @@ struct SimulationConfig {
 
     bool runConservationChecks = false;    ///< Icheck: print the conservation checks of check_3D.f90.
     int conservationCheckEvery = 1;        ///< Steps between checks; the original checks every step.
-    SolveMode solveMode = SolveMode::Full; ///< Iexcl. Read for parity; nothing uses it, as in the original.
 
     bool temperatureStationary = false; ///< Istat: drops the temperature's time derivative.
     WallBoundaries temperatureBoundaries = WallBoundaries::fill(BoundaryKind::Dirichlet); ///< EVD_BCx, EVD_BCy, EVD_BCz (the original has one kind per axis; here each wall has its own).

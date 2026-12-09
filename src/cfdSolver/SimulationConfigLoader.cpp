@@ -193,9 +193,21 @@ void walk(const json& object, const std::string& path, Walk& result, Problems& p
         const std::string& key = item.key();
         if (!key.empty() && key[0] == '_') continue;
         const std::string written = path.empty() ? key : path + "." + key;
+        const std::vector<const Setting*> movedHere = findSettingsEarlierWrittenAt(written);
+        if (!movedHere.empty()) {
+            for (const Setting* setting : movedHere) {
+                result.found.push_back({setting, written, &item.value()});
+                result.sectionsPresent.insert(setting->section);
+            }
+            continue;
+        }
         const bool namesASetting = !path.empty() && findSetting(path, key) != nullptr;
         if (item.value().is_object() && !namesASetting) {
             const SectionInfo* section = findSection(written);
+            if (!section && isEarlierGroup(written)) {
+                walk(item.value(), written, result, problems);
+                continue;
+            }
             if (!section) {
                 problems.add("\"" + written + "\" is not a section the program knows." + didYouMean(currentSectionPaths(closestNames(written, everySectionPath()))) +
                              " Its contents were not checked.");
@@ -215,7 +227,7 @@ void walk(const json& object, const std::string& path, Walk& result, Problems& p
         const Setting* setting = findSetting(path, key);
         if (!setting) {
             const SectionInfo* section = findSection(path);
-            std::string hint = didYouMean(currentSettingNames(section->path, closestNames(key, everyNameIn(section->path))));
+            std::string hint = section ? didYouMean(currentSettingNames(section->path, closestNames(key, everyNameIn(section->path)))) : "";
             const std::vector<const Setting*> homes = settingsNamed(key);
             if (!homes.empty()) hint += " A setting by that name belongs in the \"" + homes.front()->section + "\" section.";
             problems.add("\"" + written + "\" is not a setting the program knows." + hint);
@@ -255,7 +267,7 @@ void apply(const Found& found, SimulationConfig& config, Problems& problems) {
         if (setting.mayBeNull) {
             setting.assign(config, value);
         } else {
-            problems.add(label + " is null, which this setting does not accept; give it a value, or delete the line to use the default.");
+            problems.add(label + " is null, which this setting does not accept; give it a value.");
         }
         return;
     }
@@ -381,7 +393,7 @@ std::vector<std::string> crossCheck(const SimulationConfig& config) {
         const std::optional<double>& position = config.historyProbePosition[axis];
         if (position && (*position < 0.0 || *position > lengths[axis])) {
             std::ostringstream text;
-            text << "history_probe." << axisLetters[axis] << "_position_of_probe is " << *position << ", outside the cavity, which spans 0 to " << lengths[axis]
+            text << "history_probe_position." << axisLetters[axis] << " is " << *position << ", outside the cavity, which spans 0 to " << lengths[axis]
                  << " along " << axisLetters[axis] << ".";
             problems.push_back(text.str());
         }
@@ -389,14 +401,14 @@ std::vector<std::string> crossCheck(const SimulationConfig& config) {
         for (size_t probe = 0; probe < extraPositions.size(); ++probe) {
             if (extraPositions[probe] >= 0.0 && extraPositions[probe] <= lengths[axis]) continue;
             std::ostringstream text;
-            text << "history_probe." << axisLetters[axis] << "_positions_of_extra_probes has " << extraPositions[probe] << " as entry " << probe + 1
+            text << "history_probe_extra_positions." << axisLetters[axis] << " has " << extraPositions[probe] << " as entry " << probe + 1
                  << ", outside the cavity, which spans 0 to " << lengths[axis] << " along " << axisLetters[axis] << ".";
             problems.push_back(text.str());
         }
         const double largestAmplitude = 1.0 / (2.0 * kPi * config.meshSineWaves[axis]);
         if (!config.meshGridLinesFile && config.meshSineDistortionEnabled && std::fabs(config.meshSineAmplitude[axis]) >= largestAmplitude) {
             std::ostringstream text;
-            text << "mesh.sine_distortion_amplitude_along_" << axisLetters[axis] << " is " << config.meshSineAmplitude[axis]
+            text << "mesh_sine_distortion_amplitude." << axisLetters[axis] << " is " << config.meshSineAmplitude[axis]
                  << "; with " << config.meshSineWaves[axis] << " wave(s) its magnitude must stay below 1/(2 pi * " << config.meshSineWaves[axis]
                  << ") = " << largestAmplitude << " or the grid lines cross and the mesh folds over.";
             problems.push_back(text.str());
@@ -410,7 +422,7 @@ std::vector<std::string> crossCheck(const SimulationConfig& config) {
         const size_t length = config.extraHistoryProbePositions[axis].size();
         if (length == 0) continue;
         listsDiffer = listsDiffer || length != extraProbes;
-        listedLengths += (listedLengths.empty() ? "" : ", ") + std::string("history_probe.") + axisLetters[axis] + "_positions_of_extra_probes has " +
+        listedLengths += (listedLengths.empty() ? "" : ", ") + std::string("history_probe_extra_positions.") + axisLetters[axis] + " has " +
                          std::to_string(length) + (length == 1 ? " entry" : " entries");
     }
     if (listsDiffer)
@@ -454,7 +466,7 @@ std::vector<std::string> crossCheck(const SimulationConfig& config) {
         const uint64_t bytes = ConvDdd::largestRecordBytes(config.gridIntervals);
         if (bytes > ConvDdd::kLargestRecordBytes) {
             std::ostringstream text;
-            text << "restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint is on, as it is by default, but on a grid of " << config.gridIntervals.x << " x "
+            text << "restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint is on, but on a grid of " << config.gridIntervals.x << " x "
                  << config.gridIntervals.y << " x " << config.gridIntervals.z << " intervals the largest array of Conv.ddd would be " << bytes << " bytes, more than the "
                  << ConvDdd::kLargestRecordBytes << " bytes (2 GiB) that one Fortran record can hold here. Set it to false; checkpoint.cfdc, which has no such limit, is written either way.";
             problems.push_back(text.str());

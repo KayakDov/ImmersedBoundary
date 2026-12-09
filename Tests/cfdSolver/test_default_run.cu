@@ -81,7 +81,7 @@ std::string fileGivingOnlyWhatConvDatMustGive(const std::string& folder, const M
     return R"({
   "grid": { "grid_length_x": 6, "grid_length_y": 6, "grid_length_z": 6 },
   "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0,
-               "biot": 0.0, "prandtl": 0.054, "hartmann": 10.0 },
+               "prandtl": 0.054, "hartmann": 10.0 },
   "numerics": { "delta_t": 5.5e-4, "stop_early_when_largest_residual_is_below": 0)" + more.numerics + R"( },
   "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
   "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
@@ -211,7 +211,7 @@ using Change = std::pair<std::string, json>;
  * time step of the original's smallest trial, which advances the time in six steps, no stop on the residuals, a line on the screen every second step, and the folder.
  */
 std::vector<Change> theTinyCase(const std::string& folder) {
-    return {{"/grid/grid_length_x", 6}, {"/grid/grid_length_y", 6}, {"/grid/grid_length_z", 6}, {"/physics/grashof", 1000.0}, {"/physics/hartmann", 10.0},
+    return {{"/grid_length/x", 6}, {"/grid_length/y", 6}, {"/grid_length/z", 6}, {"/physics/grashof", 1000.0}, {"/physics/hartmann", 10.0},
             {"/numerics/delta_t", 5.5e-4}, {"/numerics/stop_early_when_largest_residual_is_below", 0}, {"/numerics/print_every_n_steps", 2},
             {"/output/output_directory", folder}};
 }

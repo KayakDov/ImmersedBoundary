@@ -427,7 +427,7 @@ namespace {
 std::string configWith(const std::string& initialSection, const std::string& restartSection, const std::string& precision) {
     return std::string(R"({
   "grid": { "grid_length_x": 2, "grid_length_y": 3, "grid_length_z": 4 },
-  "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "biot": 0.0, "prandtl": 0.054, "hartmann": 10.0 },
+  "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
   "numerics": { "delta_t": 0.01, "floating_point_precision": ")") +
            precision + R"(" },
   "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
@@ -520,5 +520,5 @@ TEST(InitialFieldsFileConfigTest, ThePathReadsBackAsItWasGiven) {
     ASSERT_NE(setting, nullptr);
     EXPECT_EQ(setting->valueOf(loaded.config), nlohmann::json(file.path()));
     EXPECT_TRUE(loaded.settingsGivenByFile.count("initial_conditions.read_initial_fields_from_this_file"));
-    EXPECT_TRUE(contains(config_schema::renderResolvedSettings(loaded), "read_initial_fields_from_this_file = \"" + file.path() + "\"   (from the file)"));
+    EXPECT_TRUE(contains(config_schema::renderResolvedSettings(loaded), "read_initial_fields_from_this_file = \"" + file.path() + "\"\n"));
 }

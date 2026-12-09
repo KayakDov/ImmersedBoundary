@@ -381,9 +381,17 @@ bool countsCopies(const Estimate& estimate, const MachineResources& machine) {
     return copiesFields(estimate.sharing, machine.gpusReadEachOther.value_or(true));
 }
 
+} // namespace
+
+uint64_t gpuBytesNeeded(const Estimate& estimate, const GpuUse& use, const MachineResources& machine) {
+    return countsCopies(estimate, machine) ? use.totalWithCopies() : use.total();
+}
+
+namespace {
+
 /// @return What this computer's answer about one GPU says, in a sentence; empty if there is nothing to say because it has no GPU at all.
 std::string gpuVerdict(const Estimate& estimate, const GpuUse& use, const MachineResources& machine) {
-    const uint64_t needed = countsCopies(estimate, machine) ? use.totalWithCopies() : use.total();
+    const uint64_t needed = gpuBytesNeeded(estimate, use, machine);
     const GpuMemory* found = nullptr;
     for (const GpuMemory& gpu : machine.gpus)
         if (gpu.device == use.device) found = &gpu;

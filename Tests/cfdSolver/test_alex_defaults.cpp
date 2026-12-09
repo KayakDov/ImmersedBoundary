@@ -179,14 +179,13 @@ std::vector<Row> theOriginalsBehaviour() {
     const std::string mesh = "MeshStretch.f90";
     const std::string init = "init_3D.f90";
     return {
-        {"grid.grid_length_x", Kind::MustBeGiven, convDatWholeNumber("Nx"), main + ":52 reads Nx from Conv.dat", {"Nx"}, {}},
-        {"grid.grid_length_y", Kind::MustBeGiven, convDatWholeNumber("Ny"), main + ":52 reads Ny from Conv.dat", {"Ny"}, {}},
-        {"grid.grid_length_z", Kind::MustBeGiven, convDatWholeNumber("Nz"), main + ":52 reads Nz from Conv.dat", {"Nz"}, {}},
+        {"grid_length.x", Kind::MustBeGiven, convDatWholeNumber("Nx"), main + ":52 reads Nx from Conv.dat", {"Nx"}, {}},
+        {"grid_length.y", Kind::MustBeGiven, convDatWholeNumber("Ny"), main + ":52 reads Ny from Conv.dat", {"Ny"}, {}},
+        {"grid_length.z", Kind::MustBeGiven, convDatWholeNumber("Nz"), main + ":52 reads Nz from Conv.dat", {"Nz"}, {}},
 
         {"physics.aspect_ratio", Kind::MustBeGiven, convDat("AspRa"), main + ":51 reads AspRa from Conv.dat", {"AspRa"}, {}},
         {"physics.width_ratio", Kind::MustBeGiven, convDat("WidRa"), main + ":51 reads WidRa from Conv.dat", {"WidRa"}, {}},
         {"physics.grashof", Kind::MustBeGiven, convDat("Gr"), main + ":51 reads Gr from Conv.dat", {"Gr"}, {}},
-        {"physics.biot", Kind::MustBeGiven, convDat("Bi"), main + ":51 reads Bi from Conv.dat", {"Bi"}, {}},
         {"physics.prandtl", Kind::MustBeGiven, convDat("Prandtl"), main + ":51 reads Prandtl from Conv.dat", {"Prandtl"}, {}},
         {"physics.hartmann", Kind::MustBeGiven, convDat("Hartmann"), main + ":51 reads Hartmann from Conv.dat", {"Hartmann"}, {}},
         {"physics.divide_gravitational_scale_by_hartmann_number", Kind::DecidedBySource, constant(false),
@@ -202,49 +201,47 @@ std::vector<Row> theOriginalsBehaviour() {
          main + ":54 reads ItMax from Conv.dat", {"ItMax"}, {}},
         {"numerics.stop_run_when_maximum_number_of_time_steps_is_reached", Kind::DecidedBySource, constant(false),
          main + ":54 reads ItMax and lines 67 and 72 print it; " + time + ":109 and :111 are the only two ways out of the time loop and neither looks at it", {}, {}},
-        {"numerics.eps_value_not_used_by_the_solver", Kind::ReadFromConvDat, convDat("Eps"),
-         main + ":53 reads Eps from Conv.dat; lines 67 and 72 print it and nothing uses it", {"Eps"}, {}},
         {"numerics.print_every_n_steps", Kind::ReadFromConvDat, convDatWholeNumber("Iprint"),
          main + ":56 reads Iprint from Conv.dat; " + time + ":93 to :103 print every Iprint steps", {"Iprint"}, {}},
         {"numerics.floating_point_precision", Kind::NothingLikeItThere, constant("double"),
          "the original is double precision throughout (constants like 1.85D7) and has no single precision mode", {}, {}},
 
         {"initial_conditions.initial_temperature_deviation_everywhere", Kind::DecidedBySource, constant(1e-6), init + ":45 `Tmpr = 1.D-06`", {}, {}},
-        {"initial_conditions.initial_x_velocity_everywhere", Kind::DecidedBySource, constant(10e-6), init + ":41 `VMx = 10.D-06`", {}, {}},
-        {"initial_conditions.initial_y_velocity_everywhere", Kind::DecidedBySource, constant(1e-6), init + ":42 `VMy = 1.D-06`", {}, {}},
-        {"initial_conditions.initial_z_velocity_everywhere", Kind::DecidedBySource, constant(1e-6), init + ":43 `VMz = 1.D-06`", {}, {}},
+        {"initial_velocity_everywhere.x", Kind::DecidedBySource, constant(10e-6), init + ":41 `VMx = 10.D-06`", {}, {}},
+        {"initial_velocity_everywhere.y", Kind::DecidedBySource, constant(1e-6), init + ":42 `VMy = 1.D-06`", {}, {}},
+        {"initial_velocity_everywhere.z", Kind::DecidedBySource, constant(1e-6), init + ":43 `VMz = 1.D-06`", {}, {}},
         {"initial_conditions.initial_pressure_everywhere", Kind::DecidedBySource, constant(1e-6), init + ":44 `Prs = 1.D-06`", {}, {}},
         {"initial_conditions.read_initial_fields_from_this_file", Kind::NothingLikeItThere, constant(nullptr),
          "the original starts from the constants above, or from Conv.ddd, and cannot read a field cell by cell from a text file", {}, {}},
 
         {"temperature.solve_as_stationary_without_time_derivative", Kind::ReadFromConvDat, onWhenZero("Istat"),
          main + ":57 reads Istat from Conv.dat; :92 to :96 take the stationary equation when Istat is 0", {"Istat"}, {}},
-        {"temperature.boundary_x1", Kind::MustBeGiven, boundaryKindOf("EVD_BCx"), main + ":58 reads EVD_BCx from Conv.dat", {"EVD_BCx"}, {}},
-        {"temperature.boundary_x2", Kind::MustBeGiven, boundaryKindOf("EVD_BCx"), main + ":58 reads EVD_BCx from Conv.dat", {"EVD_BCx"}, {}},
-        {"temperature.boundary_y1", Kind::MustBeGiven, boundaryKindOf("EVD_BCy"), main + ":58 reads EVD_BCy from Conv.dat", {"EVD_BCy"}, {}},
-        {"temperature.boundary_y2", Kind::MustBeGiven, boundaryKindOf("EVD_BCy"), main + ":58 reads EVD_BCy from Conv.dat", {"EVD_BCy"}, {}},
-        {"temperature.boundary_z1", Kind::MustBeGiven, boundaryKindOf("EVD_BCz"), main + ":58 reads EVD_BCz from Conv.dat", {"EVD_BCz"}, {}},
-        {"temperature.boundary_z2", Kind::MustBeGiven, boundaryKindOf("EVD_BCz"), main + ":58 reads EVD_BCz from Conv.dat", {"EVD_BCz"}, {}},
+        {"temperature_boundary.x1", Kind::MustBeGiven, boundaryKindOf("EVD_BCx"), main + ":58 reads EVD_BCx from Conv.dat", {"EVD_BCx"}, {}},
+        {"temperature_boundary.x2", Kind::MustBeGiven, boundaryKindOf("EVD_BCx"), main + ":58 reads EVD_BCx from Conv.dat", {"EVD_BCx"}, {}},
+        {"temperature_boundary.y1", Kind::MustBeGiven, boundaryKindOf("EVD_BCy"), main + ":58 reads EVD_BCy from Conv.dat", {"EVD_BCy"}, {}},
+        {"temperature_boundary.y2", Kind::MustBeGiven, boundaryKindOf("EVD_BCy"), main + ":58 reads EVD_BCy from Conv.dat", {"EVD_BCy"}, {}},
+        {"temperature_boundary.z1", Kind::MustBeGiven, boundaryKindOf("EVD_BCz"), main + ":58 reads EVD_BCz from Conv.dat", {"EVD_BCz"}, {}},
+        {"temperature_boundary.z2", Kind::MustBeGiven, boundaryKindOf("EVD_BCz"), main + ":58 reads EVD_BCz from Conv.dat", {"EVD_BCz"}, {}},
 
-        {"electric_potential.boundary_x1", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_X"), main + ":59 reads EVD_Pot_X from Conv.dat", {"EVD_Pot_X"}, {}},
-        {"electric_potential.boundary_x2", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_X"), main + ":59 reads EVD_Pot_X from Conv.dat", {"EVD_Pot_X"}, {}},
-        {"electric_potential.boundary_y1", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_Y"), main + ":59 reads EVD_Pot_Y from Conv.dat", {"EVD_Pot_Y"}, {}},
-        {"electric_potential.boundary_y2", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_Y"), main + ":59 reads EVD_Pot_Y from Conv.dat", {"EVD_Pot_Y"}, {}},
-        {"electric_potential.boundary_z1", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_Z"), main + ":59 reads EVD_Pot_Z from Conv.dat", {"EVD_Pot_Z"}, {}},
-        {"electric_potential.boundary_z2", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_Z"), main + ":59 reads EVD_Pot_Z from Conv.dat", {"EVD_Pot_Z"}, {}},
+        {"electric_potential_boundary.x1", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_X"), main + ":59 reads EVD_Pot_X from Conv.dat", {"EVD_Pot_X"}, {}},
+        {"electric_potential_boundary.x2", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_X"), main + ":59 reads EVD_Pot_X from Conv.dat", {"EVD_Pot_X"}, {}},
+        {"electric_potential_boundary.y1", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_Y"), main + ":59 reads EVD_Pot_Y from Conv.dat", {"EVD_Pot_Y"}, {}},
+        {"electric_potential_boundary.y2", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_Y"), main + ":59 reads EVD_Pot_Y from Conv.dat", {"EVD_Pot_Y"}, {}},
+        {"electric_potential_boundary.z1", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_Z"), main + ":59 reads EVD_Pot_Z from Conv.dat", {"EVD_Pot_Z"}, {}},
+        {"electric_potential_boundary.z2", Kind::MustBeGiven, boundaryKindOf("EVD_Pot_Z"), main + ":59 reads EVD_Pot_Z from Conv.dat", {"EVD_Pot_Z"}, {}},
 
         {"mesh.tanh_clustering_strength_for_all_axes", Kind::DecidedBySource, constant(10.0), mesh + ":22 `s = 10.d0` and :24 to :26 give it to delta_x, delta_y and delta_z", {}, {}},
-        {"mesh.tanh_clustering_strength_along_x_overriding_the_all_axes_value", Kind::DecidedBySource, constant(nullptr), mesh + ":24 `delta_x = s`: no axis has a value of its own", {}, {}},
-        {"mesh.tanh_clustering_strength_along_y_overriding_the_all_axes_value", Kind::DecidedBySource, constant(nullptr), mesh + ":25 `delta_y = s`: no axis has a value of its own", {}, {}},
-        {"mesh.tanh_clustering_strength_along_z_overriding_the_all_axes_value", Kind::DecidedBySource, constant(nullptr), mesh + ":26 `delta_z = s`: no axis has a value of its own", {}, {}},
+        {"mesh_tanh_clustering_strength_per_axis.x", Kind::DecidedBySource, constant(nullptr), mesh + ":24 `delta_x = s`: no axis has a value of its own", {}, {}},
+        {"mesh_tanh_clustering_strength_per_axis.y", Kind::DecidedBySource, constant(nullptr), mesh + ":25 `delta_y = s`: no axis has a value of its own", {}, {}},
+        {"mesh_tanh_clustering_strength_per_axis.z", Kind::DecidedBySource, constant(nullptr), mesh + ":26 `delta_z = s`: no axis has a value of its own", {}, {}},
         {"mesh.apply_tanh_clustering_towards_walls", Kind::DecidedBySource, constant(true), mesh + ":40, :74 and :107 are the tanh lines, and they are active", {}, {}},
         {"mesh.apply_sine_distortion_before_tanh_clustering", Kind::DecidedBySource, constant(false), mesh + ":38, :72 and :105 are the sine lines, and they are comments", {}, {}},
-        {"mesh.sine_distortion_amplitude_along_x", Kind::DecidedBySource, constant(0.12), mesh + ":18 `a = 0.12D0`", {}, {}},
-        {"mesh.sine_distortion_amplitude_along_y", Kind::DecidedBySource, constant(0.12), mesh + ":19 `b = 0.12D0`", {}, {}},
-        {"mesh.sine_distortion_amplitude_along_z", Kind::DecidedBySource, constant(0.12), mesh + ":20 `c = 0.12D0`", {}, {}},
-        {"mesh.sine_distortion_number_of_waves_along_x", Kind::NothingLikeItThere, constant(1), "the commented sine line has one wave, Sin(2 Pi X), and no setting for another", {}, {}},
-        {"mesh.sine_distortion_number_of_waves_along_y", Kind::NothingLikeItThere, constant(1), "the commented sine line has one wave, Sin(2 Pi Y), and no setting for another", {}, {}},
-        {"mesh.sine_distortion_number_of_waves_along_z", Kind::NothingLikeItThere, constant(1), "the commented sine line has one wave, Sin(2 Pi Z), and no setting for another", {}, {}},
+        {"mesh_sine_distortion_amplitude.x", Kind::DecidedBySource, constant(0.12), mesh + ":18 `a = 0.12D0`", {}, {}},
+        {"mesh_sine_distortion_amplitude.y", Kind::DecidedBySource, constant(0.12), mesh + ":19 `b = 0.12D0`", {}, {}},
+        {"mesh_sine_distortion_amplitude.z", Kind::DecidedBySource, constant(0.12), mesh + ":20 `c = 0.12D0`", {}, {}},
+        {"mesh_sine_distortion_number_of_waves.x", Kind::NothingLikeItThere, constant(1), "the commented sine line has one wave, Sin(2 Pi X), and no setting for another", {}, {}},
+        {"mesh_sine_distortion_number_of_waves.y", Kind::NothingLikeItThere, constant(1), "the commented sine line has one wave, Sin(2 Pi Y), and no setting for another", {}, {}},
+        {"mesh_sine_distortion_number_of_waves.z", Kind::NothingLikeItThere, constant(1), "the commented sine line has one wave, Sin(2 Pi Z), and no setting for another", {}, {}},
         {"mesh.read_grid_line_positions_from_this_file", Kind::NothingLikeItThere, constant(nullptr), "the original builds its mesh with the tanh law and cannot read one", {}, {}},
 
         {"time_averaging.accumulate_time_averages_and_fourier_modes", Kind::ReadFromConvDat, onWhenZero("I_Fourier"),
@@ -263,21 +260,15 @@ std::vector<Row> theOriginalsBehaviour() {
          main + ":57 reads Icheck from Conv.dat; " + step + ":199 `If (Icheck .EQ. 0) Call Check`", {"Icheck"}, {}},
         {"diagnostics.conservation_check_every_this_many_time_steps", Kind::DecidedBySource, constant(1),
          step + ":199 is in the step, so the check runs at every step", {}, {}},
-        {"diagnostics.equation_selection_iexcl_not_used_by_the_solver", Kind::ReadFromConvDat,
-         [](const ConvDat& conv) {
-             if (conv("Iexcl") != 0.0) throw std::runtime_error("the table knows only the Iexcl = 0 of the shipped Conv.dat");
-             return json("full");
-         },
-         main + ":57 reads Iexcl from Conv.dat; :101 to :110 print a message about it and nothing else uses it", {"Iexcl"}, {}},
 
-        {"history_probe.x_position_of_probe", Kind::DecidedBySource, constant(0.05), time + ":37 takes the cell centre nearest x = 0.05", {}, {}},
-        {"history_probe.y_position_of_probe", Kind::DecidedBySource, constant(nullptr), time + ":35 `j_y_write = Ny2 / 2`: the middle cell", {}, {}},
-        {"history_probe.z_position_of_probe", Kind::DecidedBySource, constant(nullptr), time + ":34 `k_z_write = Nz2 / 2`: the middle cell", {}, {}},
-        {"history_probe.x_positions_of_extra_probes", Kind::NothingLikeItThere, constant(json::array()),
+        {"history_probe_position.x", Kind::DecidedBySource, constant(0.05), time + ":37 takes the cell centre nearest x = 0.05", {}, {}},
+        {"history_probe_position.y", Kind::DecidedBySource, constant(nullptr), time + ":35 `j_y_write = Ny2 / 2`: the middle cell", {}, {}},
+        {"history_probe_position.z", Kind::DecidedBySource, constant(nullptr), time + ":34 `k_z_write = Nz2 / 2`: the middle cell", {}, {}},
+        {"history_probe_extra_positions.x", Kind::NothingLikeItThere, constant(json::array()),
          "the original has the one probe, which the three settings above decide, and no way to ask for more", {}, {}},
-        {"history_probe.y_positions_of_extra_probes", Kind::NothingLikeItThere, constant(json::array()),
+        {"history_probe_extra_positions.y", Kind::NothingLikeItThere, constant(json::array()),
          "the original has the one probe, which the three settings above decide, and no way to ask for more", {}, {}},
-        {"history_probe.z_positions_of_extra_probes", Kind::NothingLikeItThere, constant(json::array()),
+        {"history_probe_extra_positions.z", Kind::NothingLikeItThere, constant(json::array()),
          "the original has the one probe, which the three settings above decide, and no way to ask for more", {}, {}},
 
         {"restart.resume_from_this_restart_file", Kind::ReadFromConvDat,
@@ -421,7 +412,7 @@ TEST(AlexDefaultsTest, EverySettingIsPlacedExactlyOnceAndEveryConvDatVariableHas
     }
     for (const Setting& setting : config_schema::allSettings()) EXPECT_TRUE(placed.count(setting.path())) << setting.path() << " is not in the table of what the original does";
 
-    std::set<std::string> covered{"Ncpus"};
+    std::set<std::string> covered{"Ncpus", "Eps", "Bi", "Iexcl"}; // The original reads these and nothing uses them, so this program has no setting for them.
     for (const Row& row : theOriginalsBehaviour())
         for (const std::string& variable : row.convDatVariables) covered.insert(variable);
     EXPECT_EQ(covered, ConvDat(kOriginalConvDat).names()) << "a variable that Conv.dat gives has no setting, or the table names one it does not give";
@@ -450,7 +441,7 @@ TEST(AlexDefaultsTest, ASettingThatConvDatMustGiveIsRequiredAndHasNoDefault) {
         EXPECT_EQ(setting->isRequired, row.kind == Row::Kind::MustBeGiven) << row.path << ": " << row.source;
         required += setting->isRequired;
     }
-    EXPECT_EQ(required, 22) << "the grid, the six physical numbers, the time to advance, and the twelve boundary kinds";
+    EXPECT_EQ(required, 21) << "the grid, the five physical numbers, the time to advance, and the twelve boundary kinds";
 }
 
 TEST(AlexDefaultsTest, ASettingThatTheOriginalHasNothingLikeSaysSoInItsDocumentation) {
@@ -498,9 +489,11 @@ TEST(AlexDefaultsTest, NoFileOfExampleConfigsIsATest) {
 TEST(AlexDefaultsTest, TheGuideSaysWhereEveryLineOfConvDatWent) {
     const std::string guide = wholeFile(solverDocumentPath("CONFIG_GUIDE.md"));
     ASSERT_NE(guide.rfind("COULD NOT OPEN", 0), 0u) << guide;
-    for (const std::string& variable : ConvDat(kOriginalConvDat).names())
+    for (const std::string& variable : ConvDat(kOriginalConvDat).names()) {
+        if (variable == "Eps" || variable == "Bi" || variable == "Iexcl") continue; // Nothing in the original uses them, so the guide does not mention them.
         EXPECT_FALSE(markdown_tables::rowsWhoseFirstCellContains(guide, "`" + variable + "`").empty())
             << "the guide's table of Conv.dat has no row for " << variable;
+    }
     for (const Row& row : theOriginalsBehaviour()) {
         if (row.convDatVariables.empty()) continue;
         bool rowNamesTheSetting = false;

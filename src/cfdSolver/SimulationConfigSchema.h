@@ -57,7 +57,8 @@ struct Range {
 struct Setting {
     std::string section;                   ///< Dotted path of the section that holds it, such as "gpu.velocity_y".
     std::string name;                      ///< Its long name.
-    std::vector<std::string> earlierNames; ///< Names earlier files gave it; still accepted.
+    std::vector<std::string> earlierNames; ///< Names earlier files gave it in the same section; still accepted.
+    std::vector<std::string> earlierPaths; ///< Full dotted paths earlier files gave it, such as "grid.Nx"; still accepted.
     ValueKind kind = ValueKind::Text;      ///< The JSON type it holds.
     bool isRequired = false;               ///< Whether a file must give it.
     bool mayBeNull = false;                ///< Whether `null` means "not set".
@@ -105,6 +106,12 @@ const std::vector<Setting>& allSettings();
 
 /// @return Every section, parents before their subsections, in the order the documentation presents them.
 const std::vector<SectionInfo>& allSections();
+
+/// @return The settings that an earlier file wrote at this full dotted path, such as "grid.grid_length_x"; empty if none.
+std::vector<const Setting*> findSettingsEarlierWrittenAt(const std::string& path);
+
+/// @return Whether `path` is a group that earlier files used, such as "grid", holding settings that now live elsewhere.
+bool isEarlierGroup(const std::string& path);
 
 /// @return The section with this dotted path or one of its earlier paths, or nullptr.
 const SectionInfo* findSection(const std::string& path);
@@ -175,7 +182,7 @@ std::string renderReferenceMarkdown();
 
 /**
  * @param loaded A configuration and the settings the file gave.
- * @return Every setting with its effective value and whether the file or the default supplied it.
+ * @return Every setting with its value, under the heading of its section.
  */
 std::string renderResolvedSettings(const LoadedConfig& loaded);
 

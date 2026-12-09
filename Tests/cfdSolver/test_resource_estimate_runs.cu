@@ -129,7 +129,7 @@ std::string configText(const std::string& folder, const RunOptions& options) {
     return R"({
   "grid": { "grid_length_x": )" + std::to_string(options.intervalsX) + R"(, "grid_length_y": )" + std::to_string(options.intervalsY) + R"(, "grid_length_z": )" +
            std::to_string(options.intervalsZ) + R"( },
-  "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "biot": 0.0, "prandtl": 0.054, "hartmann": 10.0 },
+  "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
   "mesh": { "apply_tanh_clustering_towards_walls": false },
   "numerics": { "delta_t": 5.5e-4, "floating_point_precision": ")" + options.precision + R"(", "print_every_n_steps": 2)" + options.numericsEntries + R"( },
   "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },

@@ -35,13 +35,13 @@ constexpr const char* kRealSettingsJson = R"({
   "grid": { "Nx": 100, "Ny": 100, "Nz": 100 },
   "physics": {
     "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1.85185185e7,
-    "biot": 0.0, "prandtl": 0.054, "hartmann": 1000.0
+    "prandtl": 0.054, "hartmann": 1000.0
   },
   "numerics": {
-    "eps": 0.0000001, "eps_convergence": 0.000001, "max_iterations": 9000,
+    "eps_convergence": 0.000001, "max_iterations": 9000,
     "time_step": 0.0001, "run_duration": 0.1, "print_every": 1000
   },
-  "diagnostics": { "run_conservation_checks": false, "mode": "full" },
+  "diagnostics": { "run_conservation_checks": false },
   "temperature": {
     "stationary": false,
     "boundary_x": "dirichlet", "boundary_y": "neumann", "boundary_z": "neumann"
@@ -75,7 +75,6 @@ TEST(SimulationConfigTest, RoundTripsRealSettings) {
     EXPECT_EQ(cfg.aspectRatio, 1.0);
     EXPECT_EQ(cfg.widthRatio, 1.0);
     EXPECT_EQ(cfg.grashof, 1.85185185e7);
-    EXPECT_EQ(cfg.biot, 0.0);
     EXPECT_EQ(cfg.prandtl, 0.054);
     EXPECT_EQ(cfg.hartmann, 1000.0);
     EXPECT_EQ(cfg.epsConvergence, 0.000001);
@@ -84,7 +83,6 @@ TEST(SimulationConfigTest, RoundTripsRealSettings) {
     EXPECT_EQ(cfg.runDuration, 0.1);
     EXPECT_EQ(cfg.printEvery, 1000);
     EXPECT_FALSE(cfg.runConservationChecks);
-    EXPECT_EQ(cfg.solveMode, SolveMode::Full);
     EXPECT_FALSE(cfg.temperatureStationary);
     EXPECT_EQ(cfg.temperatureBoundaries.low.x, BoundaryKind::Dirichlet);
     EXPECT_EQ(cfg.temperatureBoundaries.low.y, BoundaryKind::Neumann);
@@ -122,7 +120,7 @@ TEST(SimulationConfigTest, RoundTripsRealSettings) {
 
 TEST(SimulationConfigTest, MissingRequiredSectionThrowsClearError) {
     TempJsonFile file("test_missing_grid.json",
-        R"({"physics":{"aspect_ratio":1,"width_ratio":1,"grashof":1,"biot":0,"prandtl":0.05,"hartmann":1000},)"
+        R"({"physics":{"aspect_ratio":1,"width_ratio":1,"grashof":1,"prandtl":0.05,"hartmann":1000},)"
         R"("temperature":{"boundary_x":"dirichlet","boundary_y":"dirichlet","boundary_z":"dirichlet"},)"
         R"("potential":{"boundary_x":"neumann","boundary_y":"neumann","boundary_z":"neumann"},)"
         R"("numerics":{"run_duration":0.1}})");
@@ -138,7 +136,7 @@ TEST(SimulationConfigTest, MissingRequiredSectionThrowsClearError) {
 TEST(SimulationConfigTest, BadBoundaryKindThrowsClearError) {
     TempJsonFile file("test_bad_bc.json",
         R"({"grid":{"Nx":10,"Ny":10,"Nz":10},)"
-        R"("physics":{"aspect_ratio":1,"width_ratio":1,"grashof":1,"biot":0,"prandtl":0.05,"hartmann":1000},)"
+        R"("physics":{"aspect_ratio":1,"width_ratio":1,"grashof":1,"prandtl":0.05,"hartmann":1000},)"
         R"("numerics":{"run_duration":0.1},)"
         R"("temperature":{"boundary_x":"neuman","boundary_y":"dirichlet","boundary_z":"dirichlet"},)"
         R"("potential":{"boundary_x":"neumann","boundary_y":"neumann","boundary_z":"neumann"}})");
@@ -155,7 +153,7 @@ TEST(SimulationConfigTest, BadBoundaryKindThrowsClearError) {
 TEST(SimulationConfigTest, DefaultsApplyForMinimalConfig) {
     TempJsonFile file("test_minimal.json",
         R"({"grid":{"Nx":20,"Ny":20,"Nz":20},)"
-        R"("physics":{"aspect_ratio":1,"width_ratio":1,"grashof":1e7,"biot":0,"prandtl":0.054,"hartmann":1000},)"
+        R"("physics":{"aspect_ratio":1,"width_ratio":1,"grashof":1e7,"prandtl":0.054,"hartmann":1000},)"
         R"("numerics":{"run_duration":0.05},)"
         R"("temperature":{"boundary_x":"dirichlet","boundary_y":"dirichlet","boundary_z":"dirichlet"},)"
         R"("potential":{"boundary_x":"neumann","boundary_y":"neumann","boundary_z":"neumann"}})");
