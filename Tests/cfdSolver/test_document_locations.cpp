@@ -1,11 +1,11 @@
 /**
  * @file test_document_locations.cpp
- * @brief GoogleTest verification that the documents of cfdSolver are in the folder docs/cfdSolver of the project, and that the places which
- * they and the top-level README name are places that exist.
+ * @brief GoogleTest verification that the document of cfdSolver is in the folder docs/cfdSolver of the project, that the guide and the reference that
+ * it replaced are gone, and that the places which it and the top-level README name are places that exist.
  *
- * The documents are the README that says how to build and run the program, the guide to the JSON file and the reference of every setting.
- * They were once in cfdSolver's source folder, and a path written in prose is the first thing to go out of date when files move, so these
- * tests read the documents and look for every place in the project that they name.
+ * The document is the README, which says how to compile and run the program, where the JSON files that already exist are, and what every setting does.
+ * It was once three documents in cfdSolver's source folder, and a path written in prose is the first thing to go out of date when files move, so these
+ * tests read the document and look for every place in the project that it names.
  */
 #include <gtest/gtest.h>
 
@@ -26,7 +26,13 @@ using namespace cfd_golden;
 
 /// @return The names of the documents of cfdSolver, which ship in the folder docs/cfdSolver of the project.
 const std::vector<std::string>& theDocuments() {
-    static const std::vector<std::string> names = {"README_Alex_CFD_ENGINE.md", "CONFIG_GUIDE.md", "CONFIG_REFERENCE.md"};
+    static const std::vector<std::string> names = {"README_Alex_CFD_ENGINE.md"};
+    return names;
+}
+
+/// @return The names of the documents that the README replaced, which must be found nowhere.
+const std::vector<std::string>& theDocumentsTheReadmeReplaced() {
+    static const std::vector<std::string> names = {"CONFIG_GUIDE.md", "CONFIG_REFERENCE.md"};
     return names;
 }
 
@@ -124,16 +130,24 @@ std::vector<std::string> linksOfTheTopLevelReadme() { return linksIntoTheProject
 
 } // namespace
 
-/// The three documents are in the folder docs/cfdSolver of the project.
+/// The README is in the folder docs/cfdSolver of the project.
 TEST(DocumentLocationsTest, TheDocumentsAreInTheDocsFolder) {
     for (const std::string& name : theDocuments())
         EXPECT_FALSE(textOf(documentsFolder() / name).empty()) << name << " should be in " << documentsFolder();
 }
 
-/// None of them is left in the folder of the source, where they used to be: a second copy would drift from the first.
+/// It is not in the folder of the source, where it used to be: a second copy would drift from the first.
 TEST(DocumentLocationsTest, NoneOfTheDocumentsIsLeftBesideTheSource) {
     for (const std::string& name : theDocuments())
         EXPECT_FALSE(fs::exists(sourceFolder() / name)) << name << " is in " << sourceFolder() << ", where it should not be";
+}
+
+/// The guide and the reference that the README replaced are in neither folder: a second description of the settings is a second place for them to be wrong.
+TEST(DocumentLocationsTest, TheGuideAndTheReferenceThatTheReadmeReplacedAreGone) {
+    for (const std::string& name : theDocumentsTheReadmeReplaced()) {
+        EXPECT_FALSE(fs::exists(documentsFolder() / name)) << name << " is in " << documentsFolder() << ", where it should not be";
+        EXPECT_FALSE(fs::exists(sourceFolder() / name)) << name << " is in " << sourceFolder() << ", where it should not be";
+    }
 }
 
 /// Every place that the documents name in their prose exists, written as a reader would follow it, from the project root.
@@ -144,7 +158,7 @@ TEST(DocumentLocationsTest, EveryPlaceTheDocumentsNameExists) {
             EXPECT_TRUE(fs::exists(projectRoot() / place)) << name << " names " << place << ", which is not in the project";
             ++named;
         }
-    EXPECT_GE(named, 6u) << "the documents name several places; the reading of them has probably gone wrong";
+    EXPECT_GE(named, 3u) << "the README names the two default files and the script that times the placements; the reading of it has probably gone wrong";
 }
 
 /// Every link of the top-level README that leads into the project leads to a file or folder that exists.
@@ -152,12 +166,14 @@ TEST(DocumentLocationsTest, EveryLinkOfTheTopLevelReadmeLeadsToAPlaceThatExists)
     const std::vector<std::string> links = linksOfTheTopLevelReadme();
     for (const std::string& link : links)
         EXPECT_TRUE(fs::exists(projectRoot() / link)) << "README.md links to " << link << ", which is not in the project";
-    EXPECT_GE(links.size(), 2u) << "the top-level README links to the documents of the solver; the reading of it has probably gone wrong";
+    EXPECT_GE(links.size(), 1u) << "the top-level README links to the README of the solver; the reading of it has probably gone wrong";
 }
 
-/// The top-level README sends readers who want the solver to the README of the solver, and to the reference of its settings, in the folder of the documents.
-TEST(DocumentLocationsTest, TheTopLevelReadmeSendsReadersToTheSolversDocumentsInTheDocsFolder) {
+/// The top-level README sends readers who want the solver to the README of the solver, in the folder of the documents.
+TEST(DocumentLocationsTest, TheTopLevelReadmeSendsReadersToTheSolversReadmeInTheDocsFolder) {
     const std::vector<std::string> links = linksOfTheTopLevelReadme();
-    for (const char* name : {"README_Alex_CFD_ENGINE.md", "CONFIG_REFERENCE.md"})
-        EXPECT_NE(std::find(links.begin(), links.end(), "docs/cfdSolver/" + std::string(name)), links.end()) << "README.md should link to docs/cfdSolver/" << name;
+    for (const std::string& name : theDocuments())
+        EXPECT_NE(std::find(links.begin(), links.end(), "docs/cfdSolver/" + name), links.end()) << "README.md should link to docs/cfdSolver/" << name;
+    for (const std::string& name : theDocumentsTheReadmeReplaced())
+        EXPECT_EQ(std::find(links.begin(), links.end(), "docs/cfdSolver/" + name), links.end()) << "README.md links to docs/cfdSolver/" << name << ", which is gone";
 }

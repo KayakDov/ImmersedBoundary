@@ -38,7 +38,7 @@ RunLog::RunLog(const SimulationConfig& config) : directory_(createDirectory(conf
         for (size_t probe = 0; probe < config.extraHistoryProbeCount(); ++probe)
             extraHistory_.push_back(openFile(path(extraHistoryFileName(probe).c_str()), "a"));
     }
-    convOut_ = openFile(path("Conv.out"), config.appendToConvOut ? "a" : "w");
+    convOut_ = openFile(path("Conv.out"), "w");
     std::fprintf(convOut_.get(), "cfdSolver run: Nx=%d Ny=%d Nz=%d  AspRa=%.8g WidRa=%.8g Gr=%.8g Prandtl=%.8g Hartmann=%.8g\n",
                  config.gridIntervals.x, config.gridIntervals.y, config.gridIntervals.z, config.aspectRatio, config.widthRatio, config.grashof, config.prandtl, config.hartmann);
     std::fflush(convOut_.get());

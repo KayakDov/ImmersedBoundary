@@ -218,7 +218,19 @@ endif()
 # =========================
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-project(CudaBanded LANGUAGES C CXX CUDA Fortran)
+project(CudaBanded LANGUAGES C CXX CUDA)
+
+# cfdSolver needs no Fortran, so a computer without a Fortran compiler is not turned away. Fortran is enabled where there is a compiler for it, for
+# the library's Fortran sources (src/*.f90 and shroud_project/*.f90, where there are any), for the check that Fortran can call the library, and for
+# Alex's Fortran program, which the golden-value tests compare cfdSolver with. A build folder remembers having found none, so after installing a
+# Fortran compiler, delete that folder or name the compiler with -DCMAKE_Fortran_COMPILER=<path>.
+include(CheckLanguage)
+check_language(Fortran)
+if(CMAKE_Fortran_COMPILER)
+    enable_language(Fortran)
+else()
+    message(STATUS "No Fortran compiler found: building without Fortran, which cfdSolver does not need.")
+endif()
 
 # With no build type CMake adds no optimization at all, so a build that is configured without one is slow and its timings mean nothing.
 # Release is the default; a build type that is chosen, as -DCMAKE_BUILD_TYPE=Debug does, wins.
@@ -237,8 +249,10 @@ else()
     add_compile_options(-fno-omit-frame-pointer)
 endif()
 
-include(FortranCInterface)
-FortranCInterface_VERIFY(CXX)
+if(CMAKE_Fortran_COMPILER)
+    include(FortranCInterface)
+    FortranCInterface_VERIFY(CXX)
+endif()
 
 # =========================
 # Standards
@@ -329,6 +343,12 @@ file(GLOB SHROUD_SOURCES CONFIGURE_DEPENDS
 )
 
 list(FILTER LIB_SOURCES EXCLUDE REGEX "[/\\\\]main\\.cu$")
+
+# With no Fortran compiler the Fortran sources, where there are any, are left out; nothing in cfdSolver calls them.
+if(NOT CMAKE_Fortran_COMPILER)
+    list(FILTER LIB_SOURCES EXCLUDE REGEX "\\.f90$")
+    list(FILTER SHROUD_SOURCES EXCLUDE REGEX "\\.f90$")
+endif()
 
 # =========================
 # Library Target
@@ -480,9 +500,9 @@ add_dependencies(run_unit_tests cfdSolver)
 #     cmake --build <this build folder> --target fortran_reference
 #
 # Run again, it compiles only what changed. It is not part of `all` and not a prerequisite of the tests, so
-# a build that does not run the golden-value tests never compiles the Fortran.
+# a build that does not run the golden-value tests never compiles the Fortran. With no Fortran compiler there is no such target.
 set(FORTRAN_REFERENCE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Alex Code/CFDSolverModified")
-if(EXISTS "${FORTRAN_REFERENCE_SOURCE_DIR}/CMakeLists.txt")
+if(CMAKE_Fortran_COMPILER AND EXISTS "${FORTRAN_REFERENCE_SOURCE_DIR}/CMakeLists.txt")
     cmake_host_system_information(RESULT FORTRAN_REFERENCE_JOBS QUERY NUMBER_OF_LOGICAL_CORES)
     add_custom_target(fortran_reference
             COMMAND ${CMAKE_COMMAND}

@@ -302,7 +302,8 @@ std::vector<SectionInfo> buildSections() {
         {"restart", {}, "Restart and checkpoints",
          "Resuming a run from a file, and saving files to resume from."},
         {"output", {}, "Output files",
-         "Which files the run writes, and where."},
+         "Which files the run writes. Each run writes them into a new folder of its own, output_1 for the first run and then output_2, output_3 and so on, "
+         "in the folder the program is run from, with a copy of the configuration file that started it."},
         {"gpu", {}, "GPU placement",
          "Which GPU holds and solves each field, and how. The sections inside it name the fields.\n\n"
          "The placement that measured fastest on two GPUs needs two GPUs: GPU 0 holds "
@@ -902,8 +903,7 @@ std::vector<Setting> buildSettings() {
         ".z gives in full, including what is read in the top cell. Positions must lie inside the cavity: 0 to the aspect "
         "ratio along x, 0 to the width ratio along y and 0 to 1 along z. Each probe writes a file of its own, History_extra_1.dat for "
         "entry 1 of the lists, History_extra_2.dat for entry 2, and so on, in the folder of History.dat. A line has the same form as a line "
-        "of History.dat, the clock, the z velocity and the temperature, and, as for History.dat, each run adds its lines to the end of what "
-        "an earlier run left. The files are written exactly when History.dat is: while output.write_serie_dat_and_history_dat is on, and at "
+        "of History.dat: the clock, the z velocity and the temperature. The files are written exactly when History.dat is: while output.write_serie_dat_and_history_dat is on, and at "
         "the steps that output.write_serie_dat_and_history_dat_every_this_many_time_steps chooses. At the start of a run the terminal and "
         "Conv.out say which cell every probe, History.dat's too, reads, and where its centre is.\n\n"
         "At most " + maxExtraProbes + " extra probes are allowed, because each keeps its file open for the whole run and an operating "
@@ -927,8 +927,9 @@ std::vector<Setting> buildSettings() {
             .details("This setting alone decides how the run starts. Given a path, the run resumes from that file. Given null, the run starts "
                      "fresh, from the constants of initial_conditions and initial_velocity_everywhere, or from the file that "
                      "initial_conditions.read_initial_fields_from_this_file names. The program never looks for a checkpoint by itself: a "
-                     "checkpoint.cfdc already sitting in the output folder is ignored while this is null, and the fresh run writes its own checkpoint "
-                     "over it.\n\n"
+                     "fresh run starts in a new output folder, and the way to continue an earlier run is to name its checkpoint here, which is in "
+                     "that run's folder, for example output_3/checkpoint.cfdc. The resumed run writes into a new folder of its own, so the files of "
+                     "the earlier run stay as they were.\n\n"
                      "A resumed run continues from the flow stored in the file: the temperature and the three velocity components at the current "
                      "and the previous time step, the pressure, and the clock. Two kinds of file can be named: this program's own "
                      "checkpoint (checkpoint.cfdc, which the run writes into its output folder), and the original Fortran solver's Conv.ddd, "
@@ -988,7 +989,7 @@ std::vector<Setting> buildSettings() {
             .details("The original has a line `Tstart = 0.d0` after it reads Conv.ddd, commented out, which would restart the clock. Left "
                      "as it is, the run continues from the clock stored in the file. With this switch on the clock starts at 0 whatever "
                      "the file holds, and the run ends numerics.delta_t later. The clock appears in "
-                     "Serie.dat and History.dat (which are appended to, so their time column then jumps back to 0), in the progress "
+                     "Serie.dat and History.dat (whose time column then starts at 0), in the progress "
                      "reports, and in the phase of the Fourier modes. It does not change the flow. The setting is "
                      "not needed with interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs: interpolation restarts the clock by itself.")
             .fortran("The commented `Tstart = 0.d0` after the restart reads in init_3D.f90")
@@ -1031,12 +1032,6 @@ std::vector<Setting> buildSettings() {
             .bind([](auto& c) -> auto& { return c.alsoWriteConvDdd; }));
 
     // -------------------------------------------------------------- output
-    add(Entry("output", "output_directory").earlier({"directory"})
-            .exampleShows("./output", "A run started from the project folder then keeps all its files together in ./output.")
-            .summary("The folder every output file goes into. It is created if it does not exist.")
-            .details("Relative paths are relative to the folder the program is started from.")
-            .fortran("None. The original wrote into its own folder.")
-            .bind([](auto& c) -> auto& { return c.outputDirectory; }));
     add(Entry("output", "write_serie_dat_and_history_dat").earlier({"write_serie_and_history"})
             .summary("Record Serie.dat and History.dat, one line per step.")
             .details("Each line of Serie.dat holds the clock, the kinetic energy and the Nusselt number (the original's Write (25)). Each "
@@ -1055,9 +1050,9 @@ std::vector<Setting> buildSettings() {
             .fortran("Nwrite = 1 and the commented guard in Solution_time_Q2D.f90")
             .bind([](auto& c) -> auto& { return c.serieEvery; }));
     add(Entry("output", "write_wall_clock_seconds_to_cpu_dat")
-            .summary("Append the integration's wall-clock seconds to Cpu.dat.")
+            .summary("Write the integration's wall-clock seconds to Cpu.dat.")
             .details("The original opens Cpu.dat for appending and never writes to it, so the file stays empty, and that is the default "
-                     "here. Turning this on appends one line per run holding the wall-clock seconds the time loop took.\n\n"
+                     "here. Turning this on writes one line, the wall-clock seconds the time loop took.\n\n"
                      "The line ` Time integration lasted ... seconds` goes to the screen at every run, whatever this setting says, as in "
                      "the original; it goes to the screen only and not to Conv.out. Wall-clock time includes everything the GPUs did; "
                      "the original measured CPU time.")
@@ -1091,15 +1086,11 @@ std::vector<Setting> buildSettings() {
                      "the count from its clock. With 500 here, a run from rest writes after steps 500, 1000, 1500 and so on, and so does a run "
                      "that resumes at step 730, whose first snapshot comes after step 1000. The folders are named snapshot_step_ and the "
                      "number in eight digits, so that they sort in time order: snapshot_step_00000500, snapshot_step_00001000. They are in "
-                     "output.output_directory, and each holds Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat. The terminal and "
-                     "Conv.out say, for each snapshot, the step, the clock and the folder.\n\n"
-                     "A folder that exists already is written into again and its six files are replaced, as a new run in the same directory "
-                     "replaces the other files of an earlier run. A run that starts its clock again at zero, which is a fresh run or a resumed "
-                     "one with restart.reset_clock_to_zero_after_reading, therefore replaces the snapshots of an earlier run that have the "
-                     "same numbers; give it another output.output_directory to keep them. Changing numerics.time_step_size when you resume "
-                     "changes what a step number means, with the same effect.\n\n"
+                     "the run's output folder, and each holds Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat. The terminal and "
+                     "Conv.out say, for each snapshot, the step, the clock and the folder. Changing numerics.time_step_size when you resume "
+                     "changes what a step number means.\n\n"
                      "The six files that write_tecplot_field_snapshots_at_end_of_run writes when the run ends are not changed by this "
-                     "setting: they stay in output.output_directory itself, beside the folders. When the last step of a run is one of the "
+                     "setting: they stay in the output folder itself, beside the snapshot folders. When the last step of a run is one of the "
                      "snapshots, its folder and those files hold the same fields.")
             .cost("Each snapshot copies every field to the host, waits for the files to be written, and writes about 54 bytes for each grid "
                   "point of each of the six fields: about 350 MB for a 100 x 100 x 100 grid. Choose the number so that the snapshots fit on "
@@ -1163,17 +1154,6 @@ std::vector<Setting> buildSettings() {
                      "on the maths library the program is built with.")
             .fortran("Subroutine PrMesh of prmesh.f90, called from Solution_time_Q2D.f90")
             .bind([](auto& c) -> auto& { return c.printMeshTables; }));
-    add(Entry("output", "append_to_an_existing_conv_out_instead_of_replacing_it")
-            .summary("Keep the Conv.out that an earlier run left in the output folder and add this run's text after it.")
-            .details("The original opens Conv.out without position='append', so each run starts a new Conv.out in place of the old one, "
-                     "and so does this program by default. Turn this on to keep the earlier text and add this run's after it, which "
-                     "keeps one log across a run and the runs that continue it.\n\n"
-                     "Serie.dat and History.dat are always appended to, as in the original, so that the time series of a run and "
-                     "its continuations is one series; the setting has no effect on them. Nor does it touch the files the original "
-                     "opens and leaves empty (Tmpr.dat, Cpu.dat and the others): a run creates them if they are missing and leaves "
-                     "them as they are if they exist, as the original does.")
-            .fortran("`Open (2, file='Conv.out', status='unknown')` in ConvMain_3D_Q2D.f90, which has no position='append'; Serie.dat, History.dat and Cpu.dat, a few lines below it, do")
-            .bind([](auto& c) -> auto& { return c.appendToConvOut; }));
 
     // ------------------------------------------------------------------ gpu
     addFieldSharingSetting(settings);

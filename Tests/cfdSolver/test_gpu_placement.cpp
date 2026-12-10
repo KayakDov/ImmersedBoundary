@@ -5,27 +5,20 @@
  * The recommendation rests on a measurement on one machine (see README_Alex_CFD_ENGINE.md), which no test can repeat. What these tests hold
  * to is everything the program itself can say about it: that the program's default placement is the recommended one, that it gives each GPU
  * two of the four fields solved with the Thomas algorithm and one of the two solved by eigendecomposition, that the memory estimate puts less
- * on the fullest GPU than the split that was the default before does, that it asks for fewer copies of the other GPU's fields, and that the
- * placement the README shows in its block of JSON is the one that the recommendation names.
+ * on the fullest GPU than the split that was the default before does, and that it asks for fewer copies of the other GPU's fields. The files that
+ * place the fields, the default for one GPU and the default for two, are checked against the same recommendation where the default files are tested.
  */
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <map>
-#include <sstream>
 #include <string>
 #include <vector>
 
 #include "ResourceEstimate.h"
 #include "SimulationConfig.h"
-#include "third_party/json.hpp"
 
 namespace {
-
-using nlohmann::json;
 
 /// @brief The fields of a run, by the name of their section of the file.
 const std::vector<std::string> kFields = {"temperature", "velocity_x", "velocity_y", "velocity_z", "pressure", "electric_potential"};
@@ -89,31 +82,6 @@ uint64_t copiesOnAllGpus(const SimulationConfig& config) {
     return total;
 }
 
-/// @return Everything in the file, or a message saying that it cannot be opened.
-std::string wholeFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return "COULD NOT OPEN " + path;
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-/// @return The text of the first block of JSON in the README that places fields on GPUs, without its fences; empty if there is none.
-std::string gpuBlockOfTheReadme() {
-    const std::filesystem::path readme = std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "docs" / "cfdSolver" / "README_Alex_CFD_ENGINE.md";
-    std::istringstream lines(wholeFile(readme.lexically_normal().string()));
-    std::string line, block;
-    bool inJsonBlock = false;
-    while (std::getline(lines, line)) {
-        if (line.rfind("```json", 0) == 0) { inJsonBlock = true; block.clear(); continue; }
-        if (inJsonBlock && line.rfind("```", 0) == 0) {
-            if (block.find("gpu_index_that_holds_and_solves_this_field") != std::string::npos) return block;
-            inJsonBlock = false;
-            continue;
-        }
-        if (inJsonBlock) block += line + "\n";
-    }
-    return "";
-}
-
 } // namespace
 
 /// Each GPU does two of the four solves by the Thomas algorithm and one of the two solves by eigendecomposition, so neither the cheaper nor the dearer solves crowd onto one GPU.
@@ -158,13 +126,4 @@ TEST(GpuPlacementTest, TheRecommendedPlacementLeavesTheTwoGpusWithTheSameMemory)
     const uint64_t oneArray = 64ull * 64ull * 64ull * sizeof(double);
     EXPECT_LT(differenceBetweenTheGpus(recommendedPlacement()), oneArray / 4);
     EXPECT_GT(differenceBetweenTheGpus(previousSplit()), oneArray / 2);
-}
-
-/// The block of JSON in the README is the placement that the tests above check, not an older one.
-TEST(GpuPlacementTest, TheReadmeShowsTheRecommendedPlacement) {
-    const std::string block = gpuBlockOfTheReadme();
-    ASSERT_FALSE(block.empty()) << "the README has no block of JSON that places the fields on GPUs";
-    const json document = json::parse(block);
-    for (const std::string& field : kFields)
-        EXPECT_EQ(document.at("gpu").at(field).at("gpu_index_that_holds_and_solves_this_field").get<int>(), recommendedOnGpuZero(field) ? 0 : 1) << field;
 }

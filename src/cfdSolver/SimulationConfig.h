@@ -161,6 +161,9 @@ struct SimulationConfig {
     int checkpointEvery = 1000;             ///< Iterations between checkpoints; the original's Iprint, for Conv.ddd.
     bool alsoWriteConvDdd = true;           ///< Write the original's Conv.ddd beside checkpoint.cfdc, at the same moments. On, as the original's Outp does it every Iprint steps and at the end.
 
+    /// The folder the run writes its files into. It is not a setting of the file: the program makes the run's folder, output_1, output_2 and so on, and puts its name here; a run
+    /// that something else starts, such as a test, names its own folder. The folder is made if it is missing. For a configuration that is only being checked it is the folder
+    /// that the run's own folder would be made in, which is where the free disk space is measured.
     std::string outputDirectory = ".";
     bool writeSerieAndHistory = true; ///< Serie.dat and History.dat; costs two reductions and two probes per iteration.
     int serieEvery = 1;               ///< Steps between lines of Serie.dat and History.dat: the original's Nwrite, whose guard it comments out.
@@ -172,7 +175,6 @@ struct SimulationConfig {
     bool addConductionProfileToYAverage = false; ///< The commented Teta lines of Yaverage.f90.
     bool printInitialDiagnostics = true; ///< The "Initial: Nu= Ekin=" line of Solution_time_Q2D.f90, which the original prints on the screen at every run.
     bool printMeshTables = true;         ///< PrMesh's tables of prmesh.f90, which the original writes to Conv.out at every run.
-    bool appendToConvOut = false;        ///< Whether a Conv.out that an earlier run left in the output folder is kept and this run's text added after it. False replaces it at the start of the run, as the original does: its Open of Conv.out has no position='append', unlike Serie.dat, History.dat and Cpu.dat.
 
     /// @return The index of every GPU that holds a field, each once.
     std::set<int> fieldDevices() const {

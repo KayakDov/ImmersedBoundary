@@ -6,9 +6,9 @@
 
 /**
  * @file
- * What the tests of the shipped documents need to read a table out of a Markdown file. The README and the guide each say where a
- * setting, a file or a command is in a table whose first column names it, and a test that only looked for the name somewhere in the
- * text would pass when the table lost its row but a sentence further down still used the name.
+ * What the tests of the shipped documents need to read a table out of a Markdown file. The README says where a setting, a file or
+ * a command is in a table whose first column names it, and a test that only looked for the name somewhere in the text would pass
+ * when the table lost its row but a sentence further down still used the name.
  */
 namespace markdown_tables {
 

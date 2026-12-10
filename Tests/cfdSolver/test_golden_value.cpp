@@ -66,13 +66,13 @@ TEST_P(GoldenValueTest, MatchesFortranReference) {
     ASSERT_TRUE(fs::is_regular_file(fortranBaseConvDat())) << "The Fortran project's Conv.dat is missing at " << fortranBaseConvDat();
     const auto root = uniqueRunDirectory(scenario.name);
     const auto cppDir = root / "cpp", fortranDir = root / "fortran";
+    const auto cppRun = cppDir / "output_1"; // cfdSolver is started in cppDir, and the first run it makes there is output_1.
     fs::create_directory(cppDir);
     fs::create_directory(fortranDir);
     SCOPED_TRACE("Scenario " + scenario.name + "; retained inputs, outputs and logs: " + root.string());
     std::cout << "Golden comparison files: " << root << std::endl;
 
     Json config = readJson(fs::path(CFD_GOLDEN_CONFIG_DIR) / scenario.cppConfigFileName);
-    config["output"]["directory"] = cppDir.string();
     const auto cppConfig = cppDir / "config.json";
     writeText(cppConfig, config.dump(2) + "\n");
     /* Render and validate ALL inputs before either expensive solver starts. */
@@ -139,10 +139,10 @@ TEST_P(GoldenValueTest, MatchesFortranReference) {
                  * Fortran's. */
                 std::vector<std::string> skip;
                 if (scenario.timeAveraging) skip = {"Nusselt number", "Midplane Nusselt number"};
-                result = compareReports(fortranDir / file, cppDir / file, skip);
+                result = compareReports(fortranDir / file, cppRun / file, skip);
             }
-            else if (avFamily || snapshotFamily) result = compareTables3D(fortranDir / file, cppDir / file);
-            else result = compareTables(fortranDir / file, cppDir / file, file.find("Yaverage") != std::string::npos);
+            else if (avFamily || snapshotFamily) result = compareTables3D(fortranDir / file, cppRun / file);
+            else result = compareTables(fortranDir / file, cppRun / file, file.find("Yaverage") != std::string::npos);
             EXPECT_EQ(0u, result.mismatches) << file << ": " << result.summary();
         } catch (const std::exception& e) {
             ADD_FAILURE() << file << ": " << e.what();

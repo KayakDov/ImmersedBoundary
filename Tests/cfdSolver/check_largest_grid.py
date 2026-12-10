@@ -5,7 +5,7 @@ usage: check_largest_grid.py CFDSOLVER EXAMPLE.json WORKFOLDER [--no-run]
 
 The script asks the program for the largest grid, then runs three time steps on that grid while it watches the memory in use on every GPU with nvidia-smi,
 and says whether the run finished and how much of each GPU it used at most. Set PRECISION=single in the environment to check single precision.
-With --no-run only the question is asked. The folder WORKFOLDER is made by the script; delete it afterwards.
+With --no-run only the question is asked. The folder WORKFOLDER is made by the script, and the run's files go into its output_1; delete it afterwards.
 """
 import json
 import os
@@ -24,7 +24,6 @@ def write_file(base, folder, what, grid, name):
     config = json.loads(json.dumps(base))
     config["program"] = {"what_to_do_with_this_file": what}
     config["numerics"]["floating_point_precision"] = os.environ.get("PRECISION", "double")
-    config["output"]["output_directory"] = os.path.join(folder, "run")
     if grid:
         config["grid_length"] = {"x": grid[0], "y": grid[1], "z": grid[2]}
         config["numerics"]["delta_t"] = 3.5 * config["numerics"]["time_step_size"]
@@ -64,7 +63,7 @@ def run_watched(program, path):
 
     watcher = threading.Thread(target=watch)
     watcher.start()
-    result = subprocess.run([program, path], capture_output=True, text=True)
+    result = subprocess.run([program, path], capture_output=True, text=True, cwd=os.path.dirname(path))
     stop.set()
     watcher.join()
     return result.returncode, peak, total, (result.stdout + result.stderr)[-1500:]
@@ -74,7 +73,7 @@ def main(arguments):
     if len(arguments) < 3:
         print(__doc__)
         return 1
-    program, example, folder = arguments[:3]
+    program, example, folder = (os.path.abspath(argument) for argument in arguments[:3])
     os.makedirs(folder, exist_ok=True)
     base = load(example)
     grid, words = ask(program, write_file(base, folder, "find_largest_grid", None, "ask.json"))

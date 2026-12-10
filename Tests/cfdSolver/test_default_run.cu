@@ -9,7 +9,7 @@
  * empty, the number of lines Serie.dat and History.dat get, and that nothing but the time and the residuals ends the run.
  * Nothing here depends on the numbers of the solution.
  *
- * The last tests run the two default files that ship in exampleConfigs, with nine values changed to make the case tiny: Alex copies a
+ * The last tests run the two default files that ship in exampleConfigs, with eight values changed to make the case tiny: Alex copies a
  * default file, edits some values and gives the program the file's name, and nothing else. That trial was once a file of its own that
  * the README sent him to; a test is a GoogleTest.
  *
@@ -68,15 +68,17 @@ struct MoreSettings {
     std::string restartSection; ///< A whole restart section beginning with a comma, such as `, "restart": { ... }`, or nothing.
 };
 
+/// @return The output section that holds `entries`, which each begin with a comma, with a comma before the section; nothing if there are no entries.
+std::string outputSectionHolding(const std::string& entries) { return entries.empty() ? "" : R"(, "output": {)" + entries.substr(1) + " }"; }
+
 /**
- * @param folder The folder the run's files go into.
  * @param more What the test adds.
  * @return A file that gives what the original's Conv.dat must give and nothing else: a small grid, the physics, the boundary kinds,
- * and a time to advance that takes six steps at the default time step. It also names the folder; puts every field on GPU 0 so that
- * it runs on a machine with one GPU; and sets the residual threshold to 0, which never stops early, so that the residuals of so short
- * a run, which these tests do not look at, cannot end it before its six steps.
+ * and a time to advance that takes six steps at the default time step. It also puts every field on GPU 0 so that it runs on a
+ * machine with one GPU; and sets the residual threshold to 0, which never stops early, so that the residuals of so short a run,
+ * which these tests do not look at, cannot end it before its six steps.
  */
-std::string fileGivingOnlyWhatConvDatMustGive(const std::string& folder, const MoreSettings& more) {
+std::string fileGivingOnlyWhatConvDatMustGive(const MoreSettings& more) {
     const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
     return R"({
   "grid": { "grid_length_x": 6, "grid_length_y": 6, "grid_length_z": 6 },
@@ -84,8 +86,7 @@ std::string fileGivingOnlyWhatConvDatMustGive(const std::string& folder, const M
                "prandtl": 0.054, "hartmann": 10.0 },
   "numerics": { "delta_t": 5.5e-4, "stop_early_when_largest_residual_is_below": 0)" + more.numerics + R"( },
   "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "output": { "output_directory": ")" + folder + "\"" + more.output + R"( })" + more.restartSection + R"(,
+  "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" })" + outputSectionHolding(more.output) + more.restartSection + R"(,
   "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 +
            R"(, "velocity_z": )" + onDevice0 + R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
 })";
@@ -170,7 +171,8 @@ FinishedRun capturedRun(const std::filesystem::path& folder, const std::function
  * @return What running the file printed and left.
  */
 FinishedRun runOf(const TemporaryFolder& folders, const std::string& name, const MoreSettings& more) {
-    const SimulationConfig config = SimulationConfig::loadFromText(fileGivingOnlyWhatConvDatMustGive(folders.subfolder(name).string(), more), "the test");
+    SimulationConfig config = SimulationConfig::loadFromText(fileGivingOnlyWhatConvDatMustGive(more), "the test");
+    config.outputDirectory = folders.subfolder(name).string();
     return capturedRun(folders.subfolder(name), [&config] {
         CfdSimulation<double> simulation(config);
         simulation.initialize();
@@ -206,26 +208,23 @@ json parsedFile(const std::filesystem::path& path) {
 using Change = std::pair<std::string, json>;
 
 /**
- * @param folder Where the run's files go.
- * @return The nine settings that make a default file a tiny case, with the values that the README once had Alex run by hand: six intervals each way, the physics and the
- * time step of the original's smallest trial, which advances the time in six steps, no stop on the residuals, a line on the screen every second step, and the folder.
+ * @return The eight settings that make a default file a tiny case, with the values that the README once had Alex run by hand: six intervals each way, the physics and the
+ * time step of the original's smallest trial, which advances the time in six steps, no stop on the residuals, and a line on the screen every second step.
  */
-std::vector<Change> theTinyCase(const std::string& folder) {
+std::vector<Change> theTinyCase() {
     return {{"/grid_length/x", 6}, {"/grid_length/y", 6}, {"/grid_length/z", 6}, {"/physics/grashof", 1000.0}, {"/physics/hartmann", 10.0},
-            {"/numerics/delta_t", 5.5e-4}, {"/numerics/stop_early_when_largest_residual_is_below", 0}, {"/numerics/print_every_n_steps", 2},
-            {"/output/output_directory", folder}};
+            {"/numerics/delta_t", 5.5e-4}, {"/numerics/stop_early_when_largest_residual_is_below", 0}, {"/numerics/print_every_n_steps", 2}};
 }
 
 /**
  * @param machine Whose default file to start from.
- * @param folder Where the run's files go.
- * @return The default file for `machine` as it ships, with the nine settings of the tiny case changed and nothing else, which is what Alex does when he copies the file and
+ * @return The default file for `machine` as it ships, with the eight settings of the tiny case changed and nothing else, which is what Alex does when he copies the file and
  * edits the values.
  * @throws std::runtime_error if the file has no such setting, which means that a setting of the tiny case has been renamed.
  */
-json tinyCaseOfTheDefaultFor(config_schema::ExampleFor machine, const std::string& folder) {
+json tinyCaseOfTheDefaultFor(config_schema::ExampleFor machine) {
     json document = parsedFile(shippedDefaultFile(machine));
-    for (const Change& change : theTinyCase(folder)) {
+    for (const Change& change : theTinyCase()) {
         const json::json_pointer where(change.first);
         if (!document.contains(where)) throw std::runtime_error(config_schema::exampleFileName(machine) + " has no setting " + change.first);
         document[where] = change.second;
@@ -245,26 +244,38 @@ std::string writtenInto(const std::filesystem::path& folder, const std::string& 
     return (folder / name).string();
 }
 
-/// @brief Checks that a run leaves what a run of the default settings leaves: the outputs that are on by default, a line of Serie.dat for each of the six steps, and no other file.
-void expectTheRunOfTheTinyCase(const FinishedRun& run) {
+/**
+ * @brief Checks that a run leaves what a run of the default settings leaves: the outputs that are on by default, a line of Serie.dat for each of the six steps, a copy of the file that
+ * started it, and no other file.
+ * @param run What the run printed and left.
+ * @param nameOfTheCopy The name of the configuration file, which the run's folder holds a copy of.
+ */
+void expectTheRunOfTheTinyCase(const FinishedRun& run, const std::string& nameOfTheCopy) {
     EXPECT_EQ(run.defaultOutputsPresent(), "initial-line mesh-tables serie-and-history conv-ddd") << run.terminal;
     EXPECT_EQ(run.linesOf("Serie.dat"), 6) << "one line for each of the six steps that the tiny case takes";
-    EXPECT_EQ(filesLeftBy(run), filesTheReadmeSays()) << "README_Alex_CFD_ENGINE.md says which files a run writes; if a run now leaves others, or fewer, it is out of date";
+    std::set<std::string> expected = filesTheReadmeSays();
+    expected.insert(nameOfTheCopy);
+    EXPECT_EQ(filesLeftBy(run), expected) << "README_Alex_CFD_ENGINE.md says which files a run writes; if a run now leaves others, or fewer, it is out of date";
 }
 
 /**
- * @brief Does what Alex does with a default file: changes the nine values that make the case tiny, and gives the program the file's name and nothing else, as `cfdSolver <file>` does.
+ * @brief Does what Alex does with a default file: changes the eight values that make the case tiny, and gives the program the file's name and nothing else, as `cfdSolver <file>` does.
+ * The run is made in the first numbered folder of the folder the program is given, output_1, which says so on the terminal and holds a copy of the file as it was.
  * @param machine Whose default file it starts from.
  * @param gpusTheFileUses The GPUs that the file puts the six fields on.
  */
 void expectTheTinyDefaultToRun(config_schema::ExampleFor machine, const std::set<int>& gpusTheFileUses) {
     const TemporaryFolder folders;
-    const std::string file = writtenInto(folders.subfolder("files"), config_schema::exampleFileName(machine), tinyCaseOfTheDefaultFor(machine, folders.subfolder("run").string()));
+    const std::string name = config_schema::exampleFileName(machine);
+    const std::string file = writtenInto(folders.subfolder("files"), name, tinyCaseOfTheDefaultFor(machine));
     EXPECT_EQ(SimulationConfig::loadFromFile(file).fieldDevices(), gpusTheFileUses);
+    const std::filesystem::path where = folders.subfolder("run");
     int status = -1;
-    const FinishedRun run = capturedRun(folders.subfolder("run"), [&] { status = carryOutWhatTheFileSays(file); });
+    const FinishedRun run = capturedRun(where / "output_1", [&] { status = carryOutWhatTheFileSays(file, where.string()); });
     EXPECT_EQ(status, 0) << run.terminal;
-    expectTheRunOfTheTinyCase(run);
+    EXPECT_TRUE(contains(run.terminal, "This run's files go into " + (where / "output_1").string() + ", with a copy of " + name + ".")) << run.terminal;
+    EXPECT_EQ(textOf(run.folder / name), textOf(file)) << "the run's folder holds the file that started it, as it was";
+    expectTheRunOfTheTinyCase(run, name);
 }
 
 } // namespace
@@ -387,9 +398,9 @@ TEST(DefaultRunTest, CpuDatHoldsTheIntegrationTimeOnlyWhenAsked) {
 }
 
 /**
- * A second run in the folder of a first one does what the original's second run does: Conv.out starts afresh, while Serie.dat and
- * History.dat go on from where they were, and a file that the original opens without writing to is left as it was found. The
- * setting for it makes Conv.out go on as well.
+ * A run that is given the folder of an earlier run, which the program never does and a test can, does what the original's second run
+ * does: Conv.out starts afresh, while Serie.dat and History.dat go on from where they were, and a file that the original opens without
+ * writing to is left as it was found.
  */
 TEST(DefaultRunTest, ASecondRunInTheSameFolderReplacesConvOutContinuesTheSeriesAndLeavesTheUnusedFilesAlone) {
     if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
@@ -409,14 +420,58 @@ TEST(DefaultRunTest, ASecondRunInTheSameFolderReplacesConvOutContinuesTheSeriesA
     EXPECT_EQ(second.linesOf("Serie.dat"), 12) << "the original appends to Serie.dat";
     EXPECT_EQ(second.linesOf("History.dat"), 12) << "the original appends to History.dat";
     EXPECT_EQ(textOf(second.folder / "Tmpr.dat"), earlierSnapshot) << "the original opens Tmpr.dat and writes nothing to it, which leaves what was there";
-
-    const FinishedRun third = runOf(folders, "twice", {"", R"(, "append_to_an_existing_conv_out_instead_of_replacing_it": true)", ""});
-    EXPECT_EQ(occurrences(third.convOut, headerOfARun), 2) << "the setting keeps the Conv.out of the run before and adds this run's\n" << third.convOut;
-    EXPECT_EQ(third.linesOf("Serie.dat"), 18);
 }
 
 /**
- * Alex copies the default file for a computer with one GPU, changes some values and gives the program the file's name and nothing else. With the nine values
+ * Each run that the program makes takes the next numbered folder of the folder it is given, output_1, output_2 and so on, with a copy of the file that started it, and leaves the
+ * folders of the runs before it as they were. Every folder is new, so each Serie.dat holds the six steps of its own run and no others.
+ */
+TEST(ShippedDefaultRunTest, EachRunTakesTheNextNumberedFolderWithACopyOfItsFileAndLeavesTheEarlierFoldersAlone) {
+    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders;
+    const std::string file = writtenInto(folders.subfolder("files"), "my_run.json", tinyCaseOfTheDefaultFor(config_schema::ExampleFor::OneGpu));
+    const std::filesystem::path where = folders.subfolder("run");
+    for (const char* folder : {"output_1", "output_2", "output_3"}) {
+        int status = -1;
+        const FinishedRun run = capturedRun(where / folder, [&] { status = carryOutWhatTheFileSays(file, where.string()); });
+        EXPECT_EQ(status, 0) << folder << "\n" << run.terminal;
+        EXPECT_EQ(textOf(run.folder / "my_run.json"), textOf(file)) << folder;
+        EXPECT_EQ(run.linesOf("Serie.dat"), 6) << folder;
+    }
+    EXPECT_EQ(std::distance(std::filesystem::directory_iterator(where), std::filesystem::directory_iterator()), 3) << "three runs, three folders, and nothing else";
+}
+
+/**
+ * A run that cannot begin, here because the file puts a field on a GPU that no computer has, ends with the message of the run and leaves no folder behind, so a run that never began
+ * does not use up a number: the next run that does begin is output_1.
+ */
+TEST(ShippedDefaultRunTest, ARunThatCannotBeginLeavesNoFolderAndDoesNotUseUpANumber) {
+    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders;
+    json document = tinyCaseOfTheDefaultFor(config_schema::ExampleFor::OneGpu);
+    document[json::json_pointer("/gpu/temperature/gpu_index_that_holds_and_solves_this_field")] = 99;
+    const std::string bad = writtenInto(folders.subfolder("files"), "bad.json", document);
+    const std::string good = writtenInto(folders.subfolder("files"), "good.json", tinyCaseOfTheDefaultFor(config_schema::ExampleFor::OneGpu));
+    const std::filesystem::path where = folders.subfolder("run");
+
+    testing::internal::CaptureStderr();
+    testing::internal::CaptureStdout();
+    const int badStatus = carryOutWhatTheFileSays(bad, where.string());
+    testing::internal::GetCapturedStdout();
+    const std::string problem = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(badStatus, 2) << problem;
+    EXPECT_TRUE(contains(problem, "Simulation error:")) << problem;
+    EXPECT_FALSE(std::filesystem::exists(where / "output_1")) << "the run never began, so it leaves no folder";
+
+    testing::internal::CaptureStdout();
+    const int goodStatus = carryOutWhatTheFileSays(good, where.string());
+    testing::internal::GetCapturedStdout();
+    EXPECT_EQ(goodStatus, 0);
+    EXPECT_TRUE(std::filesystem::exists(where / "output_1" / "good.json")) << "the run that began is the first, so the one that did not began used no number";
+}
+
+/**
+ * Alex copies the default file for a computer with one GPU, changes some values and gives the program the file's name and nothing else. With the eight values
  * that make the case tiny, the run is what the README says a run is: the outputs that are on by default, a line of Serie.dat for each step, and the files that the
  * README lists and no others. This is the trial that a file of its own once made, and it is made from the default file itself, so that the default file is the one
  * that is tried.

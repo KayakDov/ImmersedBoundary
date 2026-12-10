@@ -493,6 +493,7 @@ LoadedConfig loadConfig(const std::string& text, const std::string& source) {
     walk(root, "", walked, problems);
 
     LoadedConfig loaded;
+    loaded.text = text;
     std::map<const Setting*, std::string> writtenAs;
     std::set<const Setting*> given;
     for (const Found& found : walked.found) {

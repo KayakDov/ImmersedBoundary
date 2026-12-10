@@ -77,7 +77,6 @@ struct Estimate {
     uint64_t hostBytes = 0;              ///< The most computer memory the run holds at one moment, which is when a checkpoint is written.
     std::vector<FileUse> files;          ///< Every kind of file the run writes.
     uint64_t replacementBytes = 0;       ///< What a file being replaced takes beside the old one: the longer of the checkpoints, which are written beside their old copies.
-    std::string outputDirectory;         ///< output.output_directory.
 
     /// @return The space all the files take at the end of the run.
     uint64_t filesBytes() const {

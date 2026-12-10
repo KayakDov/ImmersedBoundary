@@ -60,7 +60,7 @@ constexpr const char* kRealSettingsJson = R"({
   },
   "mesh": { "stretching_factor": 10.0 },
   "restart": { "read_from_file": null, "write_checkpoint_every": 1000 },
-  "output": { "directory": "." }
+  "output": { "write_serie_and_history": true }
 })";
 
 } // namespace
@@ -115,7 +115,6 @@ TEST(SimulationConfigTest, RoundTripsRealSettings) {
     EXPECT_EQ(cfg.meshStretchingFactor, 10.0);
     EXPECT_FALSE(cfg.restartFile.has_value());
     EXPECT_EQ(cfg.checkpointEvery, 1000);
-    EXPECT_EQ(cfg.outputDirectory, ".");
 }
 
 TEST(SimulationConfigTest, MissingRequiredSectionThrowsClearError) {

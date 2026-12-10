@@ -154,10 +154,11 @@ locate_cfd() {
 make_config() {
     local has_what
     has_what=$(grep -c '"what_to_do_with_this_file"' "$BASE_CONFIG")
-    awk -v n="$4" -v placement="$2" -v precision="$3" -v what="$5" -v has_what="$has_what" -v folder="$WORK/out" '
-        /^[ \t]*"grid_length_[xyz]"[ \t]*:/ { sub(/: *[0-9]+/, ": " n) }
+    awk -v n="$4" -v placement="$2" -v precision="$3" -v what="$5" -v has_what="$has_what" '
+        /^[ \t]*"grid_length"[ \t]*:/ { in_grid = 1 }
+        in_grid && /^[ \t]*"[xyz]"[ \t]*:/ { sub(/: *[0-9]+/, ": " n) }
+        in_grid && /^[ \t]*\}/ { in_grid = 0 }
         /^[ \t]*"floating_point_precision"[ \t]*:/ { sub(/: *"[a-z]+"/, ": \"" precision "\"") }
-        /^[ \t]*"output_directory"[ \t]*:/ { sub(/: *"[^"]*"/, ": \"" folder "\"") }
         /^[ \t]*"what_to_do_with_this_file"[ \t]*:/ { sub(/: *"[a-z_]+"/, ": \"" what "\"") }
         /^\{[ \t]*$/ && !has_what && !opened { print; print "  \"program\": { \"what_to_do_with_this_file\": \"" what "\" },"; opened = 1; next }
         /^[ \t]*"gpu"[ \t]*:/ { in_gpu = 1 }

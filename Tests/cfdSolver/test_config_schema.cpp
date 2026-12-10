@@ -219,7 +219,7 @@ CommandResult runFile(const std::string& path) {
     testing::internal::CaptureStdout();
     testing::internal::CaptureStderr();
     CommandResult result;
-    result.status = carryOutWhatTheFileSays(path);
+    result.status = carryOutWhatTheFileSays(path, testing::TempDir());
     result.out = testing::internal::GetCapturedStdout();
     result.err = testing::internal::GetCapturedStderr();
     return result;
@@ -637,7 +637,7 @@ TEST(ConfigSchemaTest, TheManualTheListAndTheHelpMentionEverySettingAndWhatItRep
     for (const Setting& setting : config_schema::allSettings()) {
         SCOPED_TRACE(setting.path());
         const std::string help = config_schema::renderSettingHelp(setting);
-        EXPECT_TRUE(contains(manual, "### `" + setting.path() + "`"));
+        EXPECT_TRUE(contains(manual, "\n#### `" + setting.path() + "`\n"));
         EXPECT_TRUE(contains(list, "  " + setting.name));
         EXPECT_TRUE(printsSentence(list, setting.summary));
         EXPECT_TRUE(contains(help, setting.path() + "\n"));
@@ -661,7 +661,7 @@ TEST(ConfigSchemaTest, TheManualTheListAndTheHelpMentionEverySettingAndWhatItRep
         for (const Setting& setting : config_schema::allSettings()) holdsSettings = holdsSettings || setting.section == section.path;
         if (!holdsSettings) EXPECT_TRUE(printsSentence(list, section.description)) << "a section that holds only subsections is explained in the list too: " << section.path;
         EXPECT_TRUE(contains(manual, "- [" + section.title + "](#section-" + section.path + ") (`" + section.path + "`)\n")) << "the contents list of the manual: " << section.path;
-        EXPECT_TRUE(contains(manual, "<a id=\"section-" + section.path + "\"></a>\n## " + section.title + " (`" + section.path + "`)\n")) << "the heading of the manual: " << section.path;
+        EXPECT_TRUE(contains(manual, "<a id=\"section-" + section.path + "\"></a>\n### " + section.title + " (`" + section.path + "`)\n")) << "the heading of the manual: " << section.path;
     }
 }
 
@@ -859,7 +859,7 @@ TEST(ConfigSchemaTest, ValuesOfTheWrongTypeOrOutsideTheirRangeAreRefusedAndEvery
     document["grid_length"]["y"] = 12.5;
     document["physics"]["prandtl"] = "0.054";
     document["numerics"]["print_every_n_steps"] = true;
-    document["output"]["output_directory"] = 7;
+    document["initial_conditions"]["read_initial_fields_from_this_file"] = 7;
     document["time_averaging"]["fourier_angular_frequencies"] = json::array({1.0, "two"});
     document["temperature_boundary"]["x1"] = "neuman";
     document["physics"]["grashof"] = nullptr;
@@ -869,7 +869,7 @@ TEST(ConfigSchemaTest, ValuesOfTheWrongTypeOrOutsideTheirRangeAreRefusedAndEvery
     EXPECT_TRUE(contains(problems, "grid_length.y must be a whole number, but the file gives 12.5 (a number).")) << problems;
     EXPECT_TRUE(contains(problems, "physics.prandtl must be a number, but the file gives \"0.054\" (text).")) << problems;
     EXPECT_TRUE(contains(problems, "numerics.print_every_n_steps must be a whole number, but the file gives true (true or false).")) << problems;
-    EXPECT_TRUE(contains(problems, "output.output_directory must be text in quotes, but the file gives 7 (a number).")) << problems;
+    EXPECT_TRUE(contains(problems, "initial_conditions.read_initial_fields_from_this_file must be text in quotes, but the file gives 7 (a number).")) << problems;
     EXPECT_TRUE(contains(problems, "time_averaging.fourier_angular_frequencies must hold only numbers, but entry 2 is \"two\".")) << problems;
     EXPECT_TRUE(contains(problems, "temperature_boundary.x1 = \"neuman\" is not valid; it must be one of \"dirichlet\", \"neumann\". Did you mean \"neumann\"")) << problems;
     EXPECT_TRUE(contains(problems, "physics.grashof is null, which this setting does not accept")) << problems;
@@ -888,12 +888,12 @@ TEST(ConfigSchemaTest, ASectionWrittenWhereASettingBelongsIsRefusedAsAValueOfThe
     json document = fullDocument();
     document["grid_length"]["x"] = json::object({{"intervals", 10}});
     document["physics"]["grashof"] = json::object();
-    document["output"]["output_directory"] = json::object({{"path", "."}});
+    document["initial_conditions"]["read_initial_fields_from_this_file"] = json::object({{"path", "."}});
     const std::string problems = problemsOf(document);
     EXPECT_TRUE(contains(problems, "has 3 problems")) << problems;
     EXPECT_TRUE(contains(problems, "grid_length.x must be a whole number, but the file gives {\"intervals\":10} (a section).")) << problems;
     EXPECT_TRUE(contains(problems, "physics.grashof must be a number, but the file gives {} (a section).")) << problems;
-    EXPECT_TRUE(contains(problems, "output.output_directory must be text in quotes, but the file gives {\"path\":\".\"} (a section).")) << problems;
+    EXPECT_TRUE(contains(problems, "initial_conditions.read_initial_fields_from_this_file must be text in quotes, but the file gives {\"path\":\".\"} (a section).")) << problems;
     EXPECT_FALSE(contains(problems, "is not a section the program knows")) << "these are settings, not sections";
 }
 
@@ -1251,7 +1251,7 @@ TEST(ConfigCommandsTest, AFileThatCannotBeOpenedIsNamedInTheConfigurationError) 
 TEST(ConfigCommandsTest, AnUnknownOrIncompleteRequestPrintsTheUsageAndReturnsOne) {
     for (const std::vector<std::string>& arguments : std::vector<std::vector<std::string>>{
              {"--bogus"}, {"--check-config"}, {"--explain"}, {"--list-settings", "extra"}, {"--example-config"}, {"--example-config", "extra"},
-             {"--example-config", "three-gpus"}, {"--example-config", "one-gpu", "extra"}, {"--reference-manual", "extra"}, {"--explain", "a", "b"},
+             {"--example-config", "three-gpus"}, {"--example-config", "one-gpu", "extra"}, {"--reference-manual", "a", "b"}, {"--explain", "a", "b"},
              {"--check-config", "a.json"}, {"--measure-speed", "a.json"}}) {
         SCOPED_TRACE(arguments.front() + (arguments.size() > 1 ? " ..." : ""));
         const CommandResult result = runCommand(arguments);
@@ -1327,7 +1327,7 @@ const char* const kOldExampleConfig = R"JSON({
   },
   "mesh": { "stretching_factor": 10.0 },
   "restart": { "read_from_file": null, "write_checkpoint_every": 1000 },
-  "output": { "directory": "./output", "write_serie_and_history": true, "write_field_snapshots": false }
+  "output": { "write_serie_and_history": true, "write_field_snapshots": false }
 })JSON";
 
 /// Every wall has a setting of its own, so a file can give the two walls of an axis different kinds.
@@ -1409,11 +1409,65 @@ TEST(ShippedConfigFilesTest, EachDefaultConfigFileGivesProgramWhatToDoWithThisFi
     }
 }
 
-TEST(ShippedConfigFilesTest, TheReferenceManualFileIsWhatTheProgramPrints) {
-    const std::string shipped = wholeFile(solverDocumentPath("CONFIG_REFERENCE.md"));
-    ASSERT_NE(shipped.rfind("COULD NOT OPEN", 0), 0u) << shipped;
-    EXPECT_TRUE(shipped == config_schema::renderReferenceMarkdown())
-        << "docs/cfdSolver/CONFIG_REFERENCE.md is not what `cfdSolver --reference-manual` prints. Regenerate it with: cfdSolver --reference-manual > docs/cfdSolver/CONFIG_REFERENCE.md";
+/// What the program does with the line that marks where its part of a document begins, which is how the README is kept to the table of settings.
+TEST(ReferenceManualInADocumentTest, WhatTheAuthorWroteIsKeptAndWhatFollowedTheMarkerIsReplaced) {
+    const std::string written = "# A document\n\nWritten by hand.\n\n" + config_schema::referenceManualMarker() + "\n";
+    EXPECT_EQ(config_schema::withTheReferenceManual(written + "\nSettings that were there before.\n"), written + "\n" + config_schema::renderReferenceMarkdown());
+    EXPECT_EQ(config_schema::withTheReferenceManual(written), written + "\n" + config_schema::renderReferenceMarkdown()) << "nothing may follow the marker";
+}
+
+TEST(ReferenceManualInADocumentTest, ApplyingItAgainChangesNothing) {
+    const std::string once = config_schema::withTheReferenceManual("Text.\n\n" + config_schema::referenceManualMarker() + "\n");
+    EXPECT_EQ(config_schema::withTheReferenceManual(once), once);
+}
+
+TEST(ReferenceManualInADocumentTest, ADocumentWithoutTheMarkerOnALineOfItsOwnIsRefusedAndTheMessageShowsTheLineThatIsWanted) {
+    const std::string marker = config_schema::referenceManualMarker();
+    for (const std::string& document : std::vector<std::string>{"No marker here.\n", "Text\nbefore " + marker + "\n", "Text\n" + marker + " after\n", "Text\n" + marker}) {
+        SCOPED_TRACE(document);
+        try {
+            config_schema::withTheReferenceManual(document);
+            ADD_FAILURE() << "the document was accepted";
+        } catch (const std::runtime_error& problem) {
+            EXPECT_TRUE(contains(problem.what(), marker)) << problem.what();
+        }
+    }
+}
+
+TEST(ReferenceManualInADocumentTest, ADocumentThatHasTheMarkerTwiceIsRefusedBecauseItDoesNotSayWhichIsMeant) {
+    const std::string marker = config_schema::referenceManualMarker();
+    EXPECT_THROW(config_schema::withTheReferenceManual("A\n" + marker + "\nB\n" + marker + "\nC\n"), std::runtime_error);
+}
+
+/// `cfdSolver --reference-manual <file>` is how the README is regenerated, so it must change the file as `withTheReferenceManual` says and nothing else, and say so
+/// when it cannot, without touching the file.
+TEST(ConfigCommandsTest, ARequestForTheReferenceManualWithAFileRewritesTheSettingsInThatFile) {
+    const std::string before = "# Title\n\nWritten by hand.\n\n" + config_schema::referenceManualMarker() + "\n\nOld settings.\n";
+    const TemporaryFile file("cfd_schema_test_readme.md", before);
+    const CommandResult result = runCommand({"--reference-manual", file.path()});
+    EXPECT_EQ(result.status, 0) << result.err;
+    EXPECT_TRUE(contains(result.out, file.path() + " now holds the reference manual of every setting")) << result.out;
+    EXPECT_EQ(result.err, "");
+    EXPECT_EQ(wholeFile(file.path()), config_schema::withTheReferenceManual(before));
+    EXPECT_FALSE(std::filesystem::exists(file.path() + ".new")) << "the new text is moved over the file, not left beside it";
+}
+
+TEST(ConfigCommandsTest, ARequestForTheReferenceManualWithAFileThatCannotBeOpenedNamesItAndReturnsOne) {
+    const std::string path = testing::TempDir() + "cfd_schema_test_no_such_readme.md";
+    const CommandResult result = runCommand({"--reference-manual", path});
+    EXPECT_EQ(result.status, 1);
+    EXPECT_EQ(result.out, "");
+    EXPECT_TRUE(contains(result.err, "Cannot open " + path)) << result.err;
+}
+
+TEST(ConfigCommandsTest, ARequestForTheReferenceManualWithAFileThatLacksTheMarkerLeavesTheFileAsItWasAndReturnsOne) {
+    const std::string before = "# Title\n\nNo marker here.\n";
+    const TemporaryFile file("cfd_schema_test_no_marker.md", before);
+    const CommandResult result = runCommand({"--reference-manual", file.path()});
+    EXPECT_EQ(result.status, 1);
+    EXPECT_EQ(result.out, "");
+    EXPECT_TRUE(contains(result.err, config_schema::referenceManualMarker())) << result.err;
+    EXPECT_EQ(wholeFile(file.path()), before);
 }
 
 TEST(ShippedConfigFilesTest, TheTwoDefaultConfigFilesLoadThroughTheEntryPointTheProgramUses) {
@@ -1556,6 +1610,13 @@ std::string shippedDocument(const std::string& name) {
     return text;
 }
 
+/// @return The part of a document that its author wrote: everything before the line that marks where the program's part begins. The test fails if there is no such line.
+std::string handWrittenPartOf(const std::string& document) {
+    const size_t marker = document.find(config_schema::referenceManualMarker());
+    EXPECT_NE(marker, std::string::npos) << "the document has no line that reads: " << config_schema::referenceManualMarker();
+    return document.substr(0, marker);
+}
+
 /// @return The path of a file of the project, given from the project root, which is two folders above this test file.
 std::string projectFilePath(const std::string& fromTheProjectRoot) {
     return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / fromTheProjectRoot).lexically_normal().string();
@@ -1567,30 +1628,20 @@ const std::string kDefaultFilesFolderAsTheDocumentsWriteIt = "src/cfdSolver/exam
 } // namespace
 
 /**
- * The guide tells Alex where each switch of the original went, so a name in it that the program does not have would send him
- * looking for a setting that is not there. Every `code span` is read: a request such as `--explain`, a path in a section of the
- * file such as `restart.resume_from_this_restart_file`, and a setting written by its long name alone must each exist. The
- * thresholds below only make sure that the reading has found the names it is meant to find.
- */
-TEST(ShippedConfigFilesTest, TheGuideNamesOnlySettingsSectionsAndRequestsThatExist) {
-    const NamesChecked found = checkEveryNameIn(splitFences(shippedDocument("CONFIG_GUIDE.md")).prose, "CONFIG_GUIDE.md", {});
-    EXPECT_GE(found.paths, 40) << "the guide should name most settings by path; the reading of it has probably gone wrong";
-    EXPECT_GE(found.requests, 2);
-    EXPECT_GE(found.bareNames, 1);
-}
-
-/**
- * The README is the first thing Alex opens, and it names settings, sections and requests too, so the same reading applies to it. The
- * commands that it shows in its blocks of shell are read as well, since a request that the program lacks fails the same way there.
- * The README is short on purpose. Besides `cfdSolver <file>`, which is not a request, it names only the requests that find a setting,
- * `--explain` and `--list-settings`, so the thresholds below are what that reading finds in it.
+ * The README tells Alex where each line of the original's Conv.dat went and how to run what he builds, so a name in it that the program does not have would send
+ * him looking for a setting that is not there. Every `code span` that its author wrote is read: a request such as `--explain`, a path in a section of the file
+ * such as `restart.resume_from_this_restart_file`, and a setting written by its long name alone must each exist. What the program writes below the marker is
+ * made from the table of settings, so it cannot name anything that is not there, and is not read. The commands that the README shows in its blocks of shell are
+ * read as well, since a request that the program lacks fails the same way there. The thresholds below only make sure that the reading has found the names it is
+ * meant to find.
  */
 TEST(ShippedConfigFilesTest, TheReadmeNamesOnlySettingsSectionsAndRequestsThatExist) {
-    const MarkdownFile readme = splitFences(shippedDocument("README_Alex_CFD_ENGINE.md"));
+    const MarkdownFile readme = splitFences(handWrittenPartOf(shippedDocument("README_Alex_CFD_ENGINE.md")));
     const std::set<std::string> theBuildsOwnNames = {"run_unit_tests", "run_benchmarks", "--target", "--gtest_filter=..."};
     const NamesChecked found = checkEveryNameIn(readme.prose, "README_Alex_CFD_ENGINE.md", theBuildsOwnNames);
-    EXPECT_GE(found.paths, 12) << "the README should name many settings by path; the reading of it has probably gone wrong";
+    EXPECT_GE(found.paths, 50) << "the README should name most settings by path; the reading of it has probably gone wrong";
     EXPECT_GE(found.requests, 2);
+    EXPECT_GE(found.bareNames, 1);
 
     const std::string usage = config_schema::usageText();
     int commandsInBlocks = 0;
@@ -1613,16 +1664,44 @@ TEST(ShippedConfigFilesTest, TheReadmeNamesOnlySettingsSectionsAndRequestsThatEx
 /**
  * The README gives Alex the two default files to run as they are and to write his own files by, one for a computer with one GPU and one for a computer with two,
  * so a default file that it does not name leaves him without his starting point, and one that is not in the project, or that the program does not accept, fails him
- * before anything else can. The README names each by its place from the project root, in a span of code, as the guide does.
+ * before anything else can. The README names each by its place from the project root, in a span of code.
  */
 TEST(ShippedConfigFilesTest, TheReadmeNamesTheDefaultFileOfEachMachineAndTheProgramAcceptsIt) {
-    const std::string prose = splitFences(shippedDocument("README_Alex_CFD_ENGINE.md")).prose;
+    const std::string prose = splitFences(handWrittenPartOf(shippedDocument("README_Alex_CFD_ENGINE.md"))).prose;
     for (config_schema::ExampleFor machine : bothMachines()) {
         const std::string place = kDefaultFilesFolderAsTheDocumentsWriteIt + config_schema::exampleFileName(machine);
         EXPECT_NE(prose.find("`" + place + "`"), std::string::npos) << "the README should name " << place << " in a span of code";
         EXPECT_TRUE(std::filesystem::exists(projectFilePath(place))) << "the README names " << place << ", which is not in the project";
         EXPECT_NO_THROW(config_schema::loadConfigFile(projectFilePath(place))) << "the README names " << place << ", which the program does not accept";
     }
+}
+
+/**
+ * The settings in the README are not written by hand: the program writes them from its table, below a line that marks where they begin, so that they cannot say
+ * anything that the program does not. The README as it ships is therefore its own regeneration: what the author wrote above the marker stays, and what follows
+ * the marker is what the program prints.
+ */
+TEST(ShippedConfigFilesTest, TheSettingsInTheReadmeAreWhatTheProgramPrints) {
+    const std::string shipped = shippedDocument("README_Alex_CFD_ENGINE.md");
+    std::string regenerated;
+    ASSERT_NO_THROW(regenerated = config_schema::withTheReferenceManual(shipped));
+    EXPECT_TRUE(shipped == regenerated) << "The settings in docs/cfdSolver/README_Alex_CFD_ENGINE.md are not what the program prints. Regenerate them with: "
+                                           "cfdSolver --reference-manual docs/cfdSolver/README_Alex_CFD_ENGINE.md";
+}
+
+/// Alex reads the README from the top until the code runs, so its sections come in the order of that need: how to build the program, how to run it, the files that
+/// are there to start from, where the lines of the original's Conv.dat went, and last the settings, which the program writes below the marker.
+TEST(ShippedConfigFilesTest, TheReadmeGoesFromHowToCompileToHowToRunToTheExistingFilesToEverySetting) {
+    const std::string readme = shippedDocument("README_Alex_CFD_ENGINE.md");
+    size_t after = 0;
+    for (const std::string heading : {"\n## 1. Compile", "\n## 2. Run", "\n## 3. The JSON files that already exist", "\n## 4. Where each line", "\n## 5. The settings"}) {
+        const size_t at = readme.find(heading, after);
+        ASSERT_NE(at, std::string::npos) << "the README has no heading that begins " << heading.substr(1) << " after the one before it";
+        after = at + 1;
+    }
+    const size_t marker = readme.find(config_schema::referenceManualMarker());
+    ASSERT_NE(marker, std::string::npos) << "the README has no marker line";
+    EXPECT_GT(marker, after) << "the settings come under the heading of section 5, which is the last";
 }
 
 /**
@@ -1695,11 +1774,11 @@ std::string withoutTheNamesOfTheExampleFiles(std::string text) {
 
 /// An example file says why it shows a value other than a setting's own starting value, and says nothing of defaults.
 TEST(ShippedConfigFilesTest, TheFileForOneGpuSaysWhyItShowsEachValueThatDiffersFromTheSettingsOwn) {
-    expectTheExampleSaysWhyItShowsEachValueThatDiffersFromTheSettingsOwn(config_schema::ExampleFor::OneGpu, 5);
+    expectTheExampleSaysWhyItShowsEachValueThatDiffersFromTheSettingsOwn(config_schema::ExampleFor::OneGpu, 4);
 }
 
 TEST(ShippedConfigFilesTest, TheFileForTwoGpusSaysWhyItShowsEachValueThatDiffersFromTheSettingsOwn) {
-    expectTheExampleSaysWhyItShowsEachValueThatDiffersFromTheSettingsOwn(config_schema::ExampleFor::TwoGpus, 2);
+    expectTheExampleSaysWhyItShowsEachValueThatDiffersFromTheSettingsOwn(config_schema::ExampleFor::TwoGpus, 1);
 }
 
 /// Alex edits values and deletes nothing, so what he reads beside them says nothing of defaults, of required settings or of leaving a setting out. The reference says it.

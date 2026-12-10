@@ -123,11 +123,10 @@ std::string exactText(double value) {
     return text;
 }
 
-/// @return The text of a configuration file for the run `settings` asks for, with its files in `folder`.
-std::string configText(const std::string& folder, const RunSettings& settings) {
+/// @return The text of a configuration file for the run `settings` asks for.
+std::string configText(const RunSettings& settings) {
     const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
-    std::string output = R"("output": { "output_directory": ")" + folder + R"(", "write_tecplot_field_snapshots_at_end_of_run": )" +
-                         (settings.endOfRunSnapshots ? "true" : "false");
+    std::string output = std::string(R"("output": { "write_tecplot_field_snapshots_at_end_of_run": )") + (settings.endOfRunSnapshots ? "true" : "false");
     if (settings.snapshotEvery) output += R"(, "write_tecplot_field_snapshots_every_this_many_time_steps": )" + std::to_string(*settings.snapshotEvery);
     output += " }";
     std::string restart;
@@ -150,9 +149,15 @@ std::string configText(const std::string& folder, const RunSettings& settings) {
 })";
 }
 
-/// @return The configuration that `settings` describes, loaded the way main loads a file.
+/**
+ * @param folder Where the run of this configuration would write its files. A file cannot say where, so the test says it here.
+ * @param settings What the run is asked to do.
+ * @return The configuration that `settings` describes, loaded the way main loads a file, with its output folder set.
+ */
 SimulationConfig configOf(const std::string& folder, const RunSettings& settings) {
-    return SimulationConfig::loadFromText(configText(folder, settings), "the test");
+    SimulationConfig config = SimulationConfig::loadFromText(configText(settings), "the test");
+    config.outputDirectory = folder;
+    return config;
 }
 
 /// @brief What a finished run printed and left.
@@ -582,9 +587,10 @@ TEST(FieldSnapshotsRunTest, ARunThatResumesWhereTheClockIsJustBelowAWholeNumberO
 }
 
 /**
- * A run that starts its clock again at zero, which the documentation says replaces the snapshots of an earlier run with the same
- * numbers: it resumes the flow of the first run with restart.reset_clock_to_zero_after_reading, so its steps are numbered from 1,
- * and its step 4 writes into the folder of the first run's step 4, which now holds a flow that is six steps further on.
+ * A run that starts its clock again at zero numbers its steps from 1. Handed the folder of the run that it resumes, which the program
+ * never does because it gives every run a folder of its own, it resumes the flow of the first run with
+ * restart.reset_clock_to_zero_after_reading, and its step 4 writes into the folder of the first run's step 4, which now holds a flow
+ * that is six steps further on.
  */
 TEST(FieldSnapshotsRunTest, ARunThatStartsItsClockAgainWritesOverTheSnapshotsWithTheSameNumbers) {
     if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";

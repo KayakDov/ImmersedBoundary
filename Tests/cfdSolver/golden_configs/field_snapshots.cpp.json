@@ -73,7 +73,6 @@
     "write_checkpoint_every": 1000
   },
   "output": {
-    "directory": "__GOLDEN_OUTPUT_DIR__",
     "write_serie_and_history": true,
     "write_field_snapshots": true
   }

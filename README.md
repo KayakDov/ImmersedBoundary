@@ -24,8 +24,7 @@ The standalone Direct Eigendecomposition fast poisson solvers for the discrete P
 It simulates time-dependent, buoyancy-driven flow in a box-shaped cavity under an imposed magnetic field, solving for the temperature, the velocity, the pressure and the electric potential on one GPU or spread over two.
 An experiment is one JSON file; nothing in the C++ or CUDA needs to change.
 
-To build it, run it and read its results, start with [`docs/cfdSolver/README_Alex_CFD_ENGINE.md`](docs/cfdSolver/README_Alex_CFD_ENGINE.md).
-Every setting is documented in [`docs/cfdSolver/CONFIG_REFERENCE.md`](docs/cfdSolver/CONFIG_REFERENCE.md).
+To build it, run it, read its results and look up every setting, start with [`docs/cfdSolver/README_Alex_CFD_ENGINE.md`](docs/cfdSolver/README_Alex_CFD_ENGINE.md).
 
 ---
 

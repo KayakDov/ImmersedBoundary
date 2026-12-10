@@ -272,9 +272,9 @@ std::vector<FileUse> filesOf(const SimulationConfig& config, long long steps, ui
         const uint64_t lines = (uint64_t)(steps / config.serieEvery);
         const uint64_t seriesFiles = 2 + config.extraHistoryProbeCount();
         addFiles(files, "Serie.dat, History.dat" + std::string(config.extraHistoryProbeCount() > 0 ? ", History_extra_1.dat and on" : ""),
-                 std::to_string(lines) + " lines in each, added to what earlier runs left", lines * RunLog::kLargestSerieLineBytes, seriesFiles, false);
+                 std::to_string(lines) + " lines in each", lines * RunLog::kLargestSerieLineBytes, seriesFiles, false);
     }
-    if (config.writeCpuTime) addFiles(files, "Cpu.dat", "the seconds the integration took, a line added by each run", RunLog::kLargestCpuLineBytes, 1, false);
+    if (config.writeCpuTime) addFiles(files, "Cpu.dat", "the seconds the integration took, one line", RunLog::kLargestCpuLineBytes, 1, false);
     addFiles(files, "Conv.out", "this run's text", convOutBytes(config, steps, snapshots), 1, false);
     return files;
 }
@@ -319,7 +319,6 @@ Estimate estimate(const SimulationConfig& config) {
     result.files = filesOf(config, steps, bytesPerNumber);
     const StaggeredGrid grid(config);
     result.replacementBytes = std::max(CheckpointIO::sizeInBytes(grid, (int)bytesPerNumber), config.alsoWriteConvDdd ? ConvDdd::fileBytes(config.gridIntervals) : 0);
-    result.outputDirectory = config.outputDirectory;
     return result;
 }
 
@@ -485,7 +484,7 @@ std::string hostMemoryText(const Estimate& estimate, const MachineResources& mac
 /// @return The list of files, each with its size, and the sentence about the disk.
 std::string diskText(const Estimate& estimate, const MachineResources& machine, const std::string& indent, const std::string& deeper) {
     std::ostringstream out;
-    out << config_schema::wrapText("Disk space for the files in " + estimate.outputDirectory + " (a folder that holds files of an earlier run needs less):", 100, indent);
+    out << config_schema::wrapText("Disk space for the files in a new folder, output_<i>, in the folder the program is run from:", 100, indent);
     std::vector<std::string> sizes;
     size_t sizeWidth = 0;
     for (const FileUse& file : estimate.files) {

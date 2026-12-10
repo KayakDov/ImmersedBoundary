@@ -18,10 +18,10 @@
  * @ingroup cfd_solver
  * @brief Owns the run's output directory and the log files in it.
  *
- * Serie.dat and History.dat are appended to, as the original does, so one directory can hold the time series of several runs; so are the
- * History files of the extra probes, History_extra_1.dat and on, which the original does not have. Conv.out is
- * replaced at the start of a run, as the original does, unless the configuration asks for it to be appended to. The files that stay empty
- * are created if they are missing and otherwise left as they are.
+ * The program gives every run a folder of its own, so every file here is new. Opened as the original opens them, Serie.dat and History.dat are appended to, as are
+ * the History files of the extra probes, History_extra_1.dat and on, which the original does not have; so a folder that already holds the series of an earlier run, which
+ * a test can give a run, goes on with them. Conv.out is replaced at the start of a run, as the original does. The files that stay empty are created if they are missing
+ * and otherwise left as they are.
  * Every line is flushed as written.
  */
 class RunLog {

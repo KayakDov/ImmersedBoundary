@@ -13,8 +13,8 @@ program against the predicted total. The prediction leaves out the files that th
 While a run goes, the clock and the temperature of the first GPU are read with nvidia-smi, because a laptop GPU that heats up slows down, and a rehearsal
 of ten seconds does not see that.
 
-The run's files go into WORKFOLDER, which the script makes and each case empties afterwards. Keep the computer plugged in and awake, and its GPU free of
-other work, while it runs. Set PRECISION=single in the environment to check single precision.
+Each run is started in a folder of its own inside WORKFOLDER, which the script makes, so its files go into that folder's output_1, and each case empties its
+folder afterwards. Keep the computer plugged in and awake, and its GPU free of other work, while it runs. Set PRECISION=single in the environment to check single precision.
 """
 import json
 import os
@@ -52,7 +52,6 @@ def write_case(base, folder, grid, steps, what, precision):
     config["numerics"]["stop_early_when_largest_residual_is_below"] = 1e-300
     config["numerics"]["stop_run_when_maximum_number_of_time_steps_is_reached"] = False
     config["numerics"]["floating_point_precision"] = precision
-    config["output"]["output_directory"] = run_folder(folder, grid, steps)
     path = os.path.join(folder, "case_%d_%d_%s.json" % (grid, steps, what))
     with open(path, "w") as f:
         json.dump(config, f, indent=2)
@@ -60,7 +59,7 @@ def write_case(base, folder, grid, steps, what, precision):
 
 
 def run_folder(folder, grid, steps):
-    """Returns the folder that the run of a case writes its files into."""
+    """Returns the folder that the run of a case is started in, which is where the program makes the folder of its files."""
     return os.path.join(folder, "run_%d_%d" % (grid, steps))
 
 
@@ -113,13 +112,13 @@ def gpu_summary(samples):
         clocks[0], statistics.median(clocks), min(clocks), max(temperature for _, temperature in samples))
 
 
-def run_watched(program, path):
-    """Runs a file and returns (the wall-clock seconds it took, what it printed, the readings of the GPU while it went)."""
+def run_watched(program, path, where):
+    """Runs a file in the folder `where` and returns (the wall-clock seconds it took, what it printed, the readings of the GPU while it went)."""
     samples, stop = [], threading.Event()
     watcher = threading.Thread(target=sample_gpu, args=(samples, stop))
     watcher.start()
     start = time.monotonic()
-    result = subprocess.run([program, path], capture_output=True, text=True)
+    result = subprocess.run([program, path], capture_output=True, text=True, cwd=where)
     seconds = time.monotonic() - start
     stop.set()
     watcher.join()
@@ -143,8 +142,10 @@ def run_case(program, base, folder, grid, length, precision):
     """Rehearses and runs one case, prints its line of the table and the state of the GPU, and returns nothing."""
     steps = steps_for(program, base, folder, grid, length, precision)
     guess = rehearse(program, write_case(base, folder, grid, steps, "measure_speed", precision))
-    seconds, output, samples = run_watched(program, write_case(base, folder, grid, steps, "run", precision))
-    shutil.rmtree(run_folder(folder, grid, steps), ignore_errors=True)
+    where = run_folder(folder, grid, steps)
+    os.makedirs(where, exist_ok=True)
+    seconds, output, samples = run_watched(program, write_case(base, folder, grid, steps, "run", precision), where)
+    shutil.rmtree(where, ignore_errors=True)
     loop = loop_seconds(output)
     print("%-5d %-7d %10.1f %10.1f %10s %10.1f %10s %10s" % (grid, guess["steps"], guess["stepping"], guess["total"], "n/a" if loop is None else "%.1f" % loop,
                                                           seconds, ratio(loop, guess["stepping"]), ratio(seconds, guess["total"])), flush=True)
@@ -164,7 +165,7 @@ def main(arguments):
     if len(arguments) < 4:
         print(__doc__)
         return 1
-    program, example, folder = arguments[:3]
+    program, example, folder = (os.path.abspath(argument) for argument in arguments[:3])
     precision = os.environ.get("PRECISION", "double")
     base = load(example)
     os.makedirs(folder, exist_ok=True)

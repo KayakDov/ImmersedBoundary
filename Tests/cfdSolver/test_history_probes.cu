@@ -135,8 +135,8 @@ RunSettings withExtraProbes(const ProbeLists& lists, double simulatedTime) {
     return settings;
 }
 
-/// @return The text of a configuration file for the run `settings` asks for, with its files in `folder`. Its grid lines are even.
-std::string configText(const std::string& folder, const RunSettings& settings) {
+/// @return The text of a configuration file for the run `settings` asks for. Its grid lines are even.
+std::string configText(const RunSettings& settings) {
     const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
     const std::string velocityZDevice = R"({ "gpu_index_that_holds_and_solves_this_field": )" + std::to_string(settings.gpuOfVelocityZ) + " }";
     const std::string probeSection = settings.historyProbe.empty() ? "" : ",\n  \"history_probe\": { " + settings.historyProbe.substr(1) + " }";
@@ -152,15 +152,21 @@ std::string configText(const std::string& folder, const RunSettings& settings) {
   "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
   "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_x_velocity_everywhere": 0.02, "initial_y_velocity_everywhere": -0.03,
                           "initial_z_velocity_everywhere": 0.04, "initial_pressure_everywhere": 0.0 },
-  "output": { "output_directory": ")" + folder + R"(", "write_tecplot_field_snapshots_at_end_of_run": false)" + settings.outputEntries + R"( })" + probeSection + R"(,
+  "output": { "write_tecplot_field_snapshots_at_end_of_run": false)" + settings.outputEntries + R"( })" + probeSection + R"(,
   "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 + R"(, "velocity_z": )" + velocityZDevice +
            R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
 })";
 }
 
-/// @return The configuration that `settings` describes, loaded the way main loads a file.
+/**
+ * @param folder Where the run of this configuration would write its files. A file cannot say where, so the test says it here.
+ * @param settings What the run is asked to do.
+ * @return The configuration that `settings` describes, loaded the way main loads a file, with its output folder set.
+ */
 SimulationConfig configOf(const std::string& folder, const RunSettings& settings) {
-    return SimulationConfig::loadFromText(configText(folder, settings), "the test");
+    SimulationConfig config = SimulationConfig::loadFromText(configText(settings), "the test");
+    config.outputDirectory = folder;
+    return config;
 }
 
 /// @return What loading the file that `settings` describes says is wrong with it, or an empty string if it loads.
@@ -633,7 +639,8 @@ TEST(HistoryProbesRunTest, TheRunSaysWhichCellEachProbeReadsAndWhereItsCentreIs)
     }
 }
 
-/// A second run in the same folder adds its lines to the end of each file, as it does to History.dat, and leaves the lines that were there.
+/// A run that is handed a folder that already holds the files of a run adds its lines to the end of each file, as it does to History.dat, and leaves the lines
+/// that were there. The program gives every run a folder of its own, so only code that names a folder twice does this.
 TEST(HistoryProbesRunTest, ASecondRunAddsItsLinesToTheEndOfEachFile) {
     if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
     const TemporaryFolder folders;

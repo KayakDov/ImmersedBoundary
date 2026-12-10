@@ -286,7 +286,6 @@ std::vector<Row> theOriginalsBehaviour() {
         {"restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint", Kind::DecidedBySource, constant(true),
          "outp_3D.f90:16 to :29 write Conv.ddd, and " + time + ":98 and :119 call it every Iprint steps and at the end", {}, {}},
 
-        {"output.output_directory", Kind::NothingLikeItThere, constant("."), "the original opens its files by name alone, so they go into the folder it is run from", {}, {}},
         {"output.write_serie_dat_and_history_dat", Kind::DecidedBySource, constant(true), time + ":85 and :86 write Serie.dat and History.dat", {}, {}},
         {"output.write_serie_dat_and_history_dat_every_this_many_time_steps", Kind::DecidedBySource, constant(1),
          time + ":27 `Nwrite = 1` and its guard at :82 is a comment, so every step is written", {}, {}},
@@ -298,8 +297,6 @@ std::vector<Row> theOriginalsBehaviour() {
         {"output.write_pres_av_dat_pressure_average", Kind::DecidedBySource, constant(false), time + ":211 `Call Point_Write (... 61, 'Prs')` is a comment", {}, {}},
         {"output.add_conduction_profile_to_y_averaged_temperature", Kind::DecidedBySource, constant(false), "Yaverage.f90:25 to :27 are comments", {}, {}},
         {"output.print_mesh_tables_to_conv_out", Kind::DecidedBySource, constant(true), time + ":32 `Call PrMesh`", {}, {}},
-        {"output.append_to_an_existing_conv_out_instead_of_replacing_it", Kind::DecidedBySource, constant(false),
-         main + ":26 opens Conv.out with status='unknown' and no position='append', so each run replaces it; :43 to :45 open Serie.dat, History.dat and Cpu.dat for appending", {}, {}},
 
         {"gpu.temperature.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
         {"gpu.temperature.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":46 `Call EVD_Thomas (TmpNew`", {}, {}},
@@ -482,23 +479,23 @@ TEST(AlexDefaultsTest, NoFileOfExampleConfigsIsATest) {
 }
 
 /**
- * The guide has a table of the lines of Conv.dat, in the original's own spelling, and says where each went. Every variable that the
+ * The README has a table of the lines of Conv.dat, in the original's own spelling, and says where each went. Every variable that the
  * shipped Conv.dat gives has a row of its own in that table, in the first column, and the row names the setting that it became. A
- * sentence elsewhere in the guide that happens to use the name does not stand in for the row.
+ * sentence elsewhere in the README that happens to use the name does not stand in for the row.
  */
-TEST(AlexDefaultsTest, TheGuideSaysWhereEveryLineOfConvDatWent) {
-    const std::string guide = wholeFile(solverDocumentPath("CONFIG_GUIDE.md"));
-    ASSERT_NE(guide.rfind("COULD NOT OPEN", 0), 0u) << guide;
+TEST(AlexDefaultsTest, TheReadmeSaysWhereEveryLineOfConvDatWent) {
+    const std::string readme = wholeFile(solverDocumentPath("README_Alex_CFD_ENGINE.md"));
+    ASSERT_NE(readme.rfind("COULD NOT OPEN", 0), 0u) << readme;
     for (const std::string& variable : ConvDat(kOriginalConvDat).names()) {
-        if (variable == "Eps" || variable == "Bi" || variable == "Iexcl") continue; // Nothing in the original uses them, so the guide does not mention them.
-        EXPECT_FALSE(markdown_tables::rowsWhoseFirstCellContains(guide, "`" + variable + "`").empty())
-            << "the guide's table of Conv.dat has no row for " << variable;
+        if (variable == "Eps" || variable == "Bi" || variable == "Iexcl") continue; // Nothing in the original uses them, so the README does not mention them.
+        EXPECT_FALSE(markdown_tables::rowsWhoseFirstCellContains(readme, "`" + variable + "`").empty())
+            << "the README's table of Conv.dat has no row for " << variable;
     }
     for (const Row& row : theOriginalsBehaviour()) {
         if (row.convDatVariables.empty()) continue;
         bool rowNamesTheSetting = false;
-        for (const std::string& tableRow : markdown_tables::rowsWhoseFirstCellContains(guide, "`" + row.convDatVariables.front() + "`"))
+        for (const std::string& tableRow : markdown_tables::rowsWhoseFirstCellContains(readme, "`" + row.convDatVariables.front() + "`"))
             rowNamesTheSetting = rowNamesTheSetting || tableRow.find("`" + row.path + "`") != std::string::npos;
-        EXPECT_TRUE(rowNamesTheSetting) << "the guide's row for " << row.convDatVariables.front() << " does not say that it became " << row.path;
+        EXPECT_TRUE(rowNamesTheSetting) << "the README's row for " << row.convDatVariables.front() << " does not say that it became " << row.path;
     }
 }

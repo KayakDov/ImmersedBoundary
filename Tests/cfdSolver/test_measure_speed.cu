@@ -126,12 +126,11 @@ private:
 };
 
 /**
- * @param folder The run's output folder.
  * @param precision `single` or `double`.
  * @param moreSections Further sections of the file, each beginning with a comma.
  * @return The text of a configuration file for six steps of a cavity of 4 by 5 by 6 intervals.
  */
-std::string configText(const std::string& folder, const std::string& precision, const std::string& moreSections) {
+std::string configText(const std::string& precision, const std::string& moreSections) {
     const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
     return R"({
   "grid": { "grid_length_x": 4, "grid_length_y": 5, "grid_length_z": 6 },
@@ -142,7 +141,6 @@ std::string configText(const std::string& folder, const std::string& precision, 
   "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
   "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_x_velocity_everywhere": 0.02, "initial_y_velocity_everywhere": -0.03,
                           "initial_z_velocity_everywhere": 0.04, "initial_pressure_everywhere": 0.0 },
-  "output": { "output_directory": ")" + folder + R"(" },
   "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 + R"(, "velocity_z": )" + onDevice0 +
            R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( })" + moreSections + R"(
 })";
@@ -154,9 +152,16 @@ const char* const kEveryOptionalPartOfAStep =
   "history_probe": { "x_positions_of_extra_probes": [0.3, 0.6], "y_positions_of_extra_probes": [0.3, 0.6], "z_positions_of_extra_probes": [0.3, 0.6] },
   "diagnostics": { "print_conservation_checks_to_terminal": true, "conservation_check_every_this_many_time_steps": 2 })";
 
-/// @return The configuration that `configText` describes, loaded the way main loads a file.
+/**
+ * @param folder Where the run of this configuration would write its files. A file cannot say where, so the test says it here.
+ * @param precision `single` or `double`.
+ * @param moreSections Further sections of the file, each beginning with a comma.
+ * @return The configuration that `configText` describes, loaded the way main loads a file, with its output folder set.
+ */
 SimulationConfig configOf(const std::string& folder, const std::string& precision, const std::string& moreSections) {
-    return SimulationConfig::loadFromText(configText(folder, precision, moreSections), "the test");
+    SimulationConfig config = SimulationConfig::loadFromText(configText(precision, moreSections), "the test");
+    config.outputDirectory = folder;
+    return config;
 }
 
 /// @return A simulation of the configuration in double precision, its starting flow set.
@@ -353,12 +358,13 @@ TEST_F(MeasureSpeedTest, EveryPartOfAStepIsRehearsedInBothPrecisions) {
 TEST_F(MeasureSpeedTest, EveryPartOfAStepIsRehearsedWhenTheRunIsSplitOverTwoGpus) {
     if (deviceCount() < 2) GTEST_SKIP() << "fewer than two CUDA devices";
     const TemporaryFolder folders;
-    std::string text = configText(folders.inside("out").string(), "double", kEveryOptionalPartOfAStep);
+    std::string text = configText("double", kEveryOptionalPartOfAStep);
     const std::string onDevice0 = R"("velocity_z": { "gpu_index_that_holds_and_solves_this_field": 0 })";
     const std::string onDevice1 = R"("velocity_z": { "gpu_index_that_holds_and_solves_this_field": 1 })";
     ASSERT_NE(text.find(onDevice0), std::string::npos);
     text.replace(text.find(onDevice0), onDevice0.size(), onDevice1);
-    const SimulationConfig config = SimulationConfig::loadFromText(text, "the test");
+    SimulationConfig config = SimulationConfig::loadFromText(text, "the test");
+    config.outputDirectory = folders.inside("out").string();
     const SpeedMeasurement measurement = measureSpeed(config, {1, 3, 3, 0.0});
     EXPECT_EQ(measurement.timedSteps, 3);
 }
@@ -371,12 +377,16 @@ struct CommandResult {
     std::string out, err;
 };
 
-/// @return What `cfdSolver` prints and returns when it is given the configuration file at `path` and nothing else.
-CommandResult runFile(const std::string& path) {
+/**
+ * @param path The configuration file.
+ * @param whereTheRunFolderWouldGo The folder the program is run from; a run would make its numbered folder there.
+ * @return What `cfdSolver` prints and returns when it is given the configuration file at `path` and nothing else.
+ */
+CommandResult runFile(const std::string& path, const std::filesystem::path& whereTheRunFolderWouldGo) {
     CapturedStdout out;
     CapturedStderr err;
     CommandResult result;
-    result.status = carryOutWhatTheFileSays(path);
+    result.status = carryOutWhatTheFileSays(path, whereTheRunFolderWouldGo.string());
     result.out = out.finish();
     result.err = err.finish();
     return result;
@@ -400,7 +410,7 @@ TEST_F(MeasureSpeedFileTest, AFileThatIsNotAcceptedIsAConfigurationErrorAndNothi
     const TemporaryFolder folders;
     const std::filesystem::path file = folders.inside("bad.json");
     writeFile(file, sayingToMeasureTheSpeed(R"({ "grid": { "grid_length_x": 4 } })"));
-    const CommandResult result = runFile(file.string());
+    const CommandResult result = runFile(file.string(), folders.inside("where_the_run_would_go"));
     EXPECT_EQ(result.status, 1);
     EXPECT_EQ(result.out, "");
     EXPECT_TRUE(contains(result.err, "Config error:")) << result.err;
@@ -409,10 +419,10 @@ TEST_F(MeasureSpeedFileTest, AFileThatIsNotAcceptedIsAConfigurationErrorAndNothi
 TEST_F(MeasureSpeedFileTest, AFileThatIsAcceptedIsRehearsedAndTheReportSaysHowLongTheRunTakes) {
     if (deviceCount() < 1) GTEST_SKIP() << "no CUDA device";
     const TemporaryFolder folders;
-    const std::filesystem::path outputFolder = folders.inside("never_made");
+    const std::filesystem::path whereTheRunFolderWouldGo = folders.inside("never_made");
     const std::filesystem::path file = folders.inside("config.json");
-    writeFile(file, sayingToMeasureTheSpeed(configText(outputFolder.string(), "double", "")));
-    const CommandResult result = runFile(file.string());
+    writeFile(file, sayingToMeasureTheSpeed(configText("double", "")));
+    const CommandResult result = runFile(file.string(), whereTheRunFolderWouldGo);
     EXPECT_EQ(result.status, 0) << result.err;
     EXPECT_EQ(result.err, "");
     EXPECT_EQ(result.out.rfind("Timing a few steps of " + file.string() + " on this computer. Nothing is written.\n", 0), 0u) << result.out;
@@ -421,7 +431,7 @@ TEST_F(MeasureSpeedFileTest, AFileThatIsAcceptedIsRehearsedAndTheReportSaysHowLo
                              "Not included, and added to this: writing the files",
                              "The simulation was not run: program.what_to_do_with_this_file is \"measure_speed\" in this file. Set it to \"run\" to run it."})
         EXPECT_TRUE(contains(flat(result.out), flat(part))) << part << "\n" << result.out;
-    EXPECT_FALSE(std::filesystem::exists(outputFolder)) << "a rehearsal makes no output folder";
+    EXPECT_FALSE(std::filesystem::exists(whereTheRunFolderWouldGo)) << "a rehearsal makes no output_<i> folder, nor the folder that would hold it";
     std::printf("%s\n", result.out.c_str());
 }
 
@@ -429,9 +439,9 @@ TEST_F(MeasureSpeedFileTest, ARehearsalThatFailsIsASimulationErrorAndTheReportIs
     if (deviceCount() < 1) GTEST_SKIP() << "no CUDA device";
     const TemporaryFolder folders;
     const std::filesystem::path file = folders.inside("config.json");
-    writeFile(file, sayingToMeasureTheSpeed(configText(folders.inside("out").string(), "double",
+    writeFile(file, sayingToMeasureTheSpeed(configText("double",
                                R"(, "restart": { "resume_from_this_restart_file": ")" + folders.inside("there_is_no_such_file.cfdc").string() + R"(" })")));
-    const CommandResult result = runFile(file.string());
+    const CommandResult result = runFile(file.string(), folders.inside("out"));
     EXPECT_EQ(result.status, 2);
     EXPECT_TRUE(contains(result.err, "Simulation error:")) << result.err;
     EXPECT_FALSE(contains(result.out, "How long this run takes")) << result.out;
@@ -440,14 +450,14 @@ TEST_F(MeasureSpeedFileTest, ARehearsalThatFailsIsASimulationErrorAndTheReportIs
 
 TEST_F(MeasureSpeedFileTest, AGpuThatThisComputerLacksIsASimulationErrorThatNamesItAndTheFieldsOnIt) {
     const TemporaryFolder folders;
-    std::string text = configText(folders.inside("out").string(), "double", "");
+    std::string text = configText("double", "");
     const std::string onDevice0 = R"("pressure": { "gpu_index_that_holds_and_solves_this_field": 0 })";
     const std::string onDevice99 = R"("pressure": { "gpu_index_that_holds_and_solves_this_field": 99 })";
     ASSERT_NE(text.find(onDevice0), std::string::npos);
     text.replace(text.find(onDevice0), onDevice0.size(), onDevice99);
     const std::filesystem::path file = folders.inside("config.json");
     writeFile(file, sayingToMeasureTheSpeed(text));
-    const CommandResult result = runFile(file.string());
+    const CommandResult result = runFile(file.string(), folders.inside("out"));
     EXPECT_EQ(result.status, 2) << result.err;
     const int count = deviceCount();
     const std::string has = count == 0 ? "no CUDA GPU" : count == 1 ? "1 GPU, numbered 0" : std::to_string(count) + " GPUs, numbered 0 to " + std::to_string(count - 1);

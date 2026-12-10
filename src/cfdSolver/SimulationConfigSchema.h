@@ -130,6 +130,7 @@ std::vector<std::string> closestNames(const std::string& wanted, const std::vect
 struct LoadedConfig {
     SimulationConfig config;                  ///< The configuration, defaults filled in.
     std::set<std::string> settingsGivenByFile; ///< Dotted path of each setting the file gave, in its long name.
+    std::string text;                         ///< The text that was read, exactly as it was, comments included; a run keeps a copy of it beside its files.
 };
 
 /**
@@ -177,8 +178,22 @@ std::string renderExampleConfig(ExampleFor machine);
  */
 std::string exampleFileName(ExampleFor machine);
 
-/// @return The reference manual, in Markdown.
+/**
+ * @return The reference manual of every setting, in Markdown, to sit under a heading of the second level of a larger document: its own headings begin at the third
+ * level. It begins with a few lines on how to read an entry and a list of the sections, and then gives every section with its settings.
+ */
 std::string renderReferenceMarkdown();
+
+/// @return The line of a Markdown document after which the reference manual is generated. The author of the document writes it and the program never changes it.
+const std::string& referenceManualMarker();
+
+/**
+ * @param document A Markdown document that holds the line `referenceManualMarker()` once, on a line of its own.
+ * @return The document up to and including that line, then a blank line and `renderReferenceMarkdown()`, in place of whatever followed the line. What this returns
+ * gives itself back when it is given to this function again.
+ * @throws std::runtime_error if the document does not hold the line, or holds it more than once.
+ */
+std::string withTheReferenceManual(const std::string& document);
 
 /**
  * @param loaded A configuration and the settings the file gave.

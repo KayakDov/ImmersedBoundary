@@ -27,5 +27,5 @@
   },
   "mesh": { "stretching_factor": 10.0 },
   "restart": { "read_from_file": null, "write_checkpoint_every": 1000 },
-  "output": { "directory": "/home/usr/Documents/TelAvivU/output", "write_serie_and_history": true }
+  "output": { "write_serie_and_history": true }
 }

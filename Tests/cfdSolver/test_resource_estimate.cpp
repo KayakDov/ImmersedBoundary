@@ -571,7 +571,6 @@ TEST(ResourceEstimateTest, TheTotalOfTheFilesIsTheSumOfTheRowsAndTheDiskNeedsThe
     for (const FileUse& file : estimate.files) sum += file.bytesOfOne * file.howMany;
     EXPECT_EQ(estimate.filesBytes(), sum);
     EXPECT_EQ(estimate.diskBytes(), sum + estimate.replacementBytes);
-    EXPECT_EQ(estimate.outputDirectory, config.outputDirectory);
 }
 
 TEST(ResourceEstimateTest, TheReportNamesTheGridThePrecisionAndTheFieldsOfEachGpu) {
@@ -721,7 +720,6 @@ TEST(ResourceEstimateTest, NoLineOfTheReportIsWiderThanAHundredColumns) {
     config.snapshotEvery = 100;
     config.writeCpuTime = true;
     config.writePressureAverage = true;
-    config.outputDirectory = "/home/someone/simulations/cavity/with/a/rather/long/path/to/the/output/folder";
     const MachineResources machine = machineWith(4, {{0, "A GPU with a long name that goes on, GeForce Ultra 9000", 100, 200}, {1, "B", 1ull << 33, 1ull << 34}}, 1000, 1000);
     expectLinesToFit(render(resource_estimate::estimate(config), machine));
     expectLinesToFit(render(resource_estimate::estimate(config), machineWith(0, {}, std::nullopt, std::nullopt)));

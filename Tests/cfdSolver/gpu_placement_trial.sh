@@ -25,10 +25,11 @@ CFD=$(find "$BUILD" -maxdepth 2 -type f -name cfdSolver -perm -u+x 2> /dev/null 
 make_config() {
     local has_what
     has_what=$(grep -c '"what_to_do_with_this_file"' "$BASE_CONFIG")
-    awk -v n="$GRID" -v on_gpu_0=",$2," -v has_what="$has_what" -v folder="$WORK/out" '
-        /^[ \t]*"grid_length_[xyz]"[ \t]*:/ { sub(/: *[0-9]+/, ": " n) }
+    awk -v n="$GRID" -v on_gpu_0=",$2," -v has_what="$has_what" '
+        /^[ \t]*"grid_length"[ \t]*:/ { in_grid = 1 }
+        in_grid && /^[ \t]*"[xyz]"[ \t]*:/ { sub(/: *[0-9]+/, ": " n) }
+        in_grid && /^[ \t]*\}/ { in_grid = 0 }
         /^[ \t]*"floating_point_precision"[ \t]*:/ { sub(/: *"[a-z]+"/, ": \"double\"") }
-        /^[ \t]*"output_directory"[ \t]*:/ { sub(/: *"[^"]*"/, ": \"" folder "\"") }
         /^[ \t]*"what_to_do_with_this_file"[ \t]*:/ { sub(/: *"[a-z_]+"/, ": \"measure_speed\"") }
         /^\{[ \t]*$/ && !has_what && !opened { print; print "  \"program\": { \"what_to_do_with_this_file\": \"measure_speed\" },"; opened = 1; next }
         /^[ \t]*"gpu"[ \t]*:/ { in_gpu = 1 }

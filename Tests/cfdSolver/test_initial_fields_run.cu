@@ -110,8 +110,8 @@ struct RunSettings {
     std::optional<std::string> restartFile;       ///< The restart file, or none.
 };
 
-/// @return The text of a configuration file for the run `settings` asks for, with its files in `folder`.
-std::string configText(const std::string& folder, const RunSettings& settings) {
+/// @return The text of a configuration file for the run `settings` asks for.
+std::string configText(const RunSettings& settings) {
     const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
     const std::string cells = std::to_string(kCells);
     const Constants& c = settings.constants;
@@ -128,8 +128,7 @@ std::string configText(const std::string& folder, const RunSettings& settings) {
   "numerics": { "delta_t": 5.5e-4, "stop_early_when_largest_residual_is_below": 0, "floating_point_precision": ")" + settings.precision + R"(" },
   "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
   "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  )" + initial + R"(,
-  "output": { "output_directory": ")" + folder + R"(" })" + restart + R"(,
+  )" + initial + restart + R"(,
   "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 + R"(, "velocity_z": )" + onDevice0 +
            R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
 })";
@@ -168,7 +167,8 @@ std::vector<SerieRow> serieOf(const FinishedRun& run) {
  * @return What the run, started the way main starts it, printed and left.
  */
 FinishedRun runOf(const TemporaryFolder& folders, const std::string& name, const RunSettings& settings) {
-    const SimulationConfig config = SimulationConfig::loadFromText(configText(folders.inside(name).string(), settings), "the test");
+    SimulationConfig config = SimulationConfig::loadFromText(configText(settings), "the test");
+    config.outputDirectory = folders.inside(name).string();
     FinishedRun run;
     run.folder = folders.inside(name);
     testing::internal::CaptureStdout();
@@ -438,7 +438,8 @@ TEST(InitialFieldsRunTest, AFileThatHasBecomeWrongBeforeTheRunReadsItStopsTheRun
     const TemporaryFolder folders;
     const std::string path = folders.inside("start.txt").string();
     writeInitialFieldsFile(folders.inside("start.txt"), distinctFields(testGrid()), {Field::Pressure});
-    const SimulationConfig config = SimulationConfig::loadFromText(configText(folders.inside("run").string(), {"double", kOwnConstants, path, std::nullopt}), "the test");
+    SimulationConfig config = SimulationConfig::loadFromText(configText({"double", kOwnConstants, path, std::nullopt}), "the test");
+    config.outputDirectory = folders.inside("run").string();
     {
         std::ofstream spoilt(path);
         spoilt << "pressure\n1 2 3\n";

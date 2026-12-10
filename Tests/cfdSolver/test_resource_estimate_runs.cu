@@ -110,11 +110,11 @@ private:
     std::filesystem::path path_;
 };
 
-/// @brief What the configuration of a test run says besides its grid and its folder.
+/// @brief What the configuration of a test run says besides its grid.
 struct RunOptions {
     std::string precision;         ///< `single` or `double`.
     std::string restartEntries;    ///< Entries of the restart section, each beginning with a comma, or nothing.
-    std::string outputEntries;     ///< Entries of the output section, each beginning with a comma, or nothing.
+    std::string outputEntries;     ///< Entries of the output section, separated by commas; a test that adds one begins it with a comma.
     std::string timeAveraging;     ///< The entries of the time_averaging section, without the braces.
     std::string historyProbe;      ///< The entries of the history_probe section, without the braces; empty for no extra probe.
     std::string numericsEntries;   ///< Entries of the numerics section besides the duration, the precision and the printing, each beginning with a comma; they say when the run stops.
@@ -122,8 +122,8 @@ struct RunOptions {
     std::string gpuOfVelocityZAndPotential; ///< The index of the GPU that holds the z velocity and the potential, as JSON; every other field is on GPU 0.
 };
 
-/// @return The text of a configuration file for `options`, with its files in `folder`.
-std::string configText(const std::string& folder, const RunOptions& options) {
+/// @return The text of a configuration file for `options`.
+std::string configText(const RunOptions& options) {
     const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
     const std::string onOtherDevice = R"({ "gpu_index_that_holds_and_solves_this_field": )" + options.gpuOfVelocityZAndPotential + " }";
     return R"({
@@ -139,7 +139,7 @@ std::string configText(const std::string& folder, const RunOptions& options) {
   "time_averaging": { )" + options.timeAveraging + R"( },
   "history_probe": { )" + options.historyProbe + R"( },
   "restart": { "write_checkpoint_every_this_many_time_steps": 3 )" + options.restartEntries + R"( },
-  "output": { "output_directory": ")" + folder + R"(")" + options.outputEntries + R"( },
+  "output": { )" + options.outputEntries + R"( },
   "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 + R"(, "velocity_z": )" + onOtherDevice +
            R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onOtherDevice + R"( }
 })";
@@ -149,7 +149,7 @@ std::string configText(const std::string& folder, const RunOptions& options) {
 RunOptions everythingOn(const std::string& precision) {
     return {precision,
             R"(, "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint": true)",
-            R"(, "write_tecplot_field_snapshots_at_end_of_run": true, "write_tecplot_field_snapshots_every_this_many_time_steps": 3, "write_steady_state_ddd_at_end_of_run": true, )"
+            R"("write_tecplot_field_snapshots_at_end_of_run": true, "write_tecplot_field_snapshots_every_this_many_time_steps": 3, "write_steady_state_ddd_at_end_of_run": true, )"
             R"("write_pres_av_dat_pressure_average": true, "write_wall_clock_seconds_to_cpu_dat": true, "print_mesh_tables_to_conv_out": true)",
             R"("accumulate_time_averages_and_fourier_modes": true, "fourier_angular_frequencies": [1.17114, 3.32])",
             R"("x_positions_of_extra_probes": [0.3, 0.6], "y_positions_of_extra_probes": [0.3, 0.6], "z_positions_of_extra_probes": [0.3, 0.6])",
@@ -161,15 +161,23 @@ RunOptions everythingOn(const std::string& precision) {
 RunOptions everythingOff() {
     return {"double",
             R"(, "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint": false)",
-            R"(, "write_serie_dat_and_history_dat": false, "print_mesh_tables_to_conv_out": false)",
+            R"("write_serie_dat_and_history_dat": false, "print_mesh_tables_to_conv_out": false)",
             R"("accumulate_time_averages_and_fourier_modes": false)",
             "",
             R"(, "stop_early_when_largest_residual_is_below": 0)",
             4, 5, 6, "0"};
 }
 
-/// @return What `options` describes, loaded the way main loads a file.
-SimulationConfig configOf(const std::string& folder, const RunOptions& options) { return SimulationConfig::loadFromText(configText(folder, options), "the test"); }
+/**
+ * @param folder Where the run of this configuration would write its files. A file cannot say where, so the test says it here.
+ * @param options What the run is asked to do.
+ * @return What `options` describes, loaded the way main loads a file, with its output folder set.
+ */
+SimulationConfig configOf(const std::string& folder, const RunOptions& options) {
+    SimulationConfig config = SimulationConfig::loadFromText(configText(options), "the test");
+    config.outputDirectory = folder;
+    return config;
+}
 
 /// @brief Runs the simulation, taking back from the capture what it printed.
 void runQuietly(const SimulationConfig& config) {
@@ -724,12 +732,16 @@ struct CommandResult {
     std::string out, err;
 };
 
-/// @return What `cfdSolver` prints and returns when it is given the configuration file at `path` and nothing else.
-CommandResult runFile(const std::string& path) {
+/**
+ * @param path The configuration file.
+ * @param whereTheRunFolderWouldGo The folder the program is run from; a run would make its numbered folder there.
+ * @return What `cfdSolver` prints and returns when it is given the configuration file at `path` and nothing else.
+ */
+CommandResult runFile(const std::string& path, const std::filesystem::path& whereTheRunFolderWouldGo) {
     testing::internal::CaptureStdout();
     testing::internal::CaptureStderr();
     CommandResult result;
-    result.status = carryOutWhatTheFileSays(path);
+    result.status = carryOutWhatTheFileSays(path, whereTheRunFolderWouldGo.string());
     result.out = testing::internal::GetCapturedStdout();
     result.err = testing::internal::GetCapturedStderr();
     return result;
@@ -745,13 +757,13 @@ std::string sayingToCheck(std::string text) {
 
 TEST_F(CheckConfigEstimateTest, TheReportOfAFileThatSaysToCheckEndsWithWhatTheRunWillNeedAndWritesNothing) {
     const TemporaryFolder folders;
-    const std::filesystem::path outputFolder = folders.inside("never_made");
+    const std::filesystem::path whereTheRunFolderWouldGo = folders.inside("never_made");
     const std::filesystem::path file = folders.inside("config.json");
     {
         std::ofstream out(file);
-        out << sayingToCheck(configText(outputFolder.string(), everythingOn("double")));
+        out << sayingToCheck(configText(everythingOn("double")));
     }
-    const CommandResult result = runFile(file.string());
+    const CommandResult result = runFile(file.string(), whereTheRunFolderWouldGo);
     EXPECT_EQ(result.status, 0) << result.err;
     EXPECT_EQ(result.err, "");
     EXPECT_TRUE(contains(result.out, "is a valid configuration.")) << result.out;
@@ -763,7 +775,7 @@ TEST_F(CheckConfigEstimateTest, TheReportOfAFileThatSaysToCheckEndsWithWhatTheRu
     for (const char* heading : {"Time steps: at most 6 ", "GPU memory, in double precision on a grid of 4 x 5 x 6 intervals:", "Computer memory: at most", "Disk space for the files in ",
                                 "must be free."})
         EXPECT_TRUE(contains(flat(result.out), heading)) << heading << "\n" << result.out;
-    EXPECT_FALSE(std::filesystem::exists(outputFolder)) << "checking a file must not create the output directory";
+    EXPECT_FALSE(std::filesystem::exists(whereTheRunFolderWouldGo)) << "checking a file makes no output_<i> folder, nor the folder that would hold it";
     EXPECT_TRUE(contains(result.out, "The simulation was not run: program.what_to_do_with_this_file is \"check\" in this file. Set it to \"run\" to run it.")) << result.out;
     std::printf("%s\n", result.out.substr(needs).c_str());
 }
@@ -775,7 +787,7 @@ TEST_F(CheckConfigEstimateTest, AFileThatIsNotAcceptedGetsNoEstimate) {
         std::ofstream out(file);
         out << sayingToCheck(R"({ "grid": { "grid_length_x": 4 } })");
     }
-    const CommandResult result = runFile(file.string());
+    const CommandResult result = runFile(file.string(), folders.inside("where_the_run_would_go"));
     EXPECT_EQ(result.status, 1);
     EXPECT_FALSE(contains(result.out, "What this run will need"));
     EXPECT_TRUE(contains(result.err, "Config error:")) << result.err;

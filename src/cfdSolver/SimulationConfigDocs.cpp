@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <sstream>
+#include <stdexcept>
 
 #include "SimulationConfigSchema.h"
 
@@ -219,6 +220,48 @@ std::string exampleHeader(ExampleFor machine) {
                     "documentation of any setting.", 100, comment);
 }
 
+/// @return The lines that open the reference manual, which say how to read an entry.
+std::string referenceIntroduction() {
+    return "The names are long on purpose: each says what the setting does. A setting that the file leaves out takes the default listed here, and a setting\n"
+           "marked required has none: the file must give it. Under each setting, \"Fortran\" says which variable or line of the original program it replaces, and\n"
+           "\"Earlier names\" lists the names that earlier files gave it, which are still accepted.\n\n";
+}
+
+/// @return The list of the sections, each linked to its place in the reference manual.
+std::string referenceContents() {
+    std::string contents = "### Contents\n\n";
+    for (const SectionInfo& section : allSections())
+        contents += "- [" + section.title + "](#section-" + section.path + ") (`" + section.path + "`)\n";
+    return contents;
+}
+
+/// @return The bulleted facts of a setting: its type, its default, its earlier names, its Fortran origin, its cost and its choices.
+std::string referenceFacts(const Setting& setting) {
+    std::ostringstream out;
+    out << "- Type: " << typeDescription(setting) << "\n";
+    out << "- Default: " << (setting.isRequired ? "none, required" : "`" + defaultDescription(setting) + "`") << "\n";
+    if (!setting.earlierNames.empty()) out << "- Earlier names, still accepted: `" << earlierNamesText(setting) << "`\n";
+    if (!setting.fortranOrigin.empty()) out << "- Fortran: " << setting.fortranOrigin << "\n";
+    if (!setting.cost.empty()) out << "- Cost: " << setting.cost << "\n";
+    if (setting.kind == ValueKind::Choice) out << "- Choices:\n" << choiceLines(setting, "  - ");
+    return out.str();
+}
+
+/// @return The entry of a setting in the reference manual: its heading, its summary, its facts and its details.
+std::string referenceEntry(const Setting& setting) {
+    std::string entry = "\n#### `" + setting.path() + "`\n\n**" + setting.summary + "**\n\n" + referenceFacts(setting);
+    if (!setting.details.empty()) entry += "\n" + setting.details + "\n";
+    return entry;
+}
+
+/// @return The section of the reference manual for `section`: its heading, what it is for, and an entry for each of its settings.
+std::string referenceSection(const SectionInfo& section) {
+    std::string text = "\n<a id=\"section-" + section.path + "\"></a>\n### " + section.title + " (`" + section.path + "`)\n\n" + section.description + "\n";
+    for (const Setting& setting : allSettings())
+        if (setting.section == section.path) text += referenceEntry(setting);
+    return text;
+}
+
 } // namespace
 
 std::string wrapText(const std::string& text, size_t width, const std::string& indent) {
@@ -329,46 +372,24 @@ std::string exampleFileName(ExampleFor machine) {
 }
 
 std::string renderReferenceMarkdown() {
-    std::ostringstream out;
-    out << "# cfdSolver configuration reference\n\n"
-        << "Every setting of a run lives in one JSON file. The names are long on purpose: each says what the\n"
-        << "setting does. Names that earlier versions used still work and are listed under each setting, together with the\n"
-        << "variable of Alex's Fortran program that the setting replaces.\n\n"
-        << "- Lines beginning with `//` in the file are comments. So is any entry whose name begins with an underscore.\n"
-        << "- A setting you leave out takes the default listed here. Settings marked required have no default.\n"
-        << "- A misspelt name, a value of the wrong type or outside its range, or a missing required setting stops the program\n"
-        << "  before it starts, with every problem listed together.\n"
-        << "- `cfdSolver <file>` does what the file's `program.what_to_do_with_this_file` says: it runs the simulation, or checks the file without\n"
-        << "  running it, or times a few steps. `cfdSolver --explain <word>` prints the\n"
-        << "  documentation of every setting that mentions the word. The complete default configurations are `" << exampleFileName(ExampleFor::OneGpu) << "`\n"
-        << "  (for a computer with one GPU) and `" << exampleFileName(ExampleFor::TwoGpus) << "` (for one with two), in `src/cfdSolver/exampleConfigs`.\n"
-        << "  Run either by its name, as you run any configuration.\n\n"
-        << "## Contents\n\n";
-    for (const SectionInfo& section : allSections())
-        out << "- [" << section.title << "](#section-" << section.path << ") (`" << section.path << "`)\n";
-    for (const SectionInfo& section : allSections()) {
-        std::vector<const Setting*> inSection;
-        for (const Setting& setting : allSettings())
-            if (setting.section == section.path) inSection.push_back(&setting);
-        out << "\n<a id=\"section-" << section.path << "\"></a>\n## " << section.title << " (`" << section.path << "`)\n\n" << section.description << "\n";
-        for (const Setting* setting : inSection) {
-            out << "\n### `" << setting->path() << "`\n\n";
-            out << "**" << setting->summary << "**\n\n";
-            out << "- Type: " << typeDescription(*setting) << "\n";
-            out << "- Default: " << (setting->isRequired ? "none, required" : "`" + defaultDescription(*setting) + "`") << "\n";
-            if (!setting->earlierNames.empty()) out << "- Earlier names, still accepted: `" << earlierNamesText(*setting) << "`\n";
-            if (!setting->fortranOrigin.empty()) out << "- Fortran: " << setting->fortranOrigin << "\n";
-            if (!setting->cost.empty()) out << "- Cost: " << setting->cost << "\n";
-            if (setting->kind == ValueKind::Choice) {
-                out << "- Choices:\n";
-                out << choiceLines(*setting, "  - ");
-            }
-            if (!setting->details.empty()) out << "\n" << setting->details << "\n";
-        }
-    }
-    out << "\n---\n\nThis file is generated from the table of settings inside the program (`cfdSolver --reference-manual`), so it always\n"
-        << "matches the program.\n";
-    return out.str();
+    std::string manual = referenceIntroduction() + referenceContents();
+    for (const SectionInfo& section : allSections()) manual += referenceSection(section);
+    return manual;
+}
+
+const std::string& referenceManualMarker() {
+    static const std::string marker =
+        "<!-- Everything below this line is generated by `cfdSolver --reference-manual docs/cfdSolver/README_Alex_CFD_ENGINE.md` from the table of settings in "
+        "the program. Change the table, not this text. -->";
+    return marker;
+}
+
+std::string withTheReferenceManual(const std::string& document) {
+    const std::string line = "\n" + referenceManualMarker() + "\n";
+    const size_t at = document.find(line);
+    if (at == std::string::npos) throw std::runtime_error("The document has no line of its own that reads: " + referenceManualMarker());
+    if (document.find(line, at + 1) != std::string::npos) throw std::runtime_error("The document has more than one line that reads: " + referenceManualMarker());
+    return document.substr(0, at + line.size()) + "\n" + renderReferenceMarkdown();
 }
 
 std::string renderResolvedSettings(const LoadedConfig& loaded) {

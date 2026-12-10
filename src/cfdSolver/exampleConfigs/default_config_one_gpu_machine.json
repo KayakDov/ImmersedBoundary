@@ -489,13 +489,10 @@
   },
 
   // ---- Output files ----
-  // Which files the run writes, and where.
+  // Which files the run writes. Each run writes them into a new folder of its own, output_1 for the
+  // first run and then output_2, output_3 and so on, in the folder the program is run from, with a
+  // copy of the configuration file that started it.
   "output": {
-    // The folder every output file goes into. It is created if it does not exist.
-    // Fortran: None. The original wrote into its own folder.
-    // A run started from the project folder then keeps all its files together in ./output.
-    "output_directory": "./output",
-
     // Record Serie.dat and History.dat, one line per step.
     // Fortran: Write (25) and Write (26) in Solution_time_Q2D.f90
     "write_serie_dat_and_history_dat": true,
@@ -505,7 +502,7 @@
     // Allowed: whole number, at least 1.
     "write_serie_dat_and_history_dat_every_this_many_time_steps": 1,
 
-    // Append the integration's wall-clock seconds to Cpu.dat.
+    // Write the integration's wall-clock seconds to Cpu.dat.
     // Fortran: Open (77, file='Cpu.dat') in ConvMain_3D_Q2D.f90, which nothing writes to; the `Time
     // integration lasted` screen line is in Solution_time_Q2D.f90
     "write_wall_clock_seconds_to_cpu_dat": false,
@@ -545,13 +542,7 @@
     // Print the original's three mesh tables (grid-line positions and spacings along x, y and z) to
     // Conv.out.
     // Fortran: Subroutine PrMesh of prmesh.f90, called from Solution_time_Q2D.f90
-    "print_mesh_tables_to_conv_out": true,
-
-    // Keep the Conv.out that an earlier run left in the output folder and add this run's text after
-    // it.
-    // Fortran: `Open (2, file='Conv.out', status='unknown')` in ConvMain_3D_Q2D.f90, which has no
-    // position='append'; Serie.dat, History.dat and Cpu.dat, a few lines below it, do
-    "append_to_an_existing_conv_out_instead_of_replacing_it": false
+    "print_mesh_tables_to_conv_out": true
   },
 
   // ---- GPU placement ----
