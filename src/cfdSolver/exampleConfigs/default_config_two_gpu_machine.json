@@ -2,8 +2,8 @@
 // CONFIGURATION FOR A COMPUTER WITH TWO GPUS
 // ================================================================================================
 //
-// GPU 0 solves velocity_x, velocity_z and electric_potential, and GPU 1 solves temperature,
-// velocity_y and pressure. This placement measured fastest on two GPUs, and gives them the same
+// GPU 0 solves velocity.x, velocity.z and electric_potential, and GPU 1 solves temperature,
+// velocity.y and pressure. This placement measured fastest on two GPUs, and gives them the same
 // memory. A computer with one GPU starts from default_config_one_gpu_machine.json instead, which
 // has every field on GPU 0.
 //
@@ -100,7 +100,7 @@
     // Fortran: Time, Conv.dat (the original adds the starting clock Tstart to it in
     // Solution_time_Q2D.f90)
     // Allowed: number, at least 0.
-    "delta_t": 0.1,
+    "total_time": 0.1,
 
     // End the run once the flow has stopped changing: when every residual is below this value.
     // Fortran: EpsCnv, Conv.dat
@@ -111,17 +111,6 @@
     // Fortran: The comment at the end of line 107 of Solution_time_Q2D.f90
     "include_pressure_correction_residual_in_stop_test": false,
 
-    // The run ends after this many time steps, if
-    // stop_run_when_maximum_number_of_time_steps_is_reached is on.
-    // Fortran: ItMax, Conv.dat (read, never used; 9000 in the Conv.dat the original ships with)
-    // Allowed: whole number, at least 1.
-    "maximum_number_of_time_steps": 9000,
-
-    // End the run after maximum_number_of_time_steps steps, if no other stopping rule has ended it
-    // first.
-    // Fortran: None. ItMax of the original does nothing.
-    "stop_run_when_maximum_number_of_time_steps_is_reached": false,
-
     // How often a progress report goes to the terminal and to Conv.out.
     // Fortran: Iprint, Conv.dat (its magnitude)
     // Allowed: whole number, at least 1.
@@ -131,8 +120,8 @@
     // Fortran: None. The original is double precision throughout (its constants are written like
     // 1.85D7) and has no single precision mode.
     // Allowed: one of "double", "single".
-    //   "double" (also "double_precision" "64_bit"): 64-bit numbers, about 16 significant digits. What the original uses everywhere.
-    //   "single" (also "single_precision" "32_bit" "float"): 32-bit numbers, about 7 significant digits. About half the memory and often much faster, with less accuracy.
+    //   "double": 64-bit numbers, about 16 significant digits. What the original uses everywhere.
+    //   "single": 32-bit numbers, about 7 significant digits. About half the memory and often much faster, with less accuracy.
     "floating_point_precision": "double"
   },
 
@@ -196,8 +185,7 @@
   //
   // The original has one value per axis (EVD_BCx, EVD_BCy, EVD_BCz), so to reproduce it give both
   // walls of an axis its value. A file whose two walls differ has no counterpart in the original to
-  // compare with. A file written for an earlier version may give one value per axis, as
-  // temperature.boundary_x; the program sets both walls of the axis from it.
+  // compare with.
   "temperature_boundary": {
     // What the temperature does at wall x1, the one at the smallest x.
     // Fortran: EVD_BCx, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
@@ -253,8 +241,7 @@
   // and 1 is neumann), which is what the example files show.
   //
   // The original has one value per axis (EVD_Pot_X, EVD_Pot_Y, EVD_Pot_Z), so to reproduce it give
-  // both walls of an axis its value. A file written for an earlier version may give one value per
-  // axis, as electric_potential.boundary_x; the program sets both walls of the axis from it.
+  // both walls of an axis its value.
   "electric_potential_boundary": {
     // What the electric potential does at wall x1, the one at the smallest x.
     // Fortran: EVD_Pot_X, Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there
@@ -465,9 +452,9 @@
     // finds out by itself.
     // Fortran: None. The original read only Conv.ddd.
     // Allowed: one of "detect_from_the_file_itself", "this_programs_checkpoint", "original_fortran_conv_ddd".
-    //   "detect_from_the_file_itself" (also "detect"): Look at the file: this program's checkpoint starts with a mark that the original's Conv.ddd cannot have.
-    //   "this_programs_checkpoint" (also "cfdc"): The file is checkpoint.cfdc, written by this program. The program stops if it is not.
-    //   "original_fortran_conv_ddd" (also "alex_conv_ddd" "conv_ddd"): The file is the original Fortran solver's Conv.ddd. The program stops if it is not.
+    //   "detect_from_the_file_itself": Look at the file: this program's checkpoint starts with a mark that the original's Conv.ddd cannot have.
+    //   "this_programs_checkpoint": The file is checkpoint.cfdc, written by this program. The program stops if it is not.
+    //   "original_fortran_conv_ddd": The file is the original Fortran solver's Conv.ddd. The program stops if it is not.
     "restart_file_format": "detect_from_the_file_itself",
 
     // Resume from a file written for another grid by interpolating it onto this run's grid, as the
@@ -550,8 +537,8 @@
   // ---- GPU placement ----
   // Which GPU holds and solves each field, and how. The sections inside it name the fields.
   //
-  // The placement that measured fastest on two GPUs needs two GPUs: GPU 0 holds velocity_x,
-  // velocity_z and electric_potential, and GPU 1 holds temperature, velocity_y and pressure. Each
+  // The placement that measured fastest on two GPUs needs two GPUs: GPU 0 holds velocity.x,
+  // velocity.z and electric_potential, and GPU 1 holds temperature, velocity.y and pressure. Each
   // GPU then solves two fields by the Thomas algorithm and one by eigendecomposition, and the two
   // GPUs need the same memory. default_config_two_gpu_machine.json writes that placement out. On a
   // computer with one GPU every field goes on GPU 0, which default_config_one_gpu_machine.json
@@ -559,8 +546,8 @@
   //
   // Measured at 448 x 448 x 448 in double precision on one machine, one run of each placement: 2.90
   // s per step for that placement, 3.20 s for the split the program used before (temperature,
-  // velocity_x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one GPU. The split
-  // {temperature, velocity_y, electric_potential} against {velocity_x, velocity_z, pressure}, in
+  // velocity.x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one GPU. The split
+  // {temperature, velocity.y, electric_potential} against {velocity.x, velocity.z, pressure}, in
   // either order, measured about 4.1 s: avoid it. `bash Tests/cfdSolver/gpu_placement_trial.sh`
   // times the twelve placements on yours, and program.what_to_do_with_this_file set to
   // "measure_speed" times any one. A run that fits on one GPU is faster on one GPU at small grids
@@ -571,9 +558,9 @@
     // split over two GPUs.
     // Fortran: None. The original ran on the CPU.
     // Allowed: one of "automatic", "direct", "copy".
-    //   "automatic" (also "auto"): Reads directly if the machine's GPUs can read each other's memory, and copies if they cannot.
-    //   "direct" (also "peer_access" "peer_to_peer"): Each GPU reads the other's memory in place. Stops with an error on a machine where the GPUs cannot.
-    //   "copy" (also "copies" "staged"): Each GPU first copies what it needs from the other, through the computer's memory if need be. Works on any machine.
+    //   "automatic": Reads directly if the machine's GPUs can read each other's memory, and copies if they cannot.
+    //   "direct": Each GPU reads the other's memory in place. Stops with an error on a machine where the GPUs cannot.
+    //   "copy": Each GPU first copies what it needs from the other, through the computer's memory if need be. Works on any machine.
     "how_gpus_share_fields": "automatic",
 
     // ---- GPU: temperature ----
@@ -591,49 +578,54 @@
       "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
     },
 
-    // ---- GPU: x velocity ----
-    // Where the x component of the velocity is solved.
-    "velocity_x": {
-      // The GPU that stores the x velocity and solves its equation, numbered as nvidia-smi numbers
-      // them.
-      // Fortran: None. The original ran on the CPU.
-      // Allowed: whole number, at least 0.
-      "gpu_index_that_holds_and_solves_this_field": 0,
+    // ---- GPU: velocity ----
+    // Where the three components of the velocity are solved. The sections x, y and z inside it name
+    // the components.
+    "velocity": {
+      // ---- GPU: x velocity ----
+      // Where the x component of the velocity is solved.
+      "x": {
+        // The GPU that stores the x velocity and solves its equation, numbered as nvidia-smi
+        // numbers them.
+        // Fortran: None. The original ran on the CPU.
+        // Allowed: whole number, at least 0.
+        "gpu_index_that_holds_and_solves_this_field": 0,
 
-      // Solve the x velocity's Helmholtz equation with the Thomas algorithm along y.
-      // Fortran: The `EVD_Thomas (VMxNew ...` call in time_step_Q2D.f90, which uses
-      // EVD_Thomas3D_dgemm_OMP_v2_time.f90
-      "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
-    },
+        // Solve the x velocity's Helmholtz equation with the Thomas algorithm along y.
+        // Fortran: The `EVD_Thomas (VMxNew ...` call in time_step_Q2D.f90, which uses
+        // EVD_Thomas3D_dgemm_OMP_v2_time.f90
+        "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+      },
 
-    // ---- GPU: y velocity ----
-    // Where the y component of the velocity is solved.
-    "velocity_y": {
-      // The GPU that stores the y velocity and solves its equation, numbered as nvidia-smi numbers
-      // them.
-      // Fortran: None. The original ran on the CPU.
-      // Allowed: whole number, at least 0.
-      "gpu_index_that_holds_and_solves_this_field": 1,
+      // ---- GPU: y velocity ----
+      // Where the y component of the velocity is solved.
+      "y": {
+        // The GPU that stores the y velocity and solves its equation, numbered as nvidia-smi
+        // numbers them.
+        // Fortran: None. The original ran on the CPU.
+        // Allowed: whole number, at least 0.
+        "gpu_index_that_holds_and_solves_this_field": 1,
 
-      // Solve the y velocity's Helmholtz equation with the Thomas algorithm along y.
-      // Fortran: The `EVD_Thomas (VMyNew ...` call in time_step_Q2D.f90, which uses
-      // EVD_Thomas3D_dgemm_OMP_v2_time.f90
-      "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
-    },
+        // Solve the y velocity's Helmholtz equation with the Thomas algorithm along y.
+        // Fortran: The `EVD_Thomas (VMyNew ...` call in time_step_Q2D.f90, which uses
+        // EVD_Thomas3D_dgemm_OMP_v2_time.f90
+        "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+      },
 
-    // ---- GPU: z velocity ----
-    // Where the z component of the velocity is solved.
-    "velocity_z": {
-      // The GPU that stores the z velocity and solves its equation, numbered as nvidia-smi numbers
-      // them.
-      // Fortran: None. The original ran on the CPU.
-      // Allowed: whole number, at least 0.
-      "gpu_index_that_holds_and_solves_this_field": 0,
+      // ---- GPU: z velocity ----
+      // Where the z component of the velocity is solved.
+      "z": {
+        // The GPU that stores the z velocity and solves its equation, numbered as nvidia-smi
+        // numbers them.
+        // Fortran: None. The original ran on the CPU.
+        // Allowed: whole number, at least 0.
+        "gpu_index_that_holds_and_solves_this_field": 0,
 
-      // Solve the z velocity's Helmholtz equation with the Thomas algorithm along y.
-      // Fortran: The `EVD_Thomas (VMzNew ...` call in time_step_Q2D.f90, which uses
-      // EVD_Thomas3D_dgemm_OMP_v2_time.f90
-      "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+        // Solve the z velocity's Helmholtz equation with the Thomas algorithm along y.
+        // Fortran: The `EVD_Thomas (VMzNew ...` call in time_step_Q2D.f90, which uses
+        // EVD_Thomas3D_dgemm_OMP_v2_time.f90
+        "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+      }
     },
 
     // ---- GPU: pressure ----

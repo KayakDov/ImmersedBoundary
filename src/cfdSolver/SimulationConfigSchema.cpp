@@ -75,18 +75,6 @@ public:
         setting_.name = name;
     }
 
-    /// @brief Names earlier files gave the setting.
-    Entry& earlier(std::vector<std::string> names) {
-        setting_.earlierNames = std::move(names);
-        return *this;
-    }
-
-    /// @brief Full dotted paths earlier files gave the setting, for a setting that has since moved to another section.
-    Entry& earlierPaths(std::vector<std::string> paths) {
-        setting_.earlierPaths = std::move(paths);
-        return *this;
-    }
-
     /// @brief Makes the setting required; `example` is what the example file shows for it.
     Entry& required(json example) {
         setting_.isRequired = true;
@@ -164,8 +152,8 @@ public:
     }
 
     /// @brief Adds one legal value to a choice.
-    Entry& option(std::string name, std::vector<std::string> otherSpellings, std::string meaning) {
-        setting_.choices.push_back({std::move(name), std::move(otherSpellings), std::move(meaning)});
+    Entry& option(std::string name, std::string meaning) {
+        setting_.choices.push_back({std::move(name), std::move(meaning)});
         return *this;
     }
 
@@ -245,25 +233,25 @@ private:
 /// @brief The sections, in presentation order.
 std::vector<SectionInfo> buildSections() {
     return {
-        {"program", {}, "What the program does with this file",
+        {"program", "What the program does with this file",
          "The program takes one argument, the name of this file, and this section says what it does with it. It runs the simulation, unless the "
          "file asks to be checked or to have a few steps timed first."},
-        {"grid_length", {}, "Grid",
+        {"grid_length", "Grid",
          "How finely the cavity is divided: the number of grid intervals along each axis. The cavity is a box whose height runs along z. "
          "Every run must say what grid it uses."},
-        {"physics", {}, "Physical problem",
+        {"physics", "Physical problem",
          "The cavity's shape and the dimensionless numbers of the problem."},
-        {"numerics", {}, "Time stepping and stopping",
+        {"numerics", "Time stepping and stopping",
          "How long one step is, how long the run lasts, and when it ends early."},
-        {"initial_conditions", {}, "Values of a fresh start",
+        {"initial_conditions", "Values of a fresh start",
          "What the temperature and the pressure hold at the start of a run that does not resume from a restart file (the velocity has its "
          "own section, initial_velocity_everywhere), and optionally a text file that gives some or all of the fields cell by cell. A run that resumes takes every field from its restart file, so it "
          "cannot also name a file here, and it ignores the constants."},
-        {"initial_velocity_everywhere", {}, "Velocity of a fresh start",
+        {"initial_velocity_everywhere", "Velocity of a fresh start",
          "The x, y and z velocity at every point at the start of a run that does not resume from a restart file."},
-        {"temperature", {}, "Temperature equation",
+        {"temperature", "Temperature equation",
          "Whether the temperature equation keeps its time derivative."},
-        {"temperature_boundary", {}, "Temperature at the walls",
+        {"temperature_boundary", "Temperature at the walls",
          "What the temperature does at each of the six walls. Wall x1 is the one at the smallest x and x2 the one at the largest; y1, y2, z1 "
          "and z2 likewise. Every run must say what it does at all six.\n\n"
          "\"dirichlet\" means the temperature deviation is zero on the wall: an isothermal wall held at the conduction profile. \"neumann\" means "
@@ -271,58 +259,56 @@ std::vector<SectionInfo> buildSections() {
          "along x, where the walls are held hot and cold, and neumann on the walls along y and z; that is the Conv.dat the original ships with "
          "(0, 1, 1, where 0 is dirichlet and 1 is neumann).\n\n"
          "The original has one value per axis (EVD_BCx, EVD_BCy, EVD_BCz), so to reproduce it give both walls of an axis its value. A file whose "
-         "two walls differ has no counterpart in the original to compare with. A file written for an earlier version may give one value per "
-         "axis, as temperature.boundary_x; the program sets both walls of the axis from it."},
-        {"electric_potential_boundary", {}, "Electric potential at the walls",
+         "two walls differ has no counterpart in the original to compare with."},
+        {"electric_potential_boundary", "Electric potential at the walls",
          "The electromagnetic force comes from an electric potential, which is solved at every step (the original's Potential.dat). "
          "This section sets what that potential does at each of the six walls, named as in temperature_boundary. Every run must say it.\n\n"
          "\"dirichlet\" means the potential is zero on the wall: a perfectly conducting wall. \"neumann\" means the potential has zero gradient into the "
          "wall: an electrically insulating wall. The Conv.dat the original ships with has neumann on all three axes (1, 1, 1, where 0 is dirichlet "
          "and 1 is neumann), which is what the example files show.\n\n"
-         "The original has one value per axis (EVD_Pot_X, EVD_Pot_Y, EVD_Pot_Z), so to reproduce it give both walls of an axis its value. A file "
-         "written for an earlier version may give one value per axis, as electric_potential.boundary_x; the program sets both walls of the axis "
-         "from it."},
-        {"mesh", {}, "Mesh spacing",
+         "The original has one value per axis (EVD_Pot_X, EVD_Pot_Y, EVD_Pot_Z), so to reproduce it give both walls of an axis its value."},
+        {"mesh", "Mesh spacing",
          "Where the grid lines lie. The original packs lines towards the walls with a tanh law, and has a sine law in its source that it "
          "leaves switched off."},
-        {"mesh_tanh_clustering_strength_per_axis", {}, "Mesh: tanh clustering strength of one axis",
+        {"mesh_tanh_clustering_strength_per_axis", "Mesh: tanh clustering strength of one axis",
          "Gives one axis a tanh clustering strength of its own, in place of mesh.tanh_clustering_strength_for_all_axes. null leaves the axis with that value."},
-        {"mesh_sine_distortion_amplitude", {}, "Mesh: sine law amplitude",
+        {"mesh_sine_distortion_amplitude", "Mesh: sine law amplitude",
          "The amplitude of the sine law along each axis. Used only when mesh.apply_sine_distortion_before_tanh_clustering is on."},
-        {"mesh_sine_distortion_number_of_waves", {}, "Mesh: sine law waves",
+        {"mesh_sine_distortion_number_of_waves", "Mesh: sine law waves",
          "The number of whole waves of the sine law along each axis. Used only when mesh.apply_sine_distortion_before_tanh_clustering is on."},
-        {"time_averaging", {}, "Time averages and Fourier modes",
+        {"time_averaging", "Time averages and Fourier modes",
          "Accumulates running averages of the fields and Fourier amplitudes of the temperature while the run goes on."},
-        {"diagnostics", {}, "Checks and diagnostics",
+        {"diagnostics", "Checks and diagnostics",
          "Optional extra measurements. Each costs time, and none changes the solution."},
-        {"history_probe_position", {}, "History probe",
+        {"history_probe_position", "History probe",
          "The point of the cavity whose temperature and z velocity History.dat records at every step."},
-        {"history_probe_extra_positions", {}, "Extra history probes",
+        {"history_probe_extra_positions", "Extra history probes",
          "More points, each with a History file of its own."},
-        {"restart", {}, "Restart and checkpoints",
+        {"restart", "Restart and checkpoints",
          "Resuming a run from a file, and saving files to resume from."},
-        {"output", {}, "Output files",
+        {"output", "Output files",
          "Which files the run writes. Each run writes them into a new folder of its own, output_1 for the first run and then output_2, output_3 and so on, "
          "in the folder the program is run from, with a copy of the configuration file that started it."},
-        {"gpu", {}, "GPU placement",
+        {"gpu", "GPU placement",
          "Which GPU holds and solves each field, and how. The sections inside it name the fields.\n\n"
          "The placement that measured fastest on two GPUs needs two GPUs: GPU 0 holds "
-         "velocity_x, velocity_z and electric_potential, and GPU 1 holds temperature, velocity_y and pressure. Each GPU then solves two "
+         "velocity.x, velocity.z and electric_potential, and GPU 1 holds temperature, velocity.y and pressure. Each GPU then solves two "
          "fields by the Thomas algorithm and one by eigendecomposition, and the two GPUs need the same memory. "
          "default_config_two_gpu_machine.json writes that placement out. On a computer with one GPU every field goes on GPU 0, which "
          "default_config_one_gpu_machine.json does.\n\n"
          "Measured at 448 x 448 x 448 in double precision on one machine, one run of each placement: 2.90 s per step for that placement, "
-         "3.20 s for the split the program used before (temperature, velocity_x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one "
-         "GPU. The split {temperature, velocity_y, electric_potential} against {velocity_x, velocity_z, pressure}, in either order, measured "
+         "3.20 s for the split the program used before (temperature, velocity.x and pressure on GPU 0; the rest on GPU 1) and 3.47 s on one "
+         "GPU. The split {temperature, velocity.y, electric_potential} against {velocity.x, velocity.z, pressure}, in either order, measured "
          "about 4.1 s: avoid it. `bash Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on yours, and "
          "program.what_to_do_with_this_file set to \"measure_speed\" times any one. A run that fits on one GPU is faster on one GPU at small grids (the split took 1.07 to 1.10 times "
          "as long at 100 x 100 x 100): split only a large grid or one that does not fit."},
-        {"gpu.temperature", {}, "GPU: temperature", "Where the temperature is solved."},
-        {"gpu.velocity_x", {"gpu.vx"}, "GPU: x velocity", "Where the x component of the velocity is solved."},
-        {"gpu.velocity_y", {"gpu.vy"}, "GPU: y velocity", "Where the y component of the velocity is solved."},
-        {"gpu.velocity_z", {"gpu.vz"}, "GPU: z velocity", "Where the z component of the velocity is solved."},
-        {"gpu.pressure", {}, "GPU: pressure", "Where the pressure correction is solved."},
-        {"gpu.electric_potential", {"gpu.potential"}, "GPU: electric potential", "Where the electric potential is solved."},
+        {"gpu.temperature", "GPU: temperature", "Where the temperature is solved."},
+        {"gpu.velocity", "GPU: velocity", "Where the three components of the velocity are solved. The sections x, y and z inside it name the components."},
+        {"gpu.velocity.x", "GPU: x velocity", "Where the x component of the velocity is solved."},
+        {"gpu.velocity.y", "GPU: y velocity", "Where the y component of the velocity is solved."},
+        {"gpu.velocity.z", "GPU: z velocity", "Where the z component of the velocity is solved."},
+        {"gpu.pressure", "GPU: pressure", "Where the pressure correction is solved."},
+        {"gpu.electric_potential", "GPU: electric potential", "Where the electric potential is solved."},
     };
 }
 
@@ -332,9 +318,9 @@ std::vector<SectionInfo> buildSections() {
 void addFieldSharingSetting(std::vector<Setting>& settings) {
     settings.push_back(
         Entry("gpu", "how_gpus_share_fields")
-            .option("automatic", {"auto"}, "Reads directly if the machine's GPUs can read each other's memory, and copies if they cannot.")
-            .option("direct", {"peer_access", "peer_to_peer"}, "Each GPU reads the other's memory in place. Stops with an error on a machine where the GPUs cannot.")
-            .option("copy", {"copies", "staged"}, "Each GPU first copies what it needs from the other, through the computer's memory if need be. Works on any machine.")
+            .option("automatic", "Reads directly if the machine's GPUs can read each other's memory, and copies if they cannot.")
+            .option("direct", "Each GPU reads the other's memory in place. Stops with an error on a machine where the GPUs cannot.")
+            .option("copy", "Each GPU first copies what it needs from the other, through the computer's memory if need be. Works on any machine.")
             .exampleShows("automatic", "The solver finds out what the machine allows.")
             .summary("How a field on one GPU is made available to a GPU that needs to read it, when the fields are split over two GPUs.")
             .details("Only a run that places fields on more than one GPU is affected. Some GPUs cannot read each other's memory: GeForce cards "
@@ -367,7 +353,6 @@ void addGpuSettings(std::vector<Setting>& settings, const std::string& section, 
                     bool originalUsesThomas, const std::string& originalCall, DeviceAccess device, ThomasAccess thomas) {
     settings.push_back(
         Entry(section, "gpu_index_that_holds_and_solves_this_field")
-            .earlier({"device"})
             .atLeast(0)
             .exampleShowsOnOneGpu(0, "Every field on the first GPU runs on any computer that has a GPU; the placement over two GPUs needs two.")
             .summary("The GPU that stores the " + fieldName + " and solves its equation, numbered as nvidia-smi numbers them.")
@@ -379,7 +364,6 @@ void addGpuSettings(std::vector<Setting>& settings, const std::string& section, 
             .bind(device));
     settings.push_back(
         Entry(section, "use_thomas_algorithm_instead_of_eigendecomposition_along_y")
-            .earlier({"use_thomas_algorithm"})
             .summary("Solve the " + fieldName + "'s " + fortranSolver + " with the Thomas algorithm along y.")
             .details(std::string("The original has two ways to solve these equations. The full eigendecomposition (its EVDmethod) transforms along all "
                                  "three axes, solves in the transformed space, and transforms back. Its Thomas routine (EVD_Thomas) transforms "
@@ -406,10 +390,10 @@ std::vector<Setting> buildSettings() {
 
     // ---------------------------------------------------------------- program
     add(Entry("program", "what_to_do_with_this_file")
-            .option("run", {}, "Runs the simulation that the file describes.")
-            .option("check", {}, "Lists every setting with the value the run would use, says what the run will need beside what this computer has, and runs nothing.")
-            .option("measure_speed", {}, "Takes a few steps on this computer, times them and says how long the whole run will take; writes nothing.")
-            .option("find_largest_grid", {}, "Says the largest grid that this computer's GPUs hold with this file's settings, precision included; writes nothing.")
+            .option("run", "Runs the simulation that the file describes.")
+            .option("check", "Lists every setting with the value the run would use, says what the run will need beside what this computer has, and runs nothing.")
+            .option("measure_speed", "Takes a few steps on this computer, times them and says how long the whole run will take; writes nothing.")
+            .option("find_largest_grid", "Says the largest grid that this computer's GPUs hold with this file's settings, precision included; writes nothing.")
             .summary("What the program does when it is given this file: run the simulation, check the file, time a few steps, or find the largest grid that fits.")
             .details("The program takes one argument, the name of this file, and does what this setting says. Leave it at \"run\" to run the "
                      "simulation, which is what you want nearly always.\n\n"
@@ -440,56 +424,49 @@ std::vector<Setting> buildSettings() {
         text.replace(text.find("%s"), 2, fortranName);
         return text;
     };
-    /// The paths earlier files used: every name in `names` inside every section in `sections`.
-    auto pathsOf = [](const std::vector<std::string>& sections, const std::vector<std::string>& names) {
-        std::vector<std::string> paths;
-        for (const std::string& section : sections)
-            for (const std::string& name : names) paths.push_back(section + "." + name);
-        return paths;
-    };
-    add(Entry("grid_length", "x").earlierPaths(pathsOf({"grid"}, {"grid_length_x", "number_of_grid_intervals_along_x", "Nx"})).required(100).atLeast(2)
+    add(Entry("grid_length", "x").required(100).atLeast(2)
             .summary("How many intervals the cavity is divided into along x.")
             .details("The number of grid intervals along the x axis." + gridText("Nx"))
             .fortran("Nx, Conv.dat")
             .bind([](auto& c) -> auto& { return c.gridIntervals.x; }));
-    add(Entry("grid_length", "y").earlierPaths(pathsOf({"grid"}, {"grid_length_y", "number_of_grid_intervals_along_y", "Ny"})).required(100).atLeast(2)
+    add(Entry("grid_length", "y").required(100).atLeast(2)
             .summary("How many intervals the cavity is divided into along y.")
             .details("The number of grid intervals along the y axis. It is the original's Ny; what the number means for memory and speed is the same as for grid_length.x.")
             .fortran("Ny, Conv.dat")
             .bind([](auto& c) -> auto& { return c.gridIntervals.y; }));
-    add(Entry("grid_length", "z").earlierPaths(pathsOf({"grid"}, {"grid_length_z", "number_of_grid_intervals_along_z", "Nz"})).required(100).atLeast(2)
+    add(Entry("grid_length", "z").required(100).atLeast(2)
             .summary("How many intervals the cavity is divided into along z, the vertical direction.")
             .details("The number of grid intervals along the z axis, the vertical one. It is the original's Nz; what the number means for memory and speed is the same as for grid_length.x.")
             .fortran("Nz, Conv.dat")
             .bind([](auto& c) -> auto& { return c.gridIntervals.z; }));
 
     // ------------------------------------------------------------- physics
-    add(Entry("physics", "aspect_ratio").earlier({"aspect_ratio_x_length_over_z_height"}).required(1.0).above(0)
+    add(Entry("physics", "aspect_ratio").required(1.0).above(0)
             .summary("The cavity's length along x divided by its height along z.")
             .details("The height of the cavity, along z, is 1 and sets the unit of length; x extends over this many heights. Gravity "
                      "acts along z.")
             .fortran("AspRa, Conv.dat")
             .bind([](auto& c) -> auto& { return c.aspectRatio; }));
-    add(Entry("physics", "width_ratio").earlier({"width_ratio_y_length_over_z_height"}).required(1.0).above(0)
+    add(Entry("physics", "width_ratio").required(1.0).above(0)
             .summary("The cavity's length along y divided by its height along z.")
             .details("y extends over this many heights. The magnetic-field strength of the electromagnetic force also scales with it: "
                      "the force coefficient is g (Hartmann x width ratio)^2, as in the original's EM_forcing.f90.")
             .fortran("WidRa, Conv.dat")
             .bind([](auto& c) -> auto& { return c.widthRatio; }));
-    add(Entry("physics", "grashof").earlier({"grashof_number"}).required(1.85185185e7).above(0)
+    add(Entry("physics", "grashof").required(1.85185185e7).above(0)
             .summary("The Grashof number: how strongly buoyancy drives the flow.")
             .details("It sets the velocity scale. The program works in units where the gravitational scale is g = 1/sqrt(Gr), which the "
                      "original calls DGr, and every other coefficient (buoyancy, the Helmholtz shifts, the electromagnetic "
                      "force) follows from it.")
             .fortran("Gr, Conv.dat")
             .bind([](auto& c) -> auto& { return c.grashof; }));
-    add(Entry("physics", "prandtl").earlier({"prandtl_number"}).required(0.054).atLeast(0)
+    add(Entry("physics", "prandtl").required(0.054).atLeast(0)
             .summary("The Prandtl number: momentum diffusivity over thermal diffusivity.")
             .details("It scales the temperature equation, whose diffusion coefficient is Pr/g. When it is exactly 0 the temperature "
                      "solver's Helmholtz shift uses 1 in its place, as the original's EVD_laptmpr_3D.f90 does.")
             .fortran("Prandtl, Conv.dat")
             .bind([](auto& c) -> auto& { return c.prandtl; }));
-    add(Entry("physics", "hartmann").earlier({"hartmann_number"}).required(1000.0).atLeast(0)
+    add(Entry("physics", "hartmann").required(1000.0).atLeast(0)
             .summary("The Hartmann number: the strength of the imposed magnetic field.")
             .details("The electromagnetic force coefficient is g (Hartmann x width ratio)^2, so 0 removes the force.")
             .fortran("Hartmann, Conv.dat")
@@ -507,20 +484,22 @@ std::vector<Setting> buildSettings() {
             .bind([](auto& c) -> auto& { return c.divideGravitationalScaleByHartmann; }));
 
     // ------------------------------------------------------------ numerics
-    add(Entry("numerics", "time_step_size").earlier({"time_step"}).above(0)
+    add(Entry("numerics", "time_step_size").above(0)
             .summary("The length of one time step.")
-            .details("A smaller step is more accurate and needs more steps: a run takes delta_t divided by this many. The time scheme is "
+            .details("A smaller step is more accurate and needs more steps: a run takes total_time divided by this many. The time scheme is "
                      "second-order backward (BDF2), whose fixed coefficient 1.5 is the original's Ckor and cannot be changed.")
             .fortran("Htime, Conv.dat")
             .bind([](auto& c) -> auto& { return c.timeStep; }));
-    add(Entry("numerics", "delta_t").earlier({"simulated_time_to_advance_in_this_run", "run_duration"}).required(0.1).atLeast(0)
+    add(Entry("numerics", "total_time").required(0.1).atLeast(0)
             .summary("How much simulated time the whole run covers: not the length of one step (that is time_step_size).")
-            .details("It is an interval, as in the original: a run that starts at clock time t0 stops at t0 + this value, whether t0 is "
-                     "zero or comes from a restart file. Time averages divide by this interval. The run stops earlier if the "
-                     "test of stop_early_when_largest_residual_is_below is met.")
+            .details("It is an interval, as Time is in the original: a run that starts at clock time t0 stops at t0 + this value, whether "
+                     "t0 is zero or comes from a restart file, so on a restart it is the time the run adds to the file's clock, not the "
+                     "clock it ends at. The number of steps follows from it: this divided by time_step_size, give or take a step. "
+                     "Time averages divide by this interval. The run stops earlier if the test of "
+                     "stop_early_when_largest_residual_is_below is met.")
             .fortran("Time, Conv.dat (the original adds the starting clock Tstart to it in Solution_time_Q2D.f90)")
             .bind([](auto& c) -> auto& { return c.runDuration; }));
-    add(Entry("numerics", "stop_early_when_largest_residual_is_below").earlier({"eps_convergence"}).atLeast(0)
+    add(Entry("numerics", "stop_early_when_largest_residual_is_below").atLeast(0)
             .summary("End the run once the flow has stopped changing: when every residual is below this value.")
             .details("After each step the program measures how much each solved field changed over the step, as a relative difference: "
                      "RNSx, RNSy and RNSz for the three velocity components and RTmpr for the temperature. The run ends once the "
@@ -538,22 +517,7 @@ std::vector<Setting> buildSettings() {
                      "which is stricter and ends steady-state runs later. Off reproduces the original.")
             .fortran("The comment at the end of line 107 of Solution_time_Q2D.f90")
             .bind([](auto& c) -> auto& { return c.includePressureCorrectionInConvergence; }));
-    add(Entry("numerics", "maximum_number_of_time_steps").earlier({"max_iterations"}).atLeast(1)
-            .summary("The run ends after this many time steps, if stop_run_when_maximum_number_of_time_steps_is_reached is on.")
-            .details("Whether this number is used at all is decided by stop_run_when_maximum_number_of_time_steps_is_reached. "
-                     "The original reads and prints it and never compares anything with it, so here too it does nothing until that switch "
-                     "is on. Earlier versions of this program applied it whenever it was given, so a file written for them that relies "
-                     "on the limit must now turn that switch on.")
-            .fortran("ItMax, Conv.dat (read, never used; 9000 in the Conv.dat the original ships with)")
-            .bind([](auto& c) -> auto& { return c.maxIterations; }));
-    add(Entry("numerics", "stop_run_when_maximum_number_of_time_steps_is_reached")
-            .summary("End the run after maximum_number_of_time_steps steps, if no other stopping rule has ended it first.")
-            .details("The original has no step limit: a run ends when the simulated time has been advanced or the residuals are small. "
-                     "Turn this on to add a limit, as a safeguard against a run that is set up to last far longer than intended. A run that "
-                     "ends this way has not reached its simulated time or steady state; the final report says so.")
-            .fortran("None. ItMax of the original does nothing.")
-            .bind([](auto& c) -> auto& { return c.enforceMaxIterations; }));
-    add(Entry("numerics", "print_every_n_steps").earlier({"print_progress_every_this_many_time_steps", "print_every"}).atLeast(1)
+    add(Entry("numerics", "print_every_n_steps").atLeast(1)
             .summary("How often a progress report goes to the terminal and to Conv.out.")
             .details("A report gives the step number, the time step, the clock, the end time and the five residuals RNSx, RNSy, RNSz, "
                      "RTmpr and RDP, in the format of the original's progress lines. The original's Iprint also carried the "
@@ -564,8 +528,8 @@ std::vector<Setting> buildSettings() {
             .bind([](auto& c) -> auto& { return c.printEvery; }));
 
     add(Entry("numerics", "floating_point_precision")
-            .option("double", {"double_precision", "64_bit"}, "64-bit numbers, about 16 significant digits. What the original uses everywhere.")
-            .option("single", {"single_precision", "32_bit", "float"}, "32-bit numbers, about 7 significant digits. About half the memory and often much faster, with less accuracy.")
+            .option("double", "64-bit numbers, about 16 significant digits. What the original uses everywhere.")
+            .option("single", "32-bit numbers, about 7 significant digits. About half the memory and often much faster, with less accuracy.")
             .summary("Whether the run computes with 64-bit (double) or 32-bit (single) numbers.")
             .details("Double is what the original uses everywhere, and every comparison with the original's results assumes it. Single keeps "
                      "about 7 significant digits instead of about 16. It needs about half the memory for the fields and the solvers, so a "
@@ -601,18 +565,18 @@ std::vector<Setting> buildSettings() {
                                  "flow develop from a tiny perturbation.") + startConstantsNote)
             .fortran("`Tmpr = 1.D-06` in init_3D.f90")
             .bind([](auto& c) -> auto& { return c.initialTemperature; }));
-    add(Entry("initial_velocity_everywhere", "x").earlierPaths({"initial_conditions.initial_x_velocity_everywhere"})
+    add(Entry("initial_velocity_everywhere", "x")
             .summary("The x velocity at every point at the start of a fresh run.")
             .details(std::string("The original starts from 10e-6, ten times the others, which gives the flow a small preferred direction.") +
                      startConstantsNote)
             .fortran("`VMx = 10.D-06` in init_3D.f90")
             .bind([](auto& c) -> auto& { return c.initialVelocityX; }));
-    add(Entry("initial_velocity_everywhere", "y").earlierPaths({"initial_conditions.initial_y_velocity_everywhere"})
+    add(Entry("initial_velocity_everywhere", "y")
             .summary("The y velocity at every point at the start of a fresh run.")
             .details(std::string("The original starts from 1e-6.") + startConstantsNote)
             .fortran("`VMy = 1.D-06` in init_3D.f90")
             .bind([](auto& c) -> auto& { return c.initialVelocityY; }));
-    add(Entry("initial_velocity_everywhere", "z").earlierPaths({"initial_conditions.initial_z_velocity_everywhere"})
+    add(Entry("initial_velocity_everywhere", "z")
             .summary("The z velocity at every point at the start of a fresh run.")
             .details(std::string("The original starts from 1e-6.") + startConstantsNote)
             .fortran("`VMz = 1.D-06` in init_3D.f90")
@@ -632,8 +596,8 @@ std::vector<Setting> buildSettings() {
                      "The file has one section for each field it sets. A section begins with the field's name, and the field's values follow, "
                      "on the same line or the lines after it, one value for each cell inside the walls, separated by spaces, tabs, commas "
                      "or line ends. The names are temperature_deviation, x_velocity, y_velocity, z_velocity and pressure, in any case of "
-                     "letters; the original's variable names are accepted too (tmpr, vmx, vmy, vmz and prs), and so are velocity_x, "
-                     "velocity_y and velocity_z. The sections come in any order, each at most once. A # begins a comment that runs to the "
+                     "letters; the original's variable names are accepted too (tmpr, vmx, vmy, vmz and prs), and so are velocity.x, "
+                     "velocity.y and velocity.z. The sections come in any order, each at most once. A # begins a comment that runs to the "
                      "end of the line, and a number may be written with a Fortran exponent, as in 1.0D-06.\n\n"
                      "The values run with x fastest, then y, then z, which is the order of the original's arrays, whose first index runs "
                      "fastest: first the cells along x at the smallest y and z, then the next row along y, then the next plane along z. "
@@ -678,7 +642,7 @@ std::vector<Setting> buildSettings() {
             .bind([](auto& c) -> auto& { return c.initialFieldsFile; }));
 
     // --------------------------------------------------------- temperature
-    add(Entry("temperature", "solve_as_stationary_without_time_derivative").earlier({"stationary"})
+    add(Entry("temperature", "solve_as_stationary_without_time_derivative")
             .summary("Drop the temperature equation's time derivative, so each step solves the steady balance for the current flow.")
             .details("The original's Istat is 0 for a stationary temperature and 1 for a time-dependent one. This switch is the other "
                      "way round: true is stationary.")
@@ -688,17 +652,17 @@ std::vector<Setting> buildSettings() {
     const XYZ<const char*> potentialWallFortran("EVD_Pot_X", "EVD_Pot_Y", "EVD_Pot_Z");
     /**
      * Each axis has two walls, named x1 and x2 (y1 and y2, z1 and z2): 1 is the wall at the smallest coordinate and 2 the one at the
-     * largest. The single setting an earlier file gave per axis is an earlier name of both walls, and the loader sets both from it.
+     * largest.
      */
     for (size_t axis = 0; axis < 3; ++axis) {
         const std::string letter = std::string(axisLetters[axis]);
         for (size_t end = 0; end < 2; ++end) {
             const std::string wall = letter + std::to_string(end + 1);
             const std::string which = end == 0 ? "smallest" : "largest";
-            add(Entry("temperature_boundary", wall).earlierPaths(pathsOf({"temperature"}, {"boundary_" + wall, "boundary_" + letter, "boundary_condition_on_" + letter + "_walls"}))
+            add(Entry("temperature_boundary", wall)
                     .required(axis == 0 ? "dirichlet" : "neumann")
-                    .option("dirichlet", {}, "The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.")
-                    .option("neumann", {}, "The temperature has zero gradient into this wall: an insulated wall.")
+                    .option("dirichlet", "The temperature deviation is zero on this wall: an isothermal wall held at the conduction profile.")
+                    .option("neumann", "The temperature has zero gradient into this wall: an insulated wall.")
                     .summary("What the temperature does at wall " + wall + ", the one at the " + which + " " + letter + ".")
                     .details("Wall " + wall + " is the one at the " + which + " " + letter + ". The section's introduction says what the two kinds mean and how they relate to Conv.dat.")
                     .fortran(std::string(temperatureWallFortran[axis]) + ", Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there")
@@ -713,10 +677,10 @@ std::vector<Setting> buildSettings() {
         for (size_t end = 0; end < 2; ++end) {
             const std::string wall = letter + std::to_string(end + 1);
             const std::string which = end == 0 ? "smallest" : "largest";
-            add(Entry("electric_potential_boundary", wall).earlierPaths(pathsOf({"electric_potential", "potential"}, {"boundary_" + wall, "boundary_" + letter, "boundary_condition_on_" + letter + "_walls"}))
+            add(Entry("electric_potential_boundary", wall)
                     .required("neumann")
-                    .option("dirichlet", {}, "The potential is zero on this wall: a perfectly conducting wall.")
-                    .option("neumann", {}, "The potential has zero gradient into this wall: an electrically insulating wall.")
+                    .option("dirichlet", "The potential is zero on this wall: a perfectly conducting wall.")
+                    .option("neumann", "The potential has zero gradient into this wall: an electrically insulating wall.")
                     .summary("What the electric potential does at wall " + wall + ", the one at the " + which + " " + letter + ".")
                     .details("Wall " + wall + " is the one at the " + which + " " + letter + ". The section's introduction says what the two kinds mean and how they relate to Conv.dat.")
                     .fortran(std::string(potentialWallFortran[axis]) + ", Conv.dat (0 is dirichlet, 1 is neumann); one value per axis there")
@@ -726,7 +690,7 @@ std::vector<Setting> buildSettings() {
     }
 
     // ---------------------------------------------------------------- mesh
-    add(Entry("mesh", "tanh_clustering_strength_for_all_axes").earlier({"stretching_factor"}).above(0)
+    add(Entry("mesh", "tanh_clustering_strength_for_all_axes").above(0)
             .summary("How strongly grid lines crowd towards the walls, on every axis that has no strength of its own.")
             .details("The original places the lines with a tanh law: delta = 10 on every axis in MeshStretch.f90. A larger value crowds "
                      "more lines against the walls, where the boundary layers are, and leaves the core coarser; a value near 0 "
@@ -737,7 +701,7 @@ std::vector<Setting> buildSettings() {
     const std::vector<std::pair<const char*, const char*>> deltaNames{{"x", "delta_x"}, {"y", "delta_y"}, {"z", "delta_z"}};
     for (size_t axis = 0; axis < 3; ++axis) {
         add(Entry("mesh_tanh_clustering_strength_per_axis", deltaNames[axis].first)
-                .earlierPaths({std::string("mesh.tanh_clustering_strength_along_") + deltaNames[axis].first + "_overriding_the_all_axes_value"}).above(0)
+                .above(0)
                 .summary(std::string("The tanh clustering strength along ") + deltaNames[axis].first + " alone; null uses the all-axes value.")
                 .details(std::string("Sets ") + deltaNames[axis].second + " of MeshStretch.f90 for this axis, which the original sets to 10 "
                          "together with the other two. Leave it null to follow mesh.tanh_clustering_strength_for_all_axes.")
@@ -761,7 +725,6 @@ std::vector<Setting> buildSettings() {
     for (size_t axis = 0; axis < 3; ++axis) {
         const XYZ<const char*> constants("a", "b", "c");
         add(Entry("mesh_sine_distortion_amplitude", std::string(axisLetters[axis]))
-                .earlierPaths({std::string("mesh.sine_distortion_amplitude_along_") + axisLetters[axis]})
                 .summary(std::string("Amplitude ") + constants[axis] + " of the sine law along " + axisLetters[axis] + "; used only when the sine law is on.")
                 .details(std::string("The constant ") + constants[axis] + " that the original's commented sine line would use, 0.12. Its magnitude must stay "
                          "below 1/(2 pi times the number of waves), about 0.159 for one wave.")
@@ -770,7 +733,7 @@ std::vector<Setting> buildSettings() {
     }
     for (size_t axis = 0; axis < 3; ++axis) {
         add(Entry("mesh_sine_distortion_number_of_waves", std::string(axisLetters[axis]))
-                .earlierPaths({std::string("mesh.sine_distortion_number_of_waves_along_") + axisLetters[axis]}).atLeast(1)
+                .atLeast(1)
                 .summary(std::string("Whole waves of the sine law along ") + axisLetters[axis] + "; used only when the sine law is on.")
                 .details(std::string("The wavelength of the sine law is the length of the ") + axisLetters[axis] + " axis divided by this number, so 1, the original's "
                          "`Sin(2 Pi X)`, is one wave across the whole axis and 2 is two waves, each half as long. The number is whole so that the law "
@@ -795,7 +758,7 @@ std::vector<Setting> buildSettings() {
             .bind([](auto& c) -> auto& { return c.meshGridLinesFile; }));
 
     // ------------------------------------------------------- time averaging
-    add(Entry("time_averaging", "accumulate_time_averages_and_fourier_modes").earlier({"enabled"})
+    add(Entry("time_averaging", "accumulate_time_averages_and_fourier_modes")
             .summary("Accumulate running time averages and Fourier amplitudes during the run.")
             .details("When on, every step adds the velocity, temperature and pressure, each times the time step, to running sums, and adds "
                      "the temperature times cos(omega t) and sin(omega t) for each angular frequency in fourier_angular_frequencies. When the run ends "
@@ -807,7 +770,7 @@ std::vector<Setting> buildSettings() {
             .cost("Several extra passes over the fields every step, and extra N^3 buffers for the sums.")
             .fortran("I_Fourier, Conv.dat (inverted: I_Fourier = 0 is true here)")
             .bind([](auto& c) -> auto& { return c.timeAveragingEnabled; }));
-    add(Entry("time_averaging", "fourier_angular_frequencies").earlier({"fourier_frequencies"})
+    add(Entry("time_averaging", "fourier_angular_frequencies")
             .exampleShows(json::array({1.17114, 3.32}), "The Conv.dat that the original ships with lists these two frequencies, and the file shows both so "
                           "that the form of a list of several is plain; its N_Fourier is 1, so the original would read only the first. "
                           "They matter only while time averaging is on.")
@@ -822,7 +785,7 @@ std::vector<Setting> buildSettings() {
             .bind([](auto& c) -> auto& { return c.fourierFrequencies; }));
 
     // --------------------------------------------------------- diagnostics
-    add(Entry("diagnostics", "print_conservation_checks_to_terminal").earlier({"run_conservation_checks"})
+    add(Entry("diagnostics", "print_conservation_checks_to_terminal")
             .summary("Print the original's checks of divergence and conservation to the terminal, as its Check routine does.")
             .details("The original's Check routine (check_3D.f90) is its test that a step conserves what it should. When this is on, the "
                      "program runs the same test in each step after the velocity has been corrected and the pressure updated, and before "
@@ -887,7 +850,7 @@ std::vector<Setting> buildSettings() {
                                         "j_y_write = Ny2 / 2", "k_z_write = Nz2 / 2");
     for (size_t axis = 0; axis < 3; ++axis) {
         add(Entry("history_probe_position", std::string(axisLetters[axis]))
-                .earlierPaths({std::string("history_probe.") + axisLetters[axis] + "_position_of_probe"}).atLeast(0)
+                .atLeast(0)
                 .summary(std::string("Where along ") + axisLetters[axis] + " History.dat samples the flow; null is the middle cell.")
                 .details(std::string(probeNote) + (axis == 0 ? " The original's x position is 0.05, which is the default." : "") + "\n\n" + probeFaceNote)
                 .fortran(std::string(probeFortran[axis]) + " in Solution_time_Q2D.f90")
@@ -914,7 +877,6 @@ std::vector<Setting> buildSettings() {
         "shows then and not after hours of computing.";
     for (size_t axis = 0; axis < 3; ++axis) {
         add(Entry("history_probe_extra_positions", std::string(axisLetters[axis]))
-                .earlierPaths({std::string("history_probe.") + axisLetters[axis] + "_positions_of_extra_probes"})
                 .summary(std::string("The ") + axisLetters[axis] + " positions of extra history probes, one entry per probe, each with a History file of its own.")
                 .details(std::string("This list is for ") + axisLetters[axis] + ". " + extraProbesNote)
                 .cost("Each extra probe adds two single-number copies on the GPUs to the reads of every recorded step, which are done together with "
@@ -925,7 +887,7 @@ std::vector<Setting> buildSettings() {
     }
 
     // ------------------------------------------------------------- restart
-    add(Entry("restart", "resume_from_this_restart_file").earlier({"read_from_file"})
+    add(Entry("restart", "resume_from_this_restart_file")
             .summary("The file to resume from. A path resumes the run from that file; null starts a fresh run.")
             .details("This setting alone decides how the run starts. Given a path, the run resumes from that file. Given null, the run starts "
                      "fresh, from the constants of initial_conditions and initial_velocity_everywhere, or from the file that "
@@ -940,7 +902,7 @@ std::vector<Setting> buildSettings() {
                      "is, and whether its numbers are double or single precision, is worked out from the file itself; restart_file_format "
                      "can name the kind to make the program check.\n\n"
                      "The file's grid must be this run's grid, unless interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs is on. The clock the run starts "
-                     "from is the file's clock, so the run's end time is that clock plus numerics.delta_t. "
+                     "from is the file's clock, so the run's end time is that clock plus numerics.total_time. "
                      "Relative paths are relative to the folder the program is started from; the file may have any name.\n\n"
                      "In the original this is done by giving Iprint a negative value in Conv.dat, which makes it read the file Conv.ddd from "
                      "its own folder. If the file holds only the first five of Conv.ddd's ten records (the flow without its previous time "
@@ -951,9 +913,9 @@ std::vector<Setting> buildSettings() {
             .fortran("A negative Iprint in Conv.dat, with the file Conv.ddd read by Init (init_3D.f90)")
             .bind([](auto& c) -> auto& { return c.restartFile; }));
     add(Entry("restart", "restart_file_format")
-            .option("detect_from_the_file_itself", {"detect"}, "Look at the file: this program's checkpoint starts with a mark that the original's Conv.ddd cannot have.")
-            .option("this_programs_checkpoint", {"cfdc"}, "The file is checkpoint.cfdc, written by this program. The program stops if it is not.")
-            .option("original_fortran_conv_ddd", {"alex_conv_ddd", "conv_ddd"}, "The file is the original Fortran solver's Conv.ddd. The program stops if it is not.")
+            .option("detect_from_the_file_itself", "Look at the file: this program's checkpoint starts with a mark that the original's Conv.ddd cannot have.")
+            .option("this_programs_checkpoint", "The file is checkpoint.cfdc, written by this program. The program stops if it is not.")
+            .option("original_fortran_conv_ddd", "The file is the original Fortran solver's Conv.ddd. The program stops if it is not.")
             .summary("Which kind of restart file resume_from_this_restart_file names. detect_from_the_file_itself finds out by itself.")
             .details("Leave this at the default unless you want the program to refuse a file of the wrong kind. Naming a kind that the "
                      "file is not stops the run at the start with a message, before anything is computed. The checkpoint holds "
@@ -962,7 +924,7 @@ std::vector<Setting> buildSettings() {
             .fortran("None. The original read only Conv.ddd.")
             .bindChoice<RestartFormat>([](auto& c) -> auto& { return c.restartFormat; },
                                        {RestartFormat::DetectFromFile, RestartFormat::Cfdc, RestartFormat::AlexConvDdd}));
-    add(Entry("restart", "interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs").earlier({"interpolate_restart_onto_this_grid"})
+    add(Entry("restart", "interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs")
             .summary("Resume from a file written for another grid by interpolating it onto this run's grid, as the original's Mesh_Intrp does.")
             .details("Use this to carry on a run on a finer or coarser grid, for example a 100 x 100 x 100 result on 200 x 200 x 200. "
                      "The original did it with a separate program, Mesh_Intrp, run before the solver on a new grid. With this switch on the "
@@ -991,13 +953,13 @@ std::vector<Setting> buildSettings() {
             .summary("Start the clock at 0 even though the restart file holds a later time.")
             .details("The original has a line `Tstart = 0.d0` after it reads Conv.ddd, commented out, which would restart the clock. Left "
                      "as it is, the run continues from the clock stored in the file. With this switch on the clock starts at 0 whatever "
-                     "the file holds, and the run ends numerics.delta_t later. The clock appears in "
+                     "the file holds, and the run ends numerics.total_time later. The clock appears in "
                      "Serie.dat and History.dat (whose time column then starts at 0), in the progress "
                      "reports, and in the phase of the Fourier modes. It does not change the flow. The setting is "
                      "not needed with interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs: interpolation restarts the clock by itself.")
             .fortran("The commented `Tstart = 0.d0` after the restart reads in init_3D.f90")
             .bind([](auto& c) -> auto& { return c.restartResetClock; }));
-    add(Entry("restart", "write_checkpoint_every_this_many_time_steps").earlier({"write_checkpoint_every"}).atLeast(1)
+    add(Entry("restart", "write_checkpoint_every_this_many_time_steps").atLeast(1)
             .summary("How many steps pass between checkpoints, which a later run can resume from.")
             .details("A checkpoint, checkpoint.cfdc in the output folder, is also written when the run ends. Each one replaces the last. "
                      "It is written beside its name and moved into place only when it is complete, so a power cut or a full disk during "
@@ -1006,7 +968,7 @@ std::vector<Setting> buildSettings() {
             .cost("One copy of every field from the GPUs to the host, and about nine arrays of the grid written to disk, per checkpoint.")
             .fortran("Iprint, Conv.dat: the original rewrites Conv.ddd every Iprint steps")
             .bind([](auto& c) -> auto& { return c.checkpointEvery; }));
-    add(Entry("restart", "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint").earlier({"also_write_conv_ddd"})
+    add(Entry("restart", "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint")
             .summary("Write Conv.ddd, the original Fortran solver's restart file, whenever a checkpoint is written.")
             .details("The original keeps its restart file Conv.ddd up to date: its Outp routine rewrites it every Iprint steps and at the "
                      "end of the run, and it is the only record of the flow that the original leaves. This program does the same by "
@@ -1035,7 +997,7 @@ std::vector<Setting> buildSettings() {
             .bind([](auto& c) -> auto& { return c.alsoWriteConvDdd; }));
 
     // -------------------------------------------------------------- output
-    add(Entry("output", "write_serie_dat_and_history_dat").earlier({"write_serie_and_history"})
+    add(Entry("output", "write_serie_dat_and_history_dat")
             .summary("Record Serie.dat and History.dat, one line per step.")
             .details("Each line of Serie.dat holds the clock, the kinetic energy and the Nusselt number (the original's Write (25)). Each "
                      "line of History.dat holds the clock and, at the probe point, the z velocity and the temperature (Write (26)). "
@@ -1068,7 +1030,7 @@ std::vector<Setting> buildSettings() {
                      "the end of the run that wrote it. Turning it off saves two reductions and a wait for the GPU, once.")
             .fortran("`Write (*,*) ' Initial: Nu=', Nusselt(), '   Ekin=', Ekinem()` in Solution_time_Q2D.f90")
             .bind([](auto& c) -> auto& { return c.printInitialDiagnostics; }));
-    add(Entry("output", "write_tecplot_field_snapshots_at_end_of_run").earlier({"write_field_snapshots"})
+    add(Entry("output", "write_tecplot_field_snapshots_at_end_of_run")
             .summary("Write Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat when the run ends.")
             .details("The original has these six writes in its source, in Solution_time_Q2D.f90 after the time loop, with the matching "
                      "Open statements in ConvMain_3D_Q2D.f90, but the writes are commented out, so its runs leave the files empty. "
@@ -1163,13 +1125,13 @@ std::vector<Setting> buildSettings() {
     addGpuSettings(settings, "gpu.temperature", "temperature", "Helmholtz equation", true,
                    "The `EVD_Thomas (TmpNew ...` call in time_step_Q2D.f90, which uses EVD_Thomas3D_dgemm_OMP_v2_time.f90",
                    [](auto& c) -> auto& { return c.gpuTemperature.device; }, [](auto& c) -> auto& { return c.gpuTemperature.useThomasAlgorithm; });
-    addGpuSettings(settings, "gpu.velocity_x", "x velocity", "Helmholtz equation", true,
+    addGpuSettings(settings, "gpu.velocity.x", "x velocity", "Helmholtz equation", true,
                    "The `EVD_Thomas (VMxNew ...` call in time_step_Q2D.f90, which uses EVD_Thomas3D_dgemm_OMP_v2_time.f90",
                    [](auto& c) -> auto& { return c.gpuVelocity.x.device; }, [](auto& c) -> auto& { return c.gpuVelocity.x.useThomasAlgorithm; });
-    addGpuSettings(settings, "gpu.velocity_y", "y velocity", "Helmholtz equation", true,
+    addGpuSettings(settings, "gpu.velocity.y", "y velocity", "Helmholtz equation", true,
                    "The `EVD_Thomas (VMyNew ...` call in time_step_Q2D.f90, which uses EVD_Thomas3D_dgemm_OMP_v2_time.f90",
                    [](auto& c) -> auto& { return c.gpuVelocity.y.device; }, [](auto& c) -> auto& { return c.gpuVelocity.y.useThomasAlgorithm; });
-    addGpuSettings(settings, "gpu.velocity_z", "z velocity", "Helmholtz equation", true,
+    addGpuSettings(settings, "gpu.velocity.z", "z velocity", "Helmholtz equation", true,
                    "The `EVD_Thomas (VMzNew ...` call in time_step_Q2D.f90, which uses EVD_Thomas3D_dgemm_OMP_v2_time.f90",
                    [](auto& c) -> auto& { return c.gpuVelocity.z.device; }, [](auto& c) -> auto& { return c.gpuVelocity.z.useThomasAlgorithm; });
     addGpuSettings(settings, "gpu.pressure", "pressure", "Poisson equation", false,
@@ -1228,37 +1190,14 @@ const std::vector<SectionInfo>& allSections() {
 }
 
 const SectionInfo* findSection(const std::string& path) {
-    for (const SectionInfo& section : allSections()) {
+    for (const SectionInfo& section : allSections())
         if (section.path == path) return &section;
-        for (const std::string& earlier : section.earlierPaths)
-            if (earlier == path) return &section;
-    }
     return nullptr;
 }
 
-std::vector<const Setting*> findSettingsEarlierWrittenAt(const std::string& path) {
-    std::vector<const Setting*> found;
-    for (const Setting& setting : allSettings())
-        if (std::find(setting.earlierPaths.begin(), setting.earlierPaths.end(), path) != setting.earlierPaths.end()) found.push_back(&setting);
-    return found;
-}
-
-bool isEarlierGroup(const std::string& path) {
-    for (const Setting& setting : allSettings())
-        for (const std::string& earlier : setting.earlierPaths)
-            if (earlier.compare(0, path.size() + 1, path + ".") == 0) return true;
-    return false;
-}
-
 const Setting* findSetting(const std::string& section, const std::string& key) {
-    const SectionInfo* known = findSection(section);
-    if (!known) return nullptr;
-    for (const Setting& setting : allSettings()) {
-        if (setting.section != known->path) continue;
-        if (setting.name == key) return &setting;
-        for (const std::string& earlier : setting.earlierNames)
-            if (earlier == key) return &setting;
-    }
+    for (const Setting& setting : allSettings())
+        if (setting.section == section && setting.name == key) return &setting;
     return nullptr;
 }
 

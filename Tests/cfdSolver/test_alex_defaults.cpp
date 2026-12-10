@@ -192,15 +192,11 @@ std::vector<Row> theOriginalsBehaviour() {
          main + ":76 `DGr = DGr / Hartmann` is a comment", {}, {}},
 
         {"numerics.time_step_size", Kind::ReadFromConvDat, convDat("Htime"), main + ":55 reads Htime from Conv.dat", {"Htime"}, {}},
-        {"numerics.delta_t", Kind::MustBeGiven, convDat("Time"), main + ":55 reads Time from Conv.dat", {"Time"}, {}},
+        {"numerics.total_time", Kind::MustBeGiven, convDat("Time"), main + ":55 reads Time from Conv.dat", {"Time"}, {}},
         {"numerics.stop_early_when_largest_residual_is_below", Kind::ReadFromConvDat, convDat("EpsCnv"),
          main + ":53 reads EpsCnv from Conv.dat; " + time + ":109 stops once the largest residual is below it", {"EpsCnv"}, {}},
         {"numerics.include_pressure_correction_residual_in_stop_test", Kind::DecidedBySource, constant(false),
          time + ":107 tests max(RNSx, RNSy, RNSz, RTmpr); the variant with RDP is a comment", {}, {}},
-        {"numerics.maximum_number_of_time_steps", Kind::ReadFromConvDat, convDatWholeNumber("ItMax"),
-         main + ":54 reads ItMax from Conv.dat", {"ItMax"}, {}},
-        {"numerics.stop_run_when_maximum_number_of_time_steps_is_reached", Kind::DecidedBySource, constant(false),
-         main + ":54 reads ItMax and lines 67 and 72 print it; " + time + ":109 and :111 are the only two ways out of the time loop and neither looks at it", {}, {}},
         {"numerics.print_every_n_steps", Kind::ReadFromConvDat, convDatWholeNumber("Iprint"),
          main + ":56 reads Iprint from Conv.dat; " + time + ":93 to :103 print every Iprint steps", {"Iprint"}, {}},
         {"numerics.floating_point_precision", Kind::NothingLikeItThere, constant("double"),
@@ -300,12 +296,12 @@ std::vector<Row> theOriginalsBehaviour() {
 
         {"gpu.temperature.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
         {"gpu.temperature.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":46 `Call EVD_Thomas (TmpNew`", {}, {}},
-        {"gpu.velocity_x.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
-        {"gpu.velocity_x.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":106 `Call EVD_Thomas (VMxNew`", {}, {}},
-        {"gpu.velocity_y.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
-        {"gpu.velocity_y.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":115 `Call EVD_Thomas (VMyNew`", {}, {}},
-        {"gpu.velocity_z.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
-        {"gpu.velocity_z.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":124 `Call EVD_Thomas (VMzNew`", {}, {}},
+        {"gpu.velocity.x.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
+        {"gpu.velocity.x.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":106 `Call EVD_Thomas (VMxNew`", {}, {}},
+        {"gpu.velocity.y.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
+        {"gpu.velocity.y.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":115 `Call EVD_Thomas (VMyNew`", {}, {}},
+        {"gpu.velocity.z.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
+        {"gpu.velocity.z.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":124 `Call EVD_Thomas (VMzNew`", {}, {}},
         {"program.what_to_do_with_this_file", Kind::NothingLikeItThere, constant("run"), "the original did one thing, which was to run the simulation", {}, {}},
         {"gpu.how_gpus_share_fields", Kind::NothingLikeItThere, constant("automatic"), "the original ran on the CPU", {}, {}},
         {"gpu.pressure.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
@@ -398,7 +394,8 @@ TEST(AlexDefaultsTest, TheConvDatTheOriginalShipsIsReadAsItsSourceReadsIt) {
 
 /**
  * Every setting is placed in one of the original's three ways of deciding things, exactly once, and every variable that Conv.dat
- * gives has a setting except the number of CPUs, which has no meaning on a GPU.
+ * gives has a setting except the ones that nothing in the original uses (ItMax among them: the original has no limit on steps) and
+ * the number of CPUs, which has no meaning on a GPU.
  */
 TEST(AlexDefaultsTest, EverySettingIsPlacedExactlyOnceAndEveryConvDatVariableHasASetting) {
     std::set<std::string> placed;
@@ -409,7 +406,7 @@ TEST(AlexDefaultsTest, EverySettingIsPlacedExactlyOnceAndEveryConvDatVariableHas
     }
     for (const Setting& setting : config_schema::allSettings()) EXPECT_TRUE(placed.count(setting.path())) << setting.path() << " is not in the table of what the original does";
 
-    std::set<std::string> covered{"Ncpus", "Eps", "Bi", "Iexcl"}; // The original reads these and nothing uses them, so this program has no setting for them.
+    std::set<std::string> covered{"Ncpus", "Eps", "Bi", "Iexcl", "ItMax"}; // The original reads these and nothing uses them, so this program has no setting for them.
     for (const Row& row : theOriginalsBehaviour())
         for (const std::string& variable : row.convDatVariables) covered.insert(variable);
     EXPECT_EQ(covered, ConvDat(kOriginalConvDat).names()) << "a variable that Conv.dat gives has no setting, or the table names one it does not give";
@@ -448,9 +445,6 @@ TEST(AlexDefaultsTest, ASettingThatTheOriginalHasNothingLikeSaysSoInItsDocumenta
         ASSERT_NE(setting, nullptr) << row.path;
         EXPECT_EQ(setting->fortranOrigin.rfind("None", 0), 0u) << row.path << " is documented as replacing: " << setting->fortranOrigin;
     }
-    const Setting* stepLimit = settingAt("numerics.stop_run_when_maximum_number_of_time_steps_is_reached");
-    ASSERT_NE(stepLimit, nullptr);
-    EXPECT_EQ(stepLimit->fortranOrigin.rfind("None", 0), 0u) << "the original has no step limit, so the switch for one is new";
 }
 
 /**

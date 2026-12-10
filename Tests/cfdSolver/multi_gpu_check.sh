@@ -162,11 +162,14 @@ make_config() {
         /^[ \t]*"what_to_do_with_this_file"[ \t]*:/ { sub(/: *"[a-z_]+"/, ": \"" what "\"") }
         /^\{[ \t]*$/ && !has_what && !opened { print; print "  \"program\": { \"what_to_do_with_this_file\": \"" what "\" },"; opened = 1; next }
         /^[ \t]*"gpu"[ \t]*:/ { in_gpu = 1 }
-        in_gpu && /^[ \t]*"(temperature|velocity_x|velocity_y|velocity_z|pressure|electric_potential)"[ \t]*:[ \t]*\{/ {
-            match($0, /"[a-z_]+"/); field = substr($0, RSTART + 1, RLENGTH - 2)
+        in_gpu && /^[ \t]*"(temperature|velocity|pressure|electric_potential)"[ \t]*:[ \t]*\{/ {
+            match($0, /"[a-z_]+"/); group = substr($0, RSTART + 1, RLENGTH - 2); field = group
+        }
+        in_gpu && group == "velocity" && /^[ \t]*"[xyz]"[ \t]*:[ \t]*\{/ {
+            match($0, /"[xyz]"/); field = "velocity." substr($0, RSTART + 1, 1)
         }
         in_gpu && /^[ \t]*"gpu_index_that_holds_and_solves_this_field"[ \t]*:/ {
-            on_gpu_1 = placement == "split" && (field == "temperature" || field == "velocity_y" || field == "pressure")
+            on_gpu_1 = placement == "split" && (field == "temperature" || field == "velocity.y" || field == "pressure")
             sub(/: *[0-9]+/, ": " (on_gpu_1 ? 1 : 0))
         }
         { print }' "$BASE_CONFIG" > "$1"

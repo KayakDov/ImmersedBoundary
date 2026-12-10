@@ -140,14 +140,14 @@ void expectSameResiduals(const Residuals<double>& first, const Residuals<double>
 std::string fileStoppingBelow(const std::string& stopBelow) {
     const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
     return R"({
-  "grid": { "grid_length_x": 6, "grid_length_y": 6, "grid_length_z": 6 },
+  "grid_length": { "x": 6, "y": 6, "z": 6 },
   "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0,
                "prandtl": 0.054, "hartmann": 10.0 },
-  "numerics": { "delta_t": 5.5e-4, "stop_early_when_largest_residual_is_below": )" + stopBelow + R"(, "print_every_n_steps": 2 },
-  "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 + R"(, "velocity_z": )" + onDevice0 +
-           R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
+  "numerics": { "total_time": 5.5e-4, "stop_early_when_largest_residual_is_below": )" + stopBelow + R"(, "print_every_n_steps": 2 },
+  "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity": { "x": )" + onDevice0 + R"(, "y": )" + onDevice0 + R"(, "z": )" + onDevice0 +
+           R"( }, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
 })";
 }
 

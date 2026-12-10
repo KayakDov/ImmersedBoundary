@@ -133,23 +133,23 @@ private:
 std::string configText(const std::string& precision, const std::string& moreSections) {
     const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
     return R"({
-  "grid": { "grid_length_x": 4, "grid_length_y": 5, "grid_length_z": 6 },
+  "grid_length": { "x": 4, "y": 5, "z": 6 },
   "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
   "mesh": { "apply_tanh_clustering_towards_walls": false },
-  "numerics": { "delta_t": 5.5e-4, "stop_early_when_largest_residual_is_below": 0, "floating_point_precision": ")" + precision + R"(" },
-  "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_x_velocity_everywhere": 0.02, "initial_y_velocity_everywhere": -0.03,
-                          "initial_z_velocity_everywhere": 0.04, "initial_pressure_everywhere": 0.0 },
-  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 + R"(, "velocity_z": )" + onDevice0 +
-           R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( })" + moreSections + R"(
+  "numerics": { "total_time": 5.5e-4, "stop_early_when_largest_residual_is_below": 0, "floating_point_precision": ")" + precision + R"(" },
+  "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_pressure_everywhere": 0.0 },
+  "initial_velocity_everywhere": { "x": 0.02, "y": -0.03, "z": 0.04 },
+  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity": { "x": )" + onDevice0 + R"(, "y": )" + onDevice0 + R"(, "z": )" + onDevice0 +
+           R"( }, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( })" + moreSections + R"(
 })";
 }
 
 /// @brief The sections that switch on everything that a step does besides the time scheme.
 const char* const kEveryOptionalPartOfAStep =
     R"(, "time_averaging": { "accumulate_time_averages_and_fourier_modes": true, "fourier_angular_frequencies": [1.17114, 3.32] },
-  "history_probe": { "x_positions_of_extra_probes": [0.3, 0.6], "y_positions_of_extra_probes": [0.3, 0.6], "z_positions_of_extra_probes": [0.3, 0.6] },
+  "history_probe_extra_positions": { "x": [0.3, 0.6], "y": [0.3, 0.6], "z": [0.3, 0.6] },
   "diagnostics": { "print_conservation_checks_to_terminal": true, "conservation_check_every_this_many_time_steps": 2 })";
 
 /**
@@ -359,8 +359,8 @@ TEST_F(MeasureSpeedTest, EveryPartOfAStepIsRehearsedWhenTheRunIsSplitOverTwoGpus
     if (deviceCount() < 2) GTEST_SKIP() << "fewer than two CUDA devices";
     const TemporaryFolder folders;
     std::string text = configText("double", kEveryOptionalPartOfAStep);
-    const std::string onDevice0 = R"("velocity_z": { "gpu_index_that_holds_and_solves_this_field": 0 })";
-    const std::string onDevice1 = R"("velocity_z": { "gpu_index_that_holds_and_solves_this_field": 1 })";
+    const std::string onDevice0 = R"("z": { "gpu_index_that_holds_and_solves_this_field": 0 })";
+    const std::string onDevice1 = R"("z": { "gpu_index_that_holds_and_solves_this_field": 1 })";
     ASSERT_NE(text.find(onDevice0), std::string::npos);
     text.replace(text.find(onDevice0), onDevice0.size(), onDevice1);
     SimulationConfig config = SimulationConfig::loadFromText(text, "the test");
@@ -409,7 +409,7 @@ void writeFile(const std::filesystem::path& path, const std::string& text) {
 TEST_F(MeasureSpeedFileTest, AFileThatIsNotAcceptedIsAConfigurationErrorAndNothingIsTimed) {
     const TemporaryFolder folders;
     const std::filesystem::path file = folders.inside("bad.json");
-    writeFile(file, sayingToMeasureTheSpeed(R"({ "grid": { "grid_length_x": 4 } })"));
+    writeFile(file, sayingToMeasureTheSpeed(R"({ "grid_length": { "x": 4 } })"));
     const CommandResult result = runFile(file.string(), folders.inside("where_the_run_would_go"));
     EXPECT_EQ(result.status, 1);
     EXPECT_EQ(result.out, "");

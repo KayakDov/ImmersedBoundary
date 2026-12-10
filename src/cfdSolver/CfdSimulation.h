@@ -52,7 +52,7 @@ public:
     void initialize();
 
     /**
-     * @brief Steps until convergence, the end time or, if the configuration enforces one, the step limit, then writes the final reports and files.
+     * @brief Steps until convergence or the end time, then writes the final reports and files.
      * @throws std::runtime_error if an output file cannot be written.
      */
     void run();
@@ -74,15 +74,12 @@ public:
     int stepsTaken() const { return iteration_; }
 
 private:
-    /// @brief Why a run ended.
-    enum class StopReason { Converged, EndTimeReached, StepLimit };
-
     std::optional<Residuals<Real>> advanceFlow(bool makeConservationCheck);
     void rehearseStep();
     std::optional<Residuals<Real>> step(RunLog& log, const FieldFiles<Real>& files, double endTime);
-    std::optional<StopReason> stopReason(const std::optional<Residuals<Real>>& residuals, double endTime) const;
+    bool runIsOver(const std::optional<Residuals<Real>>& residuals, double endTime) const;
     bool converged(const Residuals<Real>& residuals) const;
-    void finishRun(const RunLog& log, const FieldFiles<Real>& files, StopReason reason);
+    void finishRun(const RunLog& log, const FieldFiles<Real>& files);
     void startFresh();
     void noteInitialFieldsFile(const initial_fields_file::Contents<Real>& file);
     void recordSerie(RunLog& log);

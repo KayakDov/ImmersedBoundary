@@ -4,8 +4,8 @@
  * @brief The table of every setting the JSON file can hold.
  *
  * Alex edits the JSON file and never the C++, so the file is the program's whole user interface. This
- * table is its single source of truth. Each entry carries a setting's long name, the names earlier
- * files gave it, the Fortran variable it replaces, its range, and its documentation. The loader,
+ * table is its single source of truth. Each entry carries a setting's long name, the Fortran
+ * variable it replaces, its range, and its documentation. The loader,
  * the error messages, `--explain`, `--list-settings`, the generated reference manual and the
  * annotated example file all read this table, so none of them can drift from the others or from the
  * defaults in SimulationConfig.
@@ -34,9 +34,8 @@ enum class ExampleFor { OneGpu, TwoGpus };
 
 /// @brief One legal value of a setting that picks from a list.
 struct ChoiceOption {
-    std::string name;                        ///< The value as the documentation writes it.
-    std::vector<std::string> otherSpellings; ///< Spellings earlier files used; still accepted.
-    std::string meaning;                     ///< What choosing it does.
+    std::string name;    ///< The value as the documentation writes it.
+    std::string meaning; ///< What choosing it does.
 };
 
 /// @brief The values a number may take.
@@ -55,10 +54,8 @@ struct Range {
 
 /// @brief One setting of the JSON file.
 struct Setting {
-    std::string section;                   ///< Dotted path of the section that holds it, such as "gpu.velocity_y".
+    std::string section;                   ///< Dotted path of the section that holds it, such as "gpu.velocity.y".
     std::string name;                      ///< Its long name.
-    std::vector<std::string> earlierNames; ///< Names earlier files gave it in the same section; still accepted.
-    std::vector<std::string> earlierPaths; ///< Full dotted paths earlier files gave it, such as "grid.Nx"; still accepted.
     ValueKind kind = ValueKind::Text;      ///< The JSON type it holds.
     bool isRequired = false;               ///< Whether a file must give it.
     bool mayBeNull = false;                ///< Whether `null` means "not set".
@@ -95,10 +92,9 @@ struct Setting {
 
 /// @brief One section of the JSON file: a named group of settings, possibly holding subsections.
 struct SectionInfo {
-    std::string path;                       ///< Dotted path, such as "gpu.velocity_y".
-    std::vector<std::string> earlierPaths;  ///< Paths earlier files used; still accepted.
-    std::string title;                      ///< Heading.
-    std::string description;                ///< What the section is for.
+    std::string path;        ///< Dotted path, such as "gpu.velocity.y".
+    std::string title;       ///< Heading.
+    std::string description; ///< What the section is for.
 };
 
 /// @return Every setting, in the order the documentation presents them.
@@ -107,16 +103,10 @@ const std::vector<Setting>& allSettings();
 /// @return Every section, parents before their subsections, in the order the documentation presents them.
 const std::vector<SectionInfo>& allSections();
 
-/// @return The settings that an earlier file wrote at this full dotted path, such as "grid.grid_length_x"; empty if none.
-std::vector<const Setting*> findSettingsEarlierWrittenAt(const std::string& path);
-
-/// @return Whether `path` is a group that earlier files used, such as "grid", holding settings that now live elsewhere.
-bool isEarlierGroup(const std::string& path);
-
-/// @return The section with this dotted path or one of its earlier paths, or nullptr.
+/// @return The section with this dotted path, or nullptr.
 const SectionInfo* findSection(const std::string& path);
 
-/// @return The setting that `key` names in `section` (either may be an earlier name), or nullptr.
+/// @return The setting that `key` names in the section with the dotted path `section`, or nullptr.
 const Setting* findSetting(const std::string& section, const std::string& key);
 
 /**
@@ -162,7 +152,7 @@ std::string renderSettingHelp(const Setting& setting);
 /// @return Every setting by section with its summary, for `--list-settings`.
 std::string renderSettingList();
 
-/// @return Every setting whose name, earlier name, Fortran variable or summary contains `word`, in full.
+/// @return Every setting whose name, Fortran variable or summary contains `word`, in full.
 std::string renderSearch(const std::string& word);
 
 /**

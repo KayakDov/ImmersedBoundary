@@ -123,12 +123,12 @@ void CfdSimulation<Real>::run() {
     const double endTime = elapsedTime_ + config_.runDuration;
     stepNumberAtStart_ = std::llround(elapsedTime_ / config_.timeStep);
     const auto started = std::chrono::steady_clock::now();
-    std::optional<StopReason> reason;
-    while (!reason) reason = stopReason(step(log, files, endTime), endTime);
+    bool over = false;
+    while (!over) over = runIsOver(step(log, files, endTime), endTime);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     log.console(" Time integration lasted %.3f   seconds\n", seconds);
     if (config_.writeCpuTime) log.appendCpuSeconds(seconds);
-    finishRun(log, files, *reason);
+    finishRun(log, files);
 }
 
 /// Says in Conv.out that the run is in single precision, since nothing else in it shows that, and warns of a stop threshold that 32-bit numbers cannot be expected to reach.
@@ -195,13 +195,10 @@ resource_estimate::SpeedMeasurement CfdSimulation<Real>::timeSteps(const resourc
     return measurement;
 }
 
-/// The original's order: convergence first, then the end time. Its ItMax stops nothing; the step limit is this program's own, off unless the configuration turns it on. A step that measured no residuals cannot have converged.
+/// Whether the run ends after the step that has just been taken: when the residuals are small or the end time is reached, as in the original, whose ItMax stops nothing. A step that measured no residuals cannot have converged.
 template<typename Real>
-std::optional<typename CfdSimulation<Real>::StopReason> CfdSimulation<Real>::stopReason(const std::optional<Residuals<Real>>& residuals, double endTime) const {
-    if (residuals && converged(*residuals)) return StopReason::Converged;
-    if (!(elapsedTime_ < endTime)) return StopReason::EndTimeReached;
-    if (config_.enforceMaxIterations && iteration_ >= config_.maxIterations) return StopReason::StepLimit;
-    return std::nullopt;
+bool CfdSimulation<Real>::runIsOver(const std::optional<Residuals<Real>>& residuals, double endTime) const {
+    return (residuals && converged(*residuals)) || !(elapsedTime_ < endTime);
 }
 
 /// Whether the largest residual is below the threshold. A NaN is below nothing, so a broken run never counts as converged.
@@ -213,9 +210,7 @@ bool CfdSimulation<Real>::converged(const Residuals<Real>& residuals) const {
 
 /// The checkpoint is the instantaneous final state, written before the averages replace the flow; the average along y then describes the averaged flow.
 template<typename Real>
-void CfdSimulation<Real>::finishRun(const RunLog& log, const FieldFiles<Real>& files, StopReason reason) {
-    if (reason == StopReason::StepLimit)
-        log.report("\n  Stopped after %d steps, the limit set by maximum_number_of_time_steps, before the end time or a steady state.\n", iteration_);
+void CfdSimulation<Real>::finishRun(const RunLog& log, const FieldFiles<Real>& files) {
     writeCheckpoint(log);
     if (config_.writeFieldSnapshots) files.writeSnapshots(fields_);
     if (timeAverage_) timeAverage_->finalize(files);

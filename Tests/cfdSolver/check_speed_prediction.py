@@ -48,9 +48,8 @@ def write_case(base, folder, grid, steps, what, precision):
     config = json.loads(json.dumps(base))
     config["program"] = {"what_to_do_with_this_file": what}
     config["grid_length"] = {"x": grid, "y": grid, "z": grid}
-    config["numerics"]["delta_t"] = (steps + 0.5) * config["numerics"]["time_step_size"]
+    config["numerics"]["total_time"] = (steps + 0.5) * config["numerics"]["time_step_size"]
     config["numerics"]["stop_early_when_largest_residual_is_below"] = 1e-300
-    config["numerics"]["stop_run_when_maximum_number_of_time_steps_is_reached"] = False
     config["numerics"]["floating_point_precision"] = precision
     path = os.path.join(folder, "case_%d_%d_%s.json" % (grid, steps, what))
     with open(path, "w") as f:

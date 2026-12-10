@@ -33,8 +33,11 @@ make_config() {
         /^[ \t]*"what_to_do_with_this_file"[ \t]*:/ { sub(/: *"[a-z_]+"/, ": \"measure_speed\"") }
         /^\{[ \t]*$/ && !has_what && !opened { print; print "  \"program\": { \"what_to_do_with_this_file\": \"measure_speed\" },"; opened = 1; next }
         /^[ \t]*"gpu"[ \t]*:/ { in_gpu = 1 }
-        in_gpu && /^[ \t]*"(temperature|velocity_x|velocity_y|velocity_z|pressure|electric_potential)"[ \t]*:[ \t]*\{/ {
-            match($0, /"[a-z_]+"/); field = substr($0, RSTART + 1, RLENGTH - 2)
+        in_gpu && /^[ \t]*"(temperature|velocity|pressure|electric_potential)"[ \t]*:[ \t]*\{/ {
+            match($0, /"[a-z_]+"/); group = substr($0, RSTART + 1, RLENGTH - 2); field = group
+        }
+        in_gpu && group == "velocity" && /^[ \t]*"[xyz]"[ \t]*:[ \t]*\{/ {
+            match($0, /"[xyz]"/); field = "velocity." substr($0, RSTART + 1, 1)
         }
         in_gpu && /^[ \t]*"gpu_index_that_holds_and_solves_this_field"[ \t]*:/ {
             sub(/: *[0-9]+/, ": " (index(on_gpu_0, "," field ",") ? 0 : 1))
@@ -52,7 +55,7 @@ seconds_per_step() {
         BEGIN { scale["ms"] = 0.001; scale["s"] = 1; scale["min"] = 60; scale["h"] = 3600; scale["days"] = 86400; printf "%.4g\n", value * scale[unit] }'
 }
 
-THOMAS=(temperature velocity_x velocity_y velocity_z)
+THOMAS=(temperature velocity.x velocity.y velocity.z)
 RESULTS="$WORK/results.txt"
 : > "$RESULTS"
 echo "Timing the twelve placements on a $GRID^3 grid, double precision (about a minute each)..." >&2
@@ -69,7 +72,7 @@ for pressure_side in 0 1; do
 done
 {
     echo "== gpu placements on a $GRID^3 grid, double precision, seconds per step, fastest first ($(hostname), $(date '+%Y-%m-%d %H:%M'))"
-    echo "   the fields not named hold GPU 1; the default placement is GPU 0: velocity_x,velocity_z,electric_potential"
+    echo "   the fields not named hold GPU 1; the default placement is GPU 0: velocity.x,velocity.z,electric_potential"
     nvidia-smi --query-gpu=index,name --format=csv,noheader | sed 's/^/   GPU /'
     sort -g "$RESULTS"
 } | tee "$LOG"

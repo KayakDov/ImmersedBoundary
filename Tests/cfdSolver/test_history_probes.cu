@@ -44,8 +44,8 @@ namespace {
 
 constexpr std::array<int, 3> kIntervals = {4, 5, 6}; ///< Intervals along x, y and z of the tests' grid, all different so that the three axes cannot be mixed up.
 
-constexpr double kSixSteps = 5.5e-4; ///< numerics.delta_t of a run of six steps: at the default step of 1e-4 the sixth is the first whose clock is not below it.
-constexpr double kTwoSteps = 1.5e-4; ///< numerics.delta_t of a run of two steps.
+constexpr double kSixSteps = 5.5e-4; ///< numerics.total_time of a run of six steps: at the default step of 1e-4 the sixth is the first whose clock is not below it.
+constexpr double kTwoSteps = 1.5e-4; ///< numerics.total_time of a run of two steps.
 
 constexpr double kSameNumber = 1e-13; ///< How closely a number printed with 15 significant digits agrees with the number it was printed from.
 constexpr double kSameRun = 1e-10;    ///< How closely two runs that go through the same arithmetic must agree.
@@ -99,9 +99,9 @@ struct RunSettings {
     std::string precision;      ///< `single` or `double`.
     double aspectRatio;         ///< physics.aspect_ratio.
     double widthRatio;          ///< physics.width_ratio.
-    std::string historyProbe;   ///< The entries of the history_probe section, each beginning with a comma, or nothing to leave the section out.
+    std::string historyProbe;   ///< Whole sections of the history probe settings, each beginning with a comma, or nothing to give none.
     std::string outputEntries;  ///< Further entries of the output section, each beginning with a comma, or nothing.
-    double simulatedTime;       ///< numerics.delta_t, the time the run adds to its clock.
+    double simulatedTime;       ///< numerics.total_time, the time the run adds to its clock.
     int gpuOfVelocityZ;         ///< The GPU that holds the z velocity; every other field is on GPU 0.
 };
 
@@ -119,13 +119,12 @@ std::string listText(const std::vector<double>& values) {
     return text + "]";
 }
 
-/// @return The entries of the history_probe section that give the three lists, each beginning with a comma.
+/// @return The section history_probe_extra_positions that gives the three lists, beginning with a comma.
 std::string extraProbes(const ProbeLists& lists) {
-    return ", \"x_positions_of_extra_probes\": " + listText(lists.x) + ", \"y_positions_of_extra_probes\": " + listText(lists.y) +
-           ", \"z_positions_of_extra_probes\": " + listText(lists.z);
+    return ", \"history_probe_extra_positions\": { \"x\": " + listText(lists.x) + ", \"y\": " + listText(lists.y) + ", \"z\": " + listText(lists.z) + " }";
 }
 
-/// @return The settings of a run in double precision on a cavity of unit sides, with no history_probe entry.
+/// @return The settings of a run in double precision on a cavity of unit sides, with no history probe setting.
 RunSettings unitCavity(double simulatedTime) { return {"double", 1.0, 1.0, "", "", simulatedTime, 0}; }
 
 /// @return The settings of a run on a cavity of unit sides that gives `lists` and nothing else about the probes.
@@ -139,22 +138,21 @@ RunSettings withExtraProbes(const ProbeLists& lists, double simulatedTime) {
 std::string configText(const RunSettings& settings) {
     const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
     const std::string velocityZDevice = R"({ "gpu_index_that_holds_and_solves_this_field": )" + std::to_string(settings.gpuOfVelocityZ) + " }";
-    const std::string probeSection = settings.historyProbe.empty() ? "" : ",\n  \"history_probe\": { " + settings.historyProbe.substr(1) + " }";
     return R"({
-  "grid": { "grid_length_x": )" + std::to_string(kIntervals[0]) + R"(, "grid_length_y": )" + std::to_string(kIntervals[1]) +
-           R"(, "grid_length_z": )" + std::to_string(kIntervals[2]) + R"( },
+  "grid_length": { "x": )" + std::to_string(kIntervals[0]) + R"(, "y": )" + std::to_string(kIntervals[1]) +
+           R"(, "z": )" + std::to_string(kIntervals[2]) + R"( },
   "physics": { "aspect_ratio": )" + exactText(settings.aspectRatio) + R"(, "width_ratio": )" + exactText(settings.widthRatio) +
            R"(, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
   "mesh": { "apply_tanh_clustering_towards_walls": false },
-  "numerics": { "delta_t": )" + exactText(settings.simulatedTime) + R"(, "stop_early_when_largest_residual_is_below": 0, "floating_point_precision": ")" +
+  "numerics": { "total_time": )" + exactText(settings.simulatedTime) + R"(, "stop_early_when_largest_residual_is_below": 0, "floating_point_precision": ")" +
            settings.precision + R"(" },
-  "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_x_velocity_everywhere": 0.02, "initial_y_velocity_everywhere": -0.03,
-                          "initial_z_velocity_everywhere": 0.04, "initial_pressure_everywhere": 0.0 },
-  "output": { "write_tecplot_field_snapshots_at_end_of_run": false)" + settings.outputEntries + R"( })" + probeSection + R"(,
-  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 + R"(, "velocity_z": )" + velocityZDevice +
-           R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
+  "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_pressure_everywhere": 0.0 },
+  "initial_velocity_everywhere": { "x": 0.02, "y": -0.03, "z": 0.04 },
+  "output": { "write_tecplot_field_snapshots_at_end_of_run": false)" + settings.outputEntries + R"( })" + settings.historyProbe + R"(,
+  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity": { "x": )" + onDevice0 + R"(, "y": )" + onDevice0 + R"(, "z": )" + velocityZDevice +
+           R"( }, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
 })";
 }
 
@@ -455,13 +453,13 @@ TEST(HistoryProbesSettingTest, ExtraProbesAreRefusedWhileHistoryDatIsNotWritten)
 /// A list must hold numbers, and a number alone is not a list; the messages are the ones every list setting gives.
 TEST(HistoryProbesSettingTest, AListThatIsNotAListOfNumbersIsRefusedByNamingTheSetting) {
     RunSettings text = unitCavity(kSixSteps);
-    text.historyProbe = R"(, "x_positions_of_extra_probes": [0.2, "middle"])";
+    text.historyProbe = R"(, "history_probe_extra_positions": { "x": [0.2, "middle"] })";
     const std::string notNumbers = problemsOf(text);
-    EXPECT_TRUE(contains(notNumbers, "(now named history_probe_extra_positions.x) must hold only numbers, but entry 2 is")) << notNumbers;
+    EXPECT_TRUE(contains(notNumbers, "history_probe_extra_positions.x must hold only numbers, but entry 2 is")) << notNumbers;
     RunSettings alone = unitCavity(kSixSteps);
-    alone.historyProbe = R"(, "z_positions_of_extra_probes": 0.3)";
+    alone.historyProbe = R"(, "history_probe_extra_positions": { "z": 0.3 })";
     const std::string notAList = problemsOf(alone);
-    EXPECT_TRUE(contains(notAList, "(now named history_probe_extra_positions.z) must be a list of numbers")) << notAList;
+    EXPECT_TRUE(contains(notAList, "history_probe_extra_positions.z must be a list of numbers")) << notAList;
 }
 
 /// Every problem of the lists is reported together, as every problem of a file is.
@@ -601,7 +599,7 @@ TEST(HistoryProbesRunTest, TheProbeOfHistoryDatInTheTopCellReadsTheHighestFaceAn
     if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
     const TemporaryFolder folders;
     RunSettings settings = unitCavity(kSixSteps);
-    settings.historyProbe = R"(, "z_position_of_probe": 1.0)";
+    settings.historyProbe = R"(, "history_probe_position": { "z": 1.0 })";
     const FinishedRun run = runOf(folders, "run", settings);
     expectFileToHoldTheCell<double>(run, "History.dat", XYZ<int>(1, 3, 7), kSameNumber);
 }

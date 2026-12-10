@@ -68,10 +68,9 @@ struct FileUse {
 struct Estimate {
     XYZ<int> intervals = XYZ<int>(0, 0, 0); ///< The grid intervals (Nx, Ny, Nz).
     Precision precision = Precision::Double; ///< The number type of the run.
-    double runDuration = 0;              ///< Simulated time the run adds, numerics.delta_t.
+    double runDuration = 0;              ///< Simulated time the run adds, numerics.total_time.
     double timeStep = 0;                 ///< numerics.time_step_size.
     long long steps = 0;                 ///< The most time steps the run takes, counted as the run counts them from a clock at zero.
-    bool stopsAtStepLimit = false;       ///< Whether the number of steps is the limit that numerics.maximum_number_of_time_steps sets.
     FieldSharing sharing = FieldSharing::Automatic; ///< gpu.how_gpus_share_fields.
     std::vector<GpuUse> gpus;            ///< Every GPU that holds a field, by index.
     uint64_t hostBytes = 0;              ///< The most computer memory the run holds at one moment, which is when a checkpoint is written.

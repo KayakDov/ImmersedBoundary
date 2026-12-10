@@ -63,8 +63,7 @@ std::string renderSpeed(const SpeedMeasurement& measurement, const Estimate& est
     std::ostringstream run;
     run << "The run: at most " << estimate.steps << " steps, so about " << humanDuration(stepping) << " of stepping and " << humanDuration(measurement.setupSeconds)
         << " of setting up, " << humanDuration(stepping + measurement.setupSeconds) << " in all.";
-    if (estimate.stopsAtStepLimit) run << " That is the limit that numerics.maximum_number_of_time_steps sets; the run may end sooner if every residual falls below numerics.stop_early_when_largest_residual_is_below.";
-    else run << " It takes fewer steps if every residual falls below numerics.stop_early_when_largest_residual_is_below first.";
+    run << " It takes fewer steps if every residual falls below numerics.stop_early_when_largest_residual_is_below first.";
 
     const std::string indent = "  ";
     std::ostringstream out;

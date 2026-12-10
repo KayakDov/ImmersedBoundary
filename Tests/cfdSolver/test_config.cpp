@@ -13,6 +13,8 @@
 #include <fstream>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -31,36 +33,43 @@ private:
     std::string path_;
 };
 
+/// @return The JSON of a section that gives both walls of each axis one kind: `x` for the two walls along x, `y` for those along y and `z` for those along z.
+std::string wallsJson(const std::string& x, const std::string& y, const std::string& z) {
+    const std::vector<std::pair<std::string, std::string>> kinds = {{"x", x}, {"y", y}, {"z", z}};
+    std::string json;
+    for (const auto& [axis, kind] : kinds)
+        for (const char* wall : {"1", "2"}) json += (json.empty() ? "{" : ",") + std::string("\"") + axis + wall + "\":\"" + kind + "\"";
+    return json + "}";
+}
+
 constexpr const char* kRealSettingsJson = R"({
-  "grid": { "Nx": 100, "Ny": 100, "Nz": 100 },
+  "grid_length": { "x": 100, "y": 100, "z": 100 },
   "physics": {
     "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1.85185185e7,
     "prandtl": 0.054, "hartmann": 1000.0
   },
   "numerics": {
-    "eps_convergence": 0.000001, "max_iterations": 9000,
-    "time_step": 0.0001, "run_duration": 0.1, "print_every": 1000
+    "stop_early_when_largest_residual_is_below": 0.000001,
+    "time_step_size": 0.0001, "total_time": 0.1, "print_every_n_steps": 1000
   },
-  "diagnostics": { "run_conservation_checks": false },
-  "temperature": {
-    "stationary": false,
-    "boundary_x": "dirichlet", "boundary_y": "neumann", "boundary_z": "neumann"
-  },
-  "potential": {
-    "boundary_x": "neumann", "boundary_y": "neumann", "boundary_z": "neumann"
-  },
-  "time_averaging": { "enabled": false, "fourier_frequencies": [1.17114, 3.32] },
+  "diagnostics": { "print_conservation_checks_to_terminal": false },
+  "temperature": { "solve_as_stationary_without_time_derivative": false },
+  "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "time_averaging": { "accumulate_time_averages_and_fourier_modes": false, "fourier_angular_frequencies": [1.17114, 3.32] },
   "gpu": {
-    "temperature": { "device": 0, "use_thomas_algorithm": true },
-    "vx":          { "device": 0, "use_thomas_algorithm": true },
-    "vy":          { "device": 1, "use_thomas_algorithm": true },
-    "vz":          { "device": 1, "use_thomas_algorithm": true },
-    "pressure":    { "device": 0, "use_thomas_algorithm": false },
-    "potential":   { "device": 1, "use_thomas_algorithm": false }
+    "temperature": { "gpu_index_that_holds_and_solves_this_field": 0, "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true },
+    "velocity": {
+      "x": { "gpu_index_that_holds_and_solves_this_field": 0, "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true },
+      "y": { "gpu_index_that_holds_and_solves_this_field": 1, "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true },
+      "z": { "gpu_index_that_holds_and_solves_this_field": 1, "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true }
+    },
+    "pressure": { "gpu_index_that_holds_and_solves_this_field": 0, "use_thomas_algorithm_instead_of_eigendecomposition_along_y": false },
+    "electric_potential": { "gpu_index_that_holds_and_solves_this_field": 1, "use_thomas_algorithm_instead_of_eigendecomposition_along_y": false }
   },
-  "mesh": { "stretching_factor": 10.0 },
-  "restart": { "read_from_file": null, "write_checkpoint_every": 1000 },
-  "output": { "write_serie_and_history": true }
+  "mesh": { "tanh_clustering_strength_for_all_axes": 10.0 },
+  "restart": { "resume_from_this_restart_file": null, "write_checkpoint_every_this_many_time_steps": 1000 },
+  "output": { "write_serie_dat_and_history_dat": true }
 })";
 
 } // namespace
@@ -78,7 +87,6 @@ TEST(SimulationConfigTest, RoundTripsRealSettings) {
     EXPECT_EQ(cfg.prandtl, 0.054);
     EXPECT_EQ(cfg.hartmann, 1000.0);
     EXPECT_EQ(cfg.epsConvergence, 0.000001);
-    EXPECT_EQ(cfg.maxIterations, 9000);
     EXPECT_EQ(cfg.timeStep, 0.0001);
     EXPECT_EQ(cfg.runDuration, 0.1);
     EXPECT_EQ(cfg.printEvery, 1000);
@@ -120,9 +128,9 @@ TEST(SimulationConfigTest, RoundTripsRealSettings) {
 TEST(SimulationConfigTest, MissingRequiredSectionThrowsClearError) {
     TempJsonFile file("test_missing_grid.json",
         R"({"physics":{"aspect_ratio":1,"width_ratio":1,"grashof":1,"prandtl":0.05,"hartmann":1000},)"
-        R"("temperature":{"boundary_x":"dirichlet","boundary_y":"dirichlet","boundary_z":"dirichlet"},)"
-        R"("potential":{"boundary_x":"neumann","boundary_y":"neumann","boundary_z":"neumann"},)"
-        R"("numerics":{"run_duration":0.1}})");
+        R"("temperature_boundary":)" + wallsJson("dirichlet", "dirichlet", "dirichlet") + "," +
+        R"("electric_potential_boundary":)" + wallsJson("neumann", "neumann", "neumann") + "," +
+        R"("numerics":{"total_time":0.1}})");
 
     try {
         SimulationConfig::loadFromFile(file.path());
@@ -134,11 +142,11 @@ TEST(SimulationConfigTest, MissingRequiredSectionThrowsClearError) {
 
 TEST(SimulationConfigTest, BadBoundaryKindThrowsClearError) {
     TempJsonFile file("test_bad_bc.json",
-        R"({"grid":{"Nx":10,"Ny":10,"Nz":10},)"
+        R"({"grid_length":{"x":10,"y":10,"z":10},)"
         R"("physics":{"aspect_ratio":1,"width_ratio":1,"grashof":1,"prandtl":0.05,"hartmann":1000},)"
-        R"("numerics":{"run_duration":0.1},)"
-        R"("temperature":{"boundary_x":"neuman","boundary_y":"dirichlet","boundary_z":"dirichlet"},)"
-        R"("potential":{"boundary_x":"neumann","boundary_y":"neumann","boundary_z":"neumann"}})");
+        R"("numerics":{"total_time":0.1},)"
+        R"("temperature_boundary":)" + wallsJson("neuman", "dirichlet", "dirichlet") + "," +
+        R"("electric_potential_boundary":)" + wallsJson("neumann", "neumann", "neumann") + "}");
 
     try {
         SimulationConfig::loadFromFile(file.path());
@@ -151,11 +159,11 @@ TEST(SimulationConfigTest, BadBoundaryKindThrowsClearError) {
 
 TEST(SimulationConfigTest, DefaultsApplyForMinimalConfig) {
     TempJsonFile file("test_minimal.json",
-        R"({"grid":{"Nx":20,"Ny":20,"Nz":20},)"
+        R"({"grid_length":{"x":20,"y":20,"z":20},)"
         R"("physics":{"aspect_ratio":1,"width_ratio":1,"grashof":1e7,"prandtl":0.054,"hartmann":1000},)"
-        R"("numerics":{"run_duration":0.05},)"
-        R"("temperature":{"boundary_x":"dirichlet","boundary_y":"dirichlet","boundary_z":"dirichlet"},)"
-        R"("potential":{"boundary_x":"neumann","boundary_y":"neumann","boundary_z":"neumann"}})");
+        R"("numerics":{"total_time":0.05},)"
+        R"("temperature_boundary":)" + wallsJson("dirichlet", "dirichlet", "dirichlet") + "," +
+        R"("electric_potential_boundary":)" + wallsJson("neumann", "neumann", "neumann") + "}");
 
     SimulationConfig minimal = SimulationConfig::loadFromFile(file.path());
 

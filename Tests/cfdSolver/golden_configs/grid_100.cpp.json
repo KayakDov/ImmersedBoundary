@@ -1,8 +1,8 @@
 {
-  "grid": {
-    "Nx": 100,
-    "Ny": 100,
-    "Nz": 100
+  "grid_length": {
+    "x": 100,
+    "y": 100,
+    "z": 100
   },
   "physics": {
     "aspect_ratio": 1.0,
@@ -12,67 +12,76 @@
     "hartmann": 1000.0
   },
   "numerics": {
-    "eps_convergence": 1e-06,
-    "max_iterations": 9000,
-    "time_step": 0.0001,
-    "run_duration": 0.1,
-    "print_every": 1000
-  },
-  "diagnostics": {
-    "run_conservation_checks": false
+    "time_step_size": 0.0001,
+    "total_time": 0.1,
+    "stop_early_when_largest_residual_is_below": 1e-06,
+    "print_every_n_steps": 1000
   },
   "temperature": {
-    "stationary": false,
-    "boundary_x": "dirichlet",
-    "boundary_y": "neumann",
-    "boundary_z": "neumann"
+    "solve_as_stationary_without_time_derivative": false
   },
-  "potential": {
-    "boundary_x": "dirichlet",
-    "boundary_y": "neumann",
-    "boundary_z": "neumann"
+  "temperature_boundary": {
+    "x1": "dirichlet",
+    "x2": "dirichlet",
+    "y1": "neumann",
+    "y2": "neumann",
+    "z1": "neumann",
+    "z2": "neumann"
+  },
+  "electric_potential_boundary": {
+    "x1": "dirichlet",
+    "x2": "dirichlet",
+    "y1": "neumann",
+    "y2": "neumann",
+    "z1": "neumann",
+    "z2": "neumann"
+  },
+  "mesh": {
+    "tanh_clustering_strength_for_all_axes": 10.0
   },
   "time_averaging": {
-    "enabled": false,
-    "fourier_frequencies": [
+    "accumulate_time_averages_and_fourier_modes": false,
+    "fourier_angular_frequencies": [
       1.17114,
       3.32
     ]
   },
-  "gpu": {
-    "temperature": {
-      "device": 0,
-      "use_thomas_algorithm": true
-    },
-    "vx": {
-      "device": 0,
-      "use_thomas_algorithm": true
-    },
-    "vy": {
-      "device": 0,
-      "use_thomas_algorithm": true
-    },
-    "vz": {
-      "device": 0,
-      "use_thomas_algorithm": true
-    },
-    "pressure": {
-      "device": 0,
-      "use_thomas_algorithm": false
-    },
-    "potential": {
-      "device": 0,
-      "use_thomas_algorithm": false
-    }
-  },
-  "mesh": {
-    "stretching_factor": 10.0
+  "diagnostics": {
+    "print_conservation_checks_to_terminal": false
   },
   "restart": {
-    "read_from_file": null,
-    "write_checkpoint_every": 1000
+    "resume_from_this_restart_file": null,
+    "write_checkpoint_every_this_many_time_steps": 1000
   },
   "output": {
-    "write_serie_and_history": true
+    "write_serie_dat_and_history_dat": true
+  },
+  "gpu": {
+    "temperature": {
+      "gpu_index_that_holds_and_solves_this_field": 0,
+      "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+    },
+    "velocity": {
+      "x": {
+        "gpu_index_that_holds_and_solves_this_field": 0,
+        "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+      },
+      "y": {
+        "gpu_index_that_holds_and_solves_this_field": 0,
+        "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+      },
+      "z": {
+        "gpu_index_that_holds_and_solves_this_field": 0,
+        "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+      }
+    },
+    "pressure": {
+      "gpu_index_that_holds_and_solves_this_field": 0,
+      "use_thomas_algorithm_instead_of_eigendecomposition_along_y": false
+    },
+    "electric_potential": {
+      "gpu_index_that_holds_and_solves_this_field": 0,
+      "use_thomas_algorithm_instead_of_eigendecomposition_along_y": false
+    }
   }
 }

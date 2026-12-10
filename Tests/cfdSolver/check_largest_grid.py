@@ -26,7 +26,7 @@ def write_file(base, folder, what, grid, name):
     config["numerics"]["floating_point_precision"] = os.environ.get("PRECISION", "double")
     if grid:
         config["grid_length"] = {"x": grid[0], "y": grid[1], "z": grid[2]}
-        config["numerics"]["delta_t"] = 3.5 * config["numerics"]["time_step_size"]
+        config["numerics"]["total_time"] = 3.5 * config["numerics"]["time_step_size"]
         config["numerics"]["stop_early_when_largest_residual_is_below"] = 1e-300
     path = os.path.join(folder, name)
     with open(path, "w") as f:

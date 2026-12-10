@@ -7,6 +7,7 @@
  * (plain 3-column tables, 3D Tecplot blocks, and the Conv.out/History.dat
  * iteration report) within numeric tolerance.
  */
+#include "SimulationConfig.h"
 #include "third_party/json.hpp"
 #include <algorithm>
 #include <atomic>
@@ -115,66 +116,63 @@ inline std::string fortranInt(int x) {
     return s;
 }
 
-/// @brief Maps a JSON boundary-kind string to Conv.dat's 0/1 (dirichlet/neumann) code.
-inline int boundary(const Json& j, const char* key) {
-    const auto s = j.at(key).get<std::string>();
-    if (s == "dirichlet") return 0;
-    if (s == "neumann") return 1;
-    throw std::runtime_error(std::string("Invalid boundary: ") + key + "=" + s);
+/**
+ * @param walls The kind of every wall.
+ * @param axis The axis, 0 for x, 1 for y and 2 for z.
+ * @return Conv.dat's code for the kind of both walls of the axis: 0 for dirichlet and 1 for neumann. The original has one kind per axis, so the two walls must agree.
+ */
+inline int boundary(const WallBoundaries& walls, size_t axis) {
+    if (walls.low[axis] != walls.high[axis])
+        throw std::runtime_error("Golden comparison requires the same kind on both walls of an axis, as the reference Fortran has one kind per axis");
+    return walls.low[axis] == BoundaryKind::Dirichlet ? 0 : 1;
 }
 
 /**
- * @brief Renders a scenario's JSON config as a full Conv.dat input file.
+ * @brief Renders a scenario's configuration as a full Conv.dat input file.
  *
  * Covers every Conv.dat physics/numerics/BC/averaging input. Only Ncpus
  * comes from the baseline; the supplied Fortran overrides it anyway.
+ * @param config The scenario's configuration, as the program loads it.
+ * @param baseline The Conv.dat of the Fortran project.
+ * @return The text of the Conv.dat.
  */
-inline std::string renderConvDat(const Json& j, const fs::path& baseline) {
+inline std::string renderConvDat(const SimulationConfig& config, const fs::path& baseline) {
     std::ifstream in(baseline);
     if (!in) throw std::runtime_error("Cannot open baseline " + baseline.string());
     std::vector<std::string> base;
     for (std::string s; std::getline(in, s);) base.push_back(s);
     if (base.size() < 27) throw std::runtime_error("Baseline Conv.dat needs at least 27 lines");
-    const auto n = j.value("numerics", Json::object());
-    const auto d = j.value("diagnostics", Json::object());
-    const auto ta = j.value("time_averaging", Json::object());
-    const auto restart = j.value("restart", Json::object());
-    const auto mesh = j.value("mesh", Json::object());
-    const auto output = j.value("output", Json::object());
-    if (restart.contains("read_from_file") && !restart.at("read_from_file").is_null())
-        throw std::runtime_error("Golden comparison requires fresh starts on both engines");
-    if (mesh.value("stretching_factor", 10.0) != 10.0)
-        throw std::runtime_error("Reference Fortran hardcodes mesh stretching_factor=10");
-    if (!output.value("write_serie_and_history", true))
-        throw std::runtime_error("Golden comparison requires Serie.dat and History.dat");
-    if (n.value("print_every", 1000) < 1)
-        throw std::runtime_error("print_every must be positive (negative means restart in Fortran)");
+    if (config.restartFile) throw std::runtime_error("Golden comparison requires fresh starts on both engines");
+    if (config.meshStretchingFactor != 10.0) throw std::runtime_error("Reference Fortran hardcodes a mesh tanh clustering strength of 10");
+    if (!config.writeSerieAndHistory) throw std::runtime_error("Golden comparison requires Serie.dat and History.dat");
+    if (config.printEvery < 1) throw std::runtime_error("print_every_n_steps must be positive (negative means restart in Fortran)");
 
     std::vector<std::string> lines;
     const auto real = [&](double x) { lines.push_back(fortranReal(x)); };
     const auto integer = [&](int x) { lines.push_back(fortranInt(x)); };
     /* cfdSolver has no setting for the Biot number, which nothing in the original uses, so Conv.dat gets the 0 that its shipped file has. */
-    for (const char* k : {"aspect_ratio", "width_ratio", "grashof"}) real(j.at("physics").at(k).get<double>());
+    real(config.aspectRatio);
+    real(config.widthRatio);
+    real(config.grashof);
     real(0.0);
-    for (const char* k : {"prandtl", "hartmann"}) real(j.at("physics").at(k).get<double>());
-    for (const char* k : {"Nx", "Ny", "Nz"}) integer(j.at("grid").at(k).get<int>());
-    real(n.value("eps", 1e-7));
-    real(n.value("eps_convergence", 1e-6));
-    integer(n.value("max_iterations", 9000));
-    real(n.value("time_step", 1e-4));
-    real(n.at("run_duration").get<double>());
-    integer(n.value("print_every", 1000));
-    integer(d.value("run_conservation_checks", false) ? 0 : 1);
+    real(config.prandtl);
+    real(config.hartmann);
+    for (size_t axis = 0; axis < 3; ++axis) integer(config.gridIntervals[axis]);
+    real(1e-7); /* Eps, which cfdSolver has no setting for. */
+    real(config.epsConvergence);
+    integer(9000); /* ItMax, which the original never uses and cfdSolver has no setting for, so Conv.dat gets the 9000 that its shipped file has. */
+    real(config.timeStep);
+    real(config.runDuration);
+    integer(config.printEvery);
+    integer(config.runConservationChecks ? 0 : 1);
     integer(0);
-    integer(j.at("temperature").value("stationary", false) ? 0 : 1);
-    for (const char* section : {"temperature", "potential"})
-        for (const char* k : {"boundary_x", "boundary_y", "boundary_z"})
-            integer(boundary(j.at(section), k));
+    integer(config.temperatureStationary ? 0 : 1);
+    for (const WallBoundaries* walls : {&config.temperatureBoundaries, &config.potentialBoundaries})
+        for (size_t axis = 0; axis < 3; ++axis) integer(boundary(*walls, axis));
     lines.push_back(base.at(24)); /* Ncpus, not a physical parameter. */
-    integer(ta.value("enabled", false) ? 0 : 1);
-    const auto frequencies = ta.value("fourier_frequencies", std::vector<double>{});
-    integer(static_cast<int>(frequencies.size()));
-    for (double f : frequencies) real(f);
+    integer(config.timeAveragingEnabled ? 0 : 1);
+    integer(static_cast<int>(config.fourierFrequencies.size()));
+    for (double f : config.fourierFrequencies) real(f);
     std::ostringstream out;
     for (const auto& line : lines) out << line << '\n';
     return out.str();
@@ -501,7 +499,7 @@ inline Comparison compareReports(const fs::path& a, const fs::path& b, const std
  *
  * Catches e.g. G15.8/I5 truncation or using a different executable.
  */
-inline Comparison verifyFortranEcho(const fs::path& report, const Json& j) {
+inline Comparison verifyFortranEcho(const fs::path& report, const SimulationConfig& config) {
     Comparison result;
     const auto r = readReport(report);
     const auto check = [&](const char* label, double expected) {
@@ -515,14 +513,13 @@ inline Comparison verifyFortranEcho(const fs::path& report, const Json& j) {
             compareNumber(result, std::string("Fortran input echo: ") + label, it->second, exact.str(), false, 1e-7);
         }
     };
-    const std::vector<std::pair<const char*, const char*>> physics = {
-        {"Aspect Ratio", "aspect_ratio"}, {"Width Ratio", "width_ratio"}, {"Grashof number", "grashof"},
-        {"Prandtl number", "prandtl"}, {"Hartmann number", "hartmann"}};
-    for (const auto& p : physics) check(p.first, j.at("physics").at(p.second).get<double>());
-    const auto n = j.at("numerics");
-    check("Initial time step", n.value("time_step", 1e-4));
-    check("Time interval", n.at("run_duration").get<double>());
-    check("Print step", n.value("print_every", 1000));
+    const std::vector<std::pair<const char*, double>> physics = {
+        {"Aspect Ratio", config.aspectRatio}, {"Width Ratio", config.widthRatio}, {"Grashof number", config.grashof},
+        {"Prandtl number", config.prandtl}, {"Hartmann number", config.hartmann}};
+    for (const auto& p : physics) check(p.first, p.second);
+    check("Initial time step", config.timeStep);
+    check("Time interval", config.runDuration);
+    check("Print step", config.printEvery);
     return result;
 }
 } // namespace cfd_golden

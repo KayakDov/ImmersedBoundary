@@ -81,14 +81,14 @@ std::string outputSectionHolding(const std::string& entries) { return entries.em
 std::string fileGivingOnlyWhatConvDatMustGive(const MoreSettings& more) {
     const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
     return R"({
-  "grid": { "grid_length_x": 6, "grid_length_y": 6, "grid_length_z": 6 },
+  "grid_length": { "x": 6, "y": 6, "z": 6 },
   "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0,
                "prandtl": 0.054, "hartmann": 10.0 },
-  "numerics": { "delta_t": 5.5e-4, "stop_early_when_largest_residual_is_below": 0)" + more.numerics + R"( },
-  "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" })" + outputSectionHolding(more.output) + more.restartSection + R"(,
-  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 +
-           R"(, "velocity_z": )" + onDevice0 + R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
+  "numerics": { "total_time": 5.5e-4, "stop_early_when_largest_residual_is_below": 0)" + more.numerics + R"( },
+  "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" })" + outputSectionHolding(more.output) + more.restartSection + R"(,
+  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity": { "x": )" + onDevice0 + R"(, "y": )" + onDevice0 +
+           R"(, "z": )" + onDevice0 + R"( }, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
 })";
 }
 
@@ -213,7 +213,7 @@ using Change = std::pair<std::string, json>;
  */
 std::vector<Change> theTinyCase() {
     return {{"/grid_length/x", 6}, {"/grid_length/y", 6}, {"/grid_length/z", 6}, {"/physics/grashof", 1000.0}, {"/physics/hartmann", 10.0},
-            {"/numerics/delta_t", 5.5e-4}, {"/numerics/stop_early_when_largest_residual_is_below", 0}, {"/numerics/print_every_n_steps", 2}};
+            {"/numerics/total_time", 5.5e-4}, {"/numerics/stop_early_when_largest_residual_is_below", 0}, {"/numerics/print_every_n_steps", 2}};
 }
 
 /**
@@ -284,13 +284,13 @@ void expectTheTinyDefaultToRun(config_schema::ExampleFor machine, const std::set
  * With nothing but what Conv.dat must give, a run is the original's run: the screen shows the starting Nusselt number and kinetic
  * energy and, at the end, how long the integration took; Conv.out holds the three mesh tables; every step adds a line to Serie.dat
  * and to History.dat; the restart file is written in the original's format as well as this program's own; the files the original
- * opens and never writes exist and are empty; no check of conservation is printed; and the run goes on past ItMax, which the
- * original never looks at, until the simulated time has been advanced.
+ * opens and never writes exist and are empty; no check of conservation is printed; and the run goes on until the simulated time
+ * has been advanced.
  */
 TEST(DefaultRunTest, AFileThatGivesOnlyWhatConvDatMustGiveRunsAsTheOriginalDoes) {
     if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
     const TemporaryFolder folders;
-    const FinishedRun run = runOf(folders, "defaults", {R"(, "maximum_number_of_time_steps": 3)", "", ""});
+    const FinishedRun run = runOf(folders, "defaults", {"", "", ""});
 
     EXPECT_TRUE(contains(run.terminal, " Initial: Nu=")) << run.terminal;
     EXPECT_TRUE(contains(run.terminal, "   Ekin=")) << run.terminal;
@@ -305,9 +305,8 @@ TEST(DefaultRunTest, AFileThatGivesOnlyWhatConvDatMustGiveRunsAsTheOriginalDoes)
     EXPECT_TRUE(contains(run.convOut, "          Y mesh\n")) << run.convOut;
     EXPECT_TRUE(contains(run.convOut, "          Z mesh\n")) << run.convOut;
     EXPECT_TRUE(contains(run.convOut, "Nusselt number  =")) << run.convOut;
-    EXPECT_FALSE(contains(run.convOut, "Stopped after")) << "nothing in the original stops a run at ItMax";
 
-    EXPECT_EQ(run.linesOf("Serie.dat"), 6) << "one line per step, and the run does not stop at the 3 steps that ItMax names";
+    EXPECT_EQ(run.linesOf("Serie.dat"), 6) << "one line per step, and the simulated time of these tests takes six steps";
     EXPECT_EQ(run.linesOf("History.dat"), 6);
 
     EXPECT_TRUE(run.left("checkpoint.cfdc"));
@@ -351,32 +350,6 @@ TEST(DefaultRunTest, EachOutputThatIsOnByDefaultCanBeTurnedOffAndOnlyThatOutputG
     const FinishedRun noConvDdd = runOf(folders, "no_conv_ddd", {"", "", R"(, "restart": { "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint": false })"});
     EXPECT_EQ(noConvDdd.defaultOutputsPresent(), "initial-line mesh-tables serie-and-history");
     EXPECT_TRUE(noConvDdd.left("checkpoint.cfdc")) << "this program's own checkpoint is written either way";
-}
-
-/**
- * The original has no step limit, so a file may add one: with the switch on, a run ends at the limit, says so in Conv.out, and
- * has written the lines of the steps it took.
- */
-TEST(DefaultRunTest, TheStepLimitEndsARunWhenTheFileTurnsItOn) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
-    const FinishedRun run = runOf(folders, "step_limit", {R"(, "maximum_number_of_time_steps": 3, "stop_run_when_maximum_number_of_time_steps_is_reached": true)", "", ""});
-    EXPECT_EQ(run.linesOf("Serie.dat"), 3);
-    EXPECT_TRUE(contains(run.convOut, "Stopped after 3 steps")) << run.convOut;
-    EXPECT_TRUE(run.left("checkpoint.cfdc")) << "a run that ends at the limit still writes its final state";
-}
-
-/**
- * The step that reaches the limit may also be the step that completes the simulated time. The run has then done everything it was
- * asked, so it says nothing of a limit that stopped it. The six steps are those that the simulated time of these tests takes at the
- * default time step.
- */
-TEST(DefaultRunTest, ALimitReachedOnTheStepThatCompletesTheTimeIsNotReportedAsAStop) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
-    const FinishedRun run = runOf(folders, "limit_and_end_together", {R"(, "maximum_number_of_time_steps": 6, "stop_run_when_maximum_number_of_time_steps_is_reached": true)", "", ""});
-    EXPECT_EQ(run.linesOf("Serie.dat"), 6);
-    EXPECT_FALSE(contains(run.convOut, "Stopped after")) << run.convOut;
 }
 
 /**

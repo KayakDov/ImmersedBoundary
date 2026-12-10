@@ -62,9 +62,9 @@ struct Placement {
 std::vector<Placement> placementsOf(const SimulationConfig& config) {
     const StaggeredGrid grid(config);
     return {{"gpu.temperature", config.gpuTemperature.device, grid.cellCentred(), kBuffersOfATimeDependentField},
-            {"gpu.velocity_x", config.gpuVelocity.x.device, grid.velocity(0), kBuffersOfATimeDependentField},
-            {"gpu.velocity_y", config.gpuVelocity.y.device, grid.velocity(1), kBuffersOfATimeDependentField},
-            {"gpu.velocity_z", config.gpuVelocity.z.device, grid.velocity(2), kBuffersOfATimeDependentField},
+            {"gpu.velocity.x", config.gpuVelocity.x.device, grid.velocity(0), kBuffersOfATimeDependentField},
+            {"gpu.velocity.y", config.gpuVelocity.y.device, grid.velocity(1), kBuffersOfATimeDependentField},
+            {"gpu.velocity.z", config.gpuVelocity.z.device, grid.velocity(2), kBuffersOfATimeDependentField},
             {"gpu.pressure", config.gpuPressure.device, grid.cellCentred(), kBuffersOfASolvedField + 1},
             {"gpu.electric_potential", config.gpuPotential.device, grid.potential(), kBuffersOfASolvedField}};
 }
@@ -308,9 +308,7 @@ Estimate estimate(const SimulationConfig& config) {
     result.precision = config.precision;
     result.runDuration = config.runDuration;
     result.timeStep = config.timeStep;
-    long long steps = stepsOfARun(config.runDuration, config.timeStep);
-    result.stopsAtStepLimit = config.enforceMaxIterations && config.maxIterations < steps;
-    if (result.stopsAtStepLimit) steps = config.maxIterations;
+    const long long steps = stepsOfARun(config.runDuration, config.timeStep);
     result.steps = steps;
     result.sharing = config.fieldSharing;
     result.gpus = gpuUses(config, bytesPerNumber);
@@ -359,11 +357,9 @@ namespace {
 /// @return The sentence that says how many steps there are and where the number comes from.
 std::string stepsSentence(const Estimate& estimate) {
     std::ostringstream text;
-    text << "Time steps: at most " << estimate.steps << " (numerics.delta_t " << shortNumber(estimate.runDuration) << " divided by numerics.time_step_size "
-         << shortNumber(estimate.timeStep) << ")";
-    if (estimate.stopsAtStepLimit) text << ", the limit that numerics.maximum_number_of_time_steps sets";
-    else text << ", fewer if every residual falls below numerics.stop_early_when_largest_residual_is_below first";
-    text << ". How long they take depends on the GPU and the grid, which the settings do not say.\n\nTo time a few steps on this computer, set program.what_to_do_with_this_file to \"measure_speed\" in the file and run it again.";
+    text << "Time steps: at most " << estimate.steps << " (numerics.total_time " << shortNumber(estimate.runDuration) << " divided by numerics.time_step_size "
+         << shortNumber(estimate.timeStep) << "), fewer if every residual falls below numerics.stop_early_when_largest_residual_is_below first. "
+         << "How long they take depends on the GPU and the grid, which the settings do not say.\n\nTo time a few steps on this computer, set program.what_to_do_with_this_file to \"measure_speed\" in the file and run it again.";
     return text.str();
 }
 

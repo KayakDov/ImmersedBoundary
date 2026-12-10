@@ -21,10 +21,10 @@
 namespace {
 
 /// @brief The fields of a run, by the name of their section of the file.
-const std::vector<std::string> kFields = {"temperature", "velocity_x", "velocity_y", "velocity_z", "pressure", "electric_potential"};
+const std::vector<std::string> kFields = {"temperature", "velocity.x", "velocity.y", "velocity.z", "pressure", "electric_potential"};
 
 /// @brief The fields that the recommended placement puts on GPU 0; the others go on GPU 1.
-const std::vector<std::string> kRecommendedOnGpuZero = {"velocity_x", "velocity_z", "electric_potential"};
+const std::vector<std::string> kRecommendedOnGpuZero = {"velocity.x", "velocity.z", "electric_potential"};
 
 /// @return Whether `field` is among the fields that the recommended placement puts on GPU 0.
 bool recommendedOnGpuZero(const std::string& field) {
@@ -34,9 +34,9 @@ bool recommendedOnGpuZero(const std::string& field) {
 /// @return The settings of the field called `field`, so that the placement can be changed through the name of its section.
 FieldGpuConfig& gpuSettingsOf(SimulationConfig& config, const std::string& field) {
     if (field == "temperature") return config.gpuTemperature;
-    if (field == "velocity_x") return config.gpuVelocity.x;
-    if (field == "velocity_y") return config.gpuVelocity.y;
-    if (field == "velocity_z") return config.gpuVelocity.z;
+    if (field == "velocity.x") return config.gpuVelocity.x;
+    if (field == "velocity.y") return config.gpuVelocity.y;
+    if (field == "velocity.z") return config.gpuVelocity.z;
     if (field == "pressure") return config.gpuPressure;
     return config.gpuPotential;
 }
@@ -57,7 +57,7 @@ SimulationConfig programsDefault() {
 /// @return The same run with the split that was the program's default before the recommended placement replaced it: temperature, x velocity and pressure on GPU 0, the rest on GPU 1.
 SimulationConfig previousSplit() {
     SimulationConfig config = programsDefault();
-    for (const std::string& field : kFields) gpuSettingsOf(config, field).device = (field == "temperature" || field == "velocity_x" || field == "pressure") ? 0 : 1;
+    for (const std::string& field : kFields) gpuSettingsOf(config, field).device = (field == "temperature" || field == "velocity.x" || field == "pressure") ? 0 : 1;
     return config;
 }
 

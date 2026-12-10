@@ -49,9 +49,9 @@ constexpr std::array<int, 3> kIntervals = {4, 5, 6}; ///< Intervals along x, y a
 
 constexpr double kBytesPerPoint = 54.0; ///< What each grid point of a snapshot file costs, as the documentation says: three positions and the value, each in the format 12.5E, on two lines.
 
-constexpr double kSixSteps = 5.5e-4;  ///< numerics.delta_t of a run of six steps: at the default step of 1e-4 the sixth is the first whose clock is not below it.
-constexpr double kFourSteps = 3.5e-4; ///< numerics.delta_t of a run of four steps.
-constexpr double kTwoSteps = 1.5e-4;  ///< numerics.delta_t of a run of two steps.
+constexpr double kSixSteps = 5.5e-4;  ///< numerics.total_time of a run of six steps: at the default step of 1e-4 the sixth is the first whose clock is not below it.
+constexpr double kFourSteps = 3.5e-4; ///< numerics.total_time of a run of four steps.
+constexpr double kTwoSteps = 1.5e-4;  ///< numerics.total_time of a run of two steps.
 
 constexpr double kSameFlow = 1e-4; ///< How closely two files of one flow must agree, as a fraction of the largest value in them: the files carry six digits, so rounding alone is a twentieth of this, and room is left for a GPU whose sums are not reproduced to the last digit.
 constexpr double kSameRun = 1e-10; ///< How closely two runs that go through the same arithmetic must agree.
@@ -98,7 +98,7 @@ struct RunSettings {
     std::array<int, 3> intervals;             ///< The grid.
     std::optional<int> snapshotEvery;         ///< The setting under test; none leaves it out of the file.
     bool endOfRunSnapshots;                   ///< output.write_tecplot_field_snapshots_at_end_of_run.
-    double simulatedTime;                     ///< numerics.delta_t, the time the run adds to its clock.
+    double simulatedTime;                     ///< numerics.total_time, the time the run adds to its clock.
     std::optional<std::string> restartFile;   ///< The restart file to resume from, or none for a fresh start.
     bool resetClock;                          ///< restart.reset_clock_to_zero_after_reading, which counts only with a restart file.
 };
@@ -134,18 +134,18 @@ std::string configText(const RunSettings& settings) {
         restart = R"(, "restart": { "resume_from_this_restart_file": ")" + *settings.restartFile + R"(", "reset_clock_to_zero_after_reading": )" +
                   (settings.resetClock ? "true" : "false") + " }";
     return R"({
-  "grid": { "grid_length_x": )" + std::to_string(settings.intervals[0]) + R"(, "grid_length_y": )" + std::to_string(settings.intervals[1]) +
-           R"(, "grid_length_z": )" + std::to_string(settings.intervals[2]) + R"( },
+  "grid_length": { "x": )" + std::to_string(settings.intervals[0]) + R"(, "y": )" + std::to_string(settings.intervals[1]) +
+           R"(, "z": )" + std::to_string(settings.intervals[2]) + R"( },
   "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
   "mesh": { "tanh_clustering_strength_for_all_axes": 2.0 },
-  "numerics": { "delta_t": )" + exactText(settings.simulatedTime) + R"(, "stop_early_when_largest_residual_is_below": 0, "floating_point_precision": ")" + settings.precision + R"(" },
-  "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_x_velocity_everywhere": 0.02, "initial_y_velocity_everywhere": -0.03,
-                          "initial_z_velocity_everywhere": 0.04, "initial_pressure_everywhere": 0.0 },
+  "numerics": { "total_time": )" + exactText(settings.simulatedTime) + R"(, "stop_early_when_largest_residual_is_below": 0, "floating_point_precision": ")" + settings.precision + R"(" },
+  "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_pressure_everywhere": 0.0 },
+  "initial_velocity_everywhere": { "x": 0.02, "y": -0.03, "z": 0.04 },
   )" + output + restart + R"(,
-  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 + R"(, "velocity_z": )" + onDevice0 +
-           R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
+  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity": { "x": )" + onDevice0 + R"(, "y": )" + onDevice0 + R"(, "z": )" + onDevice0 +
+           R"( }, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
 })";
 }
 

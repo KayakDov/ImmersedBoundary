@@ -21,9 +21,9 @@ namespace initial_fields_file {
 const std::vector<FieldName>& fieldNames() {
     static const std::vector<FieldName> names = {
         {Field::TemperatureDeviation, "temperature_deviation", {"tmpr"}},
-        {Field::VelocityX, "x_velocity", {"velocity_x", "vmx"}},
-        {Field::VelocityY, "y_velocity", {"velocity_y", "vmy"}},
-        {Field::VelocityZ, "z_velocity", {"velocity_z", "vmz"}},
+        {Field::VelocityX, "x_velocity", {"velocity.x", "vmx"}},
+        {Field::VelocityY, "y_velocity", {"velocity.y", "vmy"}},
+        {Field::VelocityZ, "z_velocity", {"velocity.z", "vmz"}},
         {Field::Pressure, "pressure", {"prs"}},
     };
     return names;

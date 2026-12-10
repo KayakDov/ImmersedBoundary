@@ -286,7 +286,7 @@ struct RunSettings {
     std::string precision;       ///< `single` or `double`.
     int cells;                   ///< Intervals along each axis.
     double clusteringStrength;   ///< The strength of the tanh clustering of the mesh.
-    double timeToAdvance;        ///< numerics.delta_t; a number of time steps of 1e-4 and a half, so that the number of steps is not a matter of rounding.
+    double timeToAdvance;        ///< numerics.total_time; a number of time steps of 1e-4 and a half, so that the number of steps is not a matter of rounding.
     std::string restartFile;     ///< The restart file to resume from, or empty for a fresh start.
 };
 
@@ -296,15 +296,15 @@ std::string configText(const RunSettings& settings) {
     const std::string cells = std::to_string(settings.cells);
     const std::string restart = settings.restartFile.empty() ? "" : R"(, "restart": { "resume_from_this_restart_file": ")" + settings.restartFile + R"(" })";
     return R"({
-  "grid": { "grid_length_x": )" + cells + R"(, "grid_length_y": )" + cells + R"(, "grid_length_z": )" + cells + R"( },
+  "grid_length": { "x": )" + cells + R"(, "y": )" + cells + R"(, "z": )" + cells + R"( },
   "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
   "mesh": { "tanh_clustering_strength_for_all_axes": )" + std::to_string(settings.clusteringStrength) + R"( },
-  "numerics": { "delta_t": )" + std::to_string(settings.timeToAdvance) + R"(, "stop_early_when_largest_residual_is_below": 0,
+  "numerics": { "total_time": )" + std::to_string(settings.timeToAdvance) + R"(, "stop_early_when_largest_residual_is_below": 0,
                 "floating_point_precision": ")" + settings.precision + R"(" },
-  "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" })" + restart + R"(,
-  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 + R"(, "velocity_z": )" + onDevice0 +
-           R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
+  "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" })" + restart + R"(,
+  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity": { "x": )" + onDevice0 + R"(, "y": )" + onDevice0 + R"(, "z": )" + onDevice0 +
+           R"( }, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
 })";
 }
 

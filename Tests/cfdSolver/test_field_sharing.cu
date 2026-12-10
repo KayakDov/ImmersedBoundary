@@ -72,11 +72,11 @@ bool gpusReadEachOther() { return deviceCount() >= 2 && resource_estimate::gpusC
 
 /// @return The text of a file that gives what every file must give, with `more` after it: further entries, each beginning with a comma.
 std::string requiredText(const std::string& more) {
-    const std::string neumann = R"({ "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" })";
-    return R"({ "grid": { "grid_length_x": 8, "grid_length_y": 9, "grid_length_z": 10 },
+    const std::string neumann = R"({ "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" })";
+    return R"({ "grid_length": { "x": 8, "y": 9, "z": 10 },
         "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
-        "numerics": { "delta_t": 0.002, "stop_early_when_largest_residual_is_below": 0 },
-        "temperature": )" + neumann + R"(, "electric_potential": )" + neumann + more + " }";
+        "numerics": { "total_time": 0.002, "stop_early_when_largest_residual_is_below": 0 },
+        "temperature_boundary": )" + neumann + R"(, "electric_potential_boundary": )" + neumann + more + " }";
 }
 
 /// @return The text with every run of white space replaced by one space, so that a phrase that the report wrapped can be found.
@@ -170,17 +170,15 @@ TEST(FieldSharingTest, TheWayThatIsChosenAndWhatTheMachineAllowsDecideWhetherFie
     EXPECT_TRUE(copiesFields(FieldSharing::Automatic, false));
 }
 
-/// The file names the three ways, and its other spellings, and a file that does not name it shares automatically.
+/// The file names the three ways, and a file that does not name it shares automatically.
 TEST(FieldSharingTest, TheSettingTakesEachWayByNameAndDefaultsToAutomatic) {
     EXPECT_EQ(SimulationConfig{}.fieldSharing, FieldSharing::Automatic);
     const auto sharingOf = [](const std::string& word) {
         return SimulationConfig::loadFromText(requiredText(R"(, "gpu": { "how_gpus_share_fields": ")" + word + R"(" })"), "the test").fieldSharing;
     };
     EXPECT_EQ(sharingOf("automatic"), FieldSharing::Automatic);
-    EXPECT_EQ(sharingOf("auto"), FieldSharing::Automatic);
     EXPECT_EQ(sharingOf("direct"), FieldSharing::Direct);
     EXPECT_EQ(sharingOf("copy"), FieldSharing::Copy);
-    EXPECT_EQ(sharingOf("staged"), FieldSharing::Copy);
     EXPECT_EQ(SimulationConfig::loadFromText(requiredText(""), "the test").fieldSharing, FieldSharing::Automatic);
 }
 
@@ -260,8 +258,8 @@ TEST(RemoteCopiesTest, AFieldThatChangedAfterAReleaseIsCopiedAgain) {
 
 /// @return The folder of a finished run of a small case that `sharing` says how to run, with every field on GPU 0 if `onOneGpu` and split as by default otherwise.
 std::filesystem::path finishedRun(const TemporaryFolder& folders, const std::string& name, FieldSharing sharing, bool onOneGpu) {
-    SimulationConfig config = SimulationConfig::loadFromText(requiredText(R"(, "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05,
-        "initial_x_velocity_everywhere": 0.02, "initial_y_velocity_everywhere": -0.03, "initial_z_velocity_everywhere": 0.04, "initial_pressure_everywhere": 0.0 })"), "the test");
+    SimulationConfig config = SimulationConfig::loadFromText(requiredText(R"(, "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_pressure_everywhere": 0.0 },
+        "initial_velocity_everywhere": { "x": 0.02, "y": -0.03, "z": 0.04 })"), "the test");
     config.outputDirectory = folders.inside(name).string();
     config.fieldSharing = sharing;
     if (onOneGpu)

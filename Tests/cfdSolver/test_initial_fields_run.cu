@@ -105,7 +105,7 @@ const Constants kOwnConstants{2e-5, 3e-5, -2e-5, 4e-5, 5e-5};        ///< Five d
 /// @brief What a test asks of a run.
 struct RunSettings {
     std::string precision;                       ///< `single` or `double`.
-    Constants constants;                         ///< The constants of the initial_conditions section.
+    Constants constants;                         ///< The constants of the initial_conditions and initial_velocity_everywhere sections.
     std::optional<std::string> initialFieldsFile; ///< The initial fields file, or none.
     std::optional<std::string> restartFile;       ///< The restart file, or none.
 };
@@ -116,21 +116,21 @@ std::string configText(const RunSettings& settings) {
     const std::string cells = std::to_string(kCells);
     const Constants& c = settings.constants;
     std::string initial = R"("initial_conditions": { "initial_temperature_deviation_everywhere": )" + exactText(c.temperature) +
-                          R"(, "initial_x_velocity_everywhere": )" + exactText(c.velocityX) + R"(, "initial_y_velocity_everywhere": )" + exactText(c.velocityY) +
-                          R"(, "initial_z_velocity_everywhere": )" + exactText(c.velocityZ) + R"(, "initial_pressure_everywhere": )" + exactText(c.pressure);
+                          R"(, "initial_pressure_everywhere": )" + exactText(c.pressure);
     if (settings.initialFieldsFile) initial += R"(, "read_initial_fields_from_this_file": ")" + *settings.initialFieldsFile + R"(")";
-    initial += " }";
+    initial += R"( }, "initial_velocity_everywhere": { "x": )" + exactText(c.velocityX) + R"(, "y": )" + exactText(c.velocityY) +
+               R"(, "z": )" + exactText(c.velocityZ) + " }";
     const std::string restart = settings.restartFile ? R"(, "restart": { "resume_from_this_restart_file": ")" + *settings.restartFile + R"(" })" : "";
     return R"({
-  "grid": { "grid_length_x": )" + cells + R"(, "grid_length_y": )" + cells + R"(, "grid_length_z": )" + cells + R"( },
+  "grid_length": { "x": )" + cells + R"(, "y": )" + cells + R"(, "z": )" + cells + R"( },
   "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
   "mesh": { "tanh_clustering_strength_for_all_axes": 2.0 },
-  "numerics": { "delta_t": 5.5e-4, "stop_early_when_largest_residual_is_below": 0, "floating_point_precision": ")" + settings.precision + R"(" },
-  "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
+  "numerics": { "total_time": 5.5e-4, "stop_early_when_largest_residual_is_below": 0, "floating_point_precision": ")" + settings.precision + R"(" },
+  "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
   )" + initial + restart + R"(,
-  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 + R"(, "velocity_z": )" + onDevice0 +
-           R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
+  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity": { "x": )" + onDevice0 + R"(, "y": )" + onDevice0 + R"(, "z": )" + onDevice0 +
+           R"( }, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
 })";
 }
 

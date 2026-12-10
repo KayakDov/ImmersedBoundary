@@ -71,7 +71,7 @@ TEST(MeshTest, ComputeAxisSpacingAcrossGridSizesAndStretchFactors) {
     const std::vector<int> sizes = {4, 7, 12};
     /* 10.0 is the only value this project's golden-comparison harness ever
        actually uses (GoldenSupport.h's renderConvDat() hard-errors on any
-       other mesh.stretching_factor), but the formula itself is general, so
+       other mesh.tanh_clustering_strength_for_all_axes), but the formula itself is general, so
        this also sweeps two other stretch factors and a near-uniform one. */
     const std::vector<double> stretchFactors = {1.0, 3.0, 10.0};
     /* aspectRatio-like, widthRatio-like, and z's typically-1.0-like scales. */

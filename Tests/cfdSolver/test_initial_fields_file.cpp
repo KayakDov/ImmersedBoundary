@@ -154,7 +154,7 @@ TEST(InitialFieldsFileTest, SectionsComeInAnyOrderWithAliasesCommentsCommasTabsA
     reversed += "# the fields, in the reverse of the usual order\r\n";
     reversed += "PRS " + section("", kCentred, 400).substr(1);
     reversed += "Vmz,\t" + section("", kVelocityZ, 300).substr(1);
-    reversed += "velocity_y   # a comment after a name\r\n" + section("", kVelocityY, 200).substr(1);
+    reversed += "velocity.y   # a comment after a name\r\n" + section("", kVelocityY, 200).substr(1);
     reversed += "X_VELOCITY\r\n" + section("", kVelocityX, 100).substr(1);
     reversed += "Tmpr\n" + section("", kCentred, 0).substr(1);
     const InitialFieldsTestFile file("cfd_initial_fields_reversed.txt", reversed);
@@ -168,10 +168,14 @@ TEST(InitialFieldsFileTest, SectionsComeInAnyOrderWithAliasesCommentsCommasTabsA
         << "the names are reported in the documentation's order, whatever the order of the file";
 }
 
+/// Every alias names its own field, and this list has a line for each of them.
 TEST(InitialFieldsFileTest, EveryAliasNamesItsOwnField) {
-    const std::vector<std::pair<std::string, Field>> aliases = {{"tmpr", Field::TemperatureDeviation}, {"vmx", Field::VelocityX},  {"velocity_x", Field::VelocityX},
-                                                                {"vmy", Field::VelocityY},             {"velocity_y", Field::VelocityY}, {"vmz", Field::VelocityZ},
-                                                                {"velocity_z", Field::VelocityZ},      {"prs", Field::Pressure}};
+    const std::vector<std::pair<std::string, Field>> aliases = {{"tmpr", Field::TemperatureDeviation}, {"vmx", Field::VelocityX},  {"velocity.x", Field::VelocityX},
+                                                                {"vmy", Field::VelocityY},             {"velocity.y", Field::VelocityY}, {"vmz", Field::VelocityZ},
+                                                                {"velocity.z", Field::VelocityZ},      {"prs", Field::Pressure}};
+    size_t accepted = 0;
+    for (const initial_fields_file::FieldName& known : initial_fields_file::fieldNames()) accepted += known.aliases.size();
+    EXPECT_EQ(aliases.size(), accepted) << "an alias that the reader accepts has no line in this test";
     for (const auto& [alias, field] : aliases) {
         SCOPED_TRACE(alias);
         const XYZ<int> extents = initial_fields_file::extentsOf(field, kGrid);
@@ -370,7 +374,7 @@ TEST(InitialFieldsFileTest, NoNameIsUsedByTwoFieldsAndEveryNameIsInLowerCase) {
         names.push_back(known.name);
         for (const std::string& name : names) {
             EXPECT_TRUE(seen.insert(name).second) << name << " names two fields";
-            for (const char c : name) EXPECT_TRUE(std::islower((unsigned char)c) || std::isdigit((unsigned char)c) || c == '_') << name;
+            for (const char c : name) EXPECT_TRUE(std::islower((unsigned char)c) || std::isdigit((unsigned char)c) || c == '_' || c == '.') << name;
         }
     }
 }
@@ -426,12 +430,12 @@ namespace {
 /// @return A configuration of the 2 x 3 x 4 grid with `initialSection` as the text of its initial_conditions section (empty for none), `restartSection` as that of its restart section (empty for none) and `precision`.
 std::string configWith(const std::string& initialSection, const std::string& restartSection, const std::string& precision) {
     return std::string(R"({
-  "grid": { "grid_length_x": 2, "grid_length_y": 3, "grid_length_z": 4 },
+  "grid_length": { "x": 2, "y": 3, "z": 4 },
   "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
-  "numerics": { "delta_t": 0.01, "floating_point_precision": ")") +
+  "numerics": { "total_time": 0.01, "floating_point_precision": ")") +
            precision + R"(" },
-  "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" })" +
+  "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" })" +
            (initialSection.empty() ? "" : ",\n  \"initial_conditions\": " + initialSection) + (restartSection.empty() ? "" : ",\n  \"restart\": " + restartSection) + "\n}";
 }
 

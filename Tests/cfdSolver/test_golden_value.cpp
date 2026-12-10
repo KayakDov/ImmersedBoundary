@@ -24,12 +24,31 @@ using namespace cfd_golden;
 struct GoldenScenario { std::string name, cppConfigFileName; bool timeAveraging = false; bool writeFieldSnapshots = false; };
 
 /**
- * @brief Finds every golden_configs scenario (*.cpp.json) and records, per
- * scenario, whether its own time_averaging.enabled and
- * output.write_field_snapshots flags are on -- both are written only when
- * their flag is on, so the test body below knows which extra file
- * families to compare without failing on scenarios that legitimately
- * never produce them.
+ * @param path A scenario's configuration file, whose name ends in `suffix`.
+ * @param suffix The end of the name of a scenario's file.
+ * @return The scenario, with whether its own
+ * time_averaging.accumulate_time_averages_and_fourier_modes and
+ * output.write_tecplot_field_snapshots_at_end_of_run settings are on -- both
+ * are written only when their setting is on, so the test body below knows
+ * which extra file families to compare without failing on scenarios that
+ * legitimately never produce them. A file that cannot be loaded gives a
+ * scenario with both off; the test of that scenario loads the file again
+ * and says what is wrong with it.
+ */
+GoldenScenario scenarioOf(const fs::path& path, const std::string& suffix) {
+    const std::string name = path.filename().string();
+    GoldenScenario scenario{name.substr(0, name.size() - suffix.size()), name};
+    try {
+        const SimulationConfig config = SimulationConfig::loadFromFile(path.string());
+        scenario.timeAveraging = config.timeAveragingEnabled;
+        scenario.writeFieldSnapshots = config.writeFieldSnapshots;
+    } catch (const std::exception&) {
+    }
+    return scenario;
+}
+
+/**
+ * @brief Finds every golden_configs scenario (*.cpp.json).
  * @return Every discovered scenario, sorted by name.
  */
 std::vector<GoldenScenario> discoverGoldenScenarios() {
@@ -40,12 +59,8 @@ std::vector<GoldenScenario> discoverGoldenScenarios() {
     for (const auto& entry : fs::directory_iterator(dir)) {
         const auto name = entry.path().filename().string();
         if (entry.is_regular_file() && name.size() > suffix.size() &&
-            name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
-            const Json cfg = readJson(entry.path());
-            const bool ta = cfg.value("time_averaging", Json::object()).value("enabled", false);
-            const bool snap = cfg.value("output", Json::object()).value("write_field_snapshots", false);
-            scenarios.push_back({name.substr(0, name.size() - suffix.size()), name, ta, snap});
-        }
+            name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
+            scenarios.push_back(scenarioOf(entry.path(), suffix));
     }
     std::sort(scenarios.begin(), scenarios.end(),
         [](const GoldenScenario& a, const GoldenScenario& b) { return a.name < b.name; });
@@ -72,17 +87,19 @@ TEST_P(GoldenValueTest, MatchesFortranReference) {
     SCOPED_TRACE("Scenario " + scenario.name + "; retained inputs, outputs and logs: " + root.string());
     std::cout << "Golden comparison files: " << root << std::endl;
 
-    Json config = readJson(fs::path(CFD_GOLDEN_CONFIG_DIR) / scenario.cppConfigFileName);
+    const fs::path scenarioFile = fs::path(CFD_GOLDEN_CONFIG_DIR) / scenario.cppConfigFileName;
+    const Json config = readJson(scenarioFile);
+    const SimulationConfig settings = SimulationConfig::loadFromFile(scenarioFile.string());
     const auto cppConfig = cppDir / "config.json";
     writeText(cppConfig, config.dump(2) + "\n");
     /* Render and validate ALL inputs before either expensive solver starts. */
-    writeText(fortranDir / "Conv.dat", renderConvDat(config, fortranBaseConvDat()));
+    writeText(fortranDir / "Conv.dat", renderConvDat(settings, fortranBaseConvDat()));
     const auto fortranStart = std::chrono::steady_clock::now();
     ASSERT_EQ(0, runCommand(shellQuote(fs::absolute(fortranExecutable())) + " > " +
         shellQuote(fortranDir / "run.log") + " 2>&1", fortranDir)) << "Fortran failed; inspect run.log";
     const double fortranSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fortranStart).count();
 
-    const auto echo = verifyFortranEcho(fortranDir / "Conv.out", config);
+    const auto echo = verifyFortranEcho(fortranDir / "Conv.out", settings);
     ASSERT_EQ(0u, echo.mismatches) << echo.summary();
 
     const auto cppStart = std::chrono::steady_clock::now();

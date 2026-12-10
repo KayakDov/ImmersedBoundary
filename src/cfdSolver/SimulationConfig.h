@@ -15,8 +15,8 @@
  * beside the line of the original's source that decides it.
  *
  * The JSON file is the only interface the person who runs the solver has to it, so every setting
- * lives in one table (SimulationConfigSchema.h) that carries its long name, the names older files
- * used, the original's variable, its range and its documentation. The loader, the error messages,
+ * lives in one table (SimulationConfigSchema.h) that carries its name, the original's variable,
+ * its range and its documentation. The loader, the error messages,
  * the generated reference manual and the annotated example file all come from that table.
  */
 
@@ -99,11 +99,10 @@ struct SimulationConfig {
     /// ConvMain_3D_Q2D.f90 line 76, commented out in the original: DGr = DGr / Hartmann.
     bool divideGravitationalScaleByHartmann = false;
 
+    /// ItMax of the original's Conv.dat has no member: the original reads it and never uses it, so a run ends at the end time or when the residuals are small.
     double epsConvergence = 1e-6; ///< EpsCnv: the run stops once every residual is below it.
-    int maxIterations = 9000;     ///< ItMax, 9000 in the original's Conv.dat. The original reads it and never uses it.
-    bool enforceMaxIterations = false; ///< Whether maxIterations ends the run. Off, as in the original, which has no step limit; on is this program's addition.
     double timeStep = 1e-4;       ///< Htime.
-    double runDuration = 0.1;     ///< Simulated time this run adds.
+    double runDuration = 0.1;     ///< Time: the simulated time this run adds, numerics.total_time.
     int printEvery = 1000;        ///< Iterations between progress reports; Iprint's magnitude.
     Precision precision = Precision::Double; ///< The number type of the run. The original has only double precision.
 
@@ -133,7 +132,7 @@ struct SimulationConfig {
     std::vector<double> fourierFrequencies{1.17114};
 
     /// Where each field lives and how it is solved. The placement is the one measured fastest on two GPUs, and the one that gives them the same memory:
-    /// velocity_x, velocity_z and electric_potential on GPU 0; temperature, velocity_y and pressure on GPU 1. A run on one GPU puts every field on GPU 0.
+    /// velocity.x, velocity.z and electric_potential on GPU 0; temperature, velocity.y and pressure on GPU 1. A run on one GPU puts every field on GPU 0.
     FieldGpuConfig gpuTemperature{1, true};
     XYZ<FieldGpuConfig> gpuVelocity{FieldGpuConfig{0, true}, FieldGpuConfig{1, true}, FieldGpuConfig{0, true}}; ///< The three velocity components.
     FieldGpuConfig gpuPressure{1, false};

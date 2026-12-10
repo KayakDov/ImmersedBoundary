@@ -73,28 +73,6 @@ std::string didYouMean(const std::vector<std::string>& names) {
     return names.empty() ? "" : " Did you mean " + quoted(names) + "?";
 }
 
-/// @return `names` with each earlier section path replaced by its current path, and repeats removed.
-std::vector<std::string> currentSectionPaths(const std::vector<std::string>& names) {
-    std::vector<std::string> current;
-    for (const std::string& name : names) {
-        const SectionInfo* section = findSection(name);
-        const std::string path = section ? section->path : name;
-        if (std::find(current.begin(), current.end(), path) == current.end()) current.push_back(path);
-    }
-    return current;
-}
-
-/// @return `names`, which are names or earlier names of settings of `section`, with each earlier name replaced by the current one, and repeats removed.
-std::vector<std::string> currentSettingNames(const std::string& section, const std::vector<std::string>& names) {
-    std::vector<std::string> current;
-    for (const std::string& name : names) {
-        const Setting* setting = findSetting(section, name);
-        const std::string path = setting ? setting->name : name;
-        if (std::find(current.begin(), current.end(), path) == current.end()) current.push_back(path);
-    }
-    return current;
-}
-
 /// @return The name of a JSON value's type, with an article.
 std::string typeName(const json& value) {
     if (value.is_null()) return "null";
@@ -141,120 +119,92 @@ json parseText(const std::string& text, const std::string& source, Problems& pro
 /// @brief One value found in the file, tied to the setting it is for.
 struct Found {
     const Setting* setting;
-    std::string writtenPath;
     const json* value;
 };
 
 /// @brief What walking the file found.
 struct Walk {
     std::vector<Found> found;
-    std::set<std::string> sectionsPresent; ///< Canonical paths of the sections the file has.
+    std::set<std::string> sectionsPresent; ///< Paths of the sections the file has.
 };
 
-/// @return The paths and earlier paths of every section.
+/// @return The path of every section.
 std::vector<std::string> everySectionPath() {
     std::vector<std::string> paths;
-    for (const SectionInfo& section : allSections()) {
-        paths.push_back(section.path);
-        for (const std::string& earlier : section.earlierPaths) paths.push_back(earlier);
-    }
+    for (const SectionInfo& section : allSections()) paths.push_back(section.path);
     return paths;
 }
 
-/// @return The names and earlier names of the settings of the section `canonical`.
-std::vector<std::string> everyNameIn(const std::string& canonical) {
+/// @return The names of the settings of the section `path`.
+std::vector<std::string> everyNameIn(const std::string& path) {
     std::vector<std::string> names;
-    for (const Setting& setting : allSettings()) {
-        if (setting.section != canonical) continue;
-        names.push_back(setting.name);
-        for (const std::string& earlier : setting.earlierNames) names.push_back(earlier);
-    }
+    for (const Setting& setting : allSettings())
+        if (setting.section == path) names.push_back(setting.name);
     return names;
 }
 
-/// @return The settings, in any section, that go by `key`.
+/// @return The settings, in any section, that are named `key`.
 std::vector<const Setting*> settingsNamed(const std::string& key) {
     std::vector<const Setting*> named;
-    for (const Setting& setting : allSettings()) {
-        if (setting.name == key || std::find(setting.earlierNames.begin(), setting.earlierNames.end(), key) != setting.earlierNames.end())
-            named.push_back(&setting);
-    }
+    for (const Setting& setting : allSettings())
+        if (setting.name == key) named.push_back(&setting);
     return named;
 }
 
+/// @brief Notes an entry at the top level of the file that is not a section, and says where a setting of that name belongs.
+void noteTopLevelSetting(const std::string& key, Problems& problems) {
+    const std::vector<const Setting*> homes = settingsNamed(key);
+    std::string hint = homes.empty() ? "" : " \"" + key + "\" is a setting of the \"" + homes.front()->section + "\" section.";
+    problems.add("\"" + key + "\" sits at the top level of the file, where only sections belong." + hint +
+                 " A note to yourself is fine if its name starts with an underscore.");
+}
+
+/// @brief Notes an entry of the section `path` that no setting of that section is named.
+void noteUnknownSetting(const std::string& path, const std::string& key, Problems& problems) {
+    std::string hint = didYouMean(closestNames(key, everyNameIn(path)));
+    const std::vector<const Setting*> homes = settingsNamed(key);
+    if (!homes.empty()) hint += " A setting by that name belongs in the \"" + homes.front()->section + "\" section.";
+    problems.add("\"" + path + "." + key + "\" is not a setting the program knows." + hint);
+}
+
+void walk(const json& object, const std::string& path, Walk& result, Problems& problems);
+
+/// @brief Walks the object `value`, which the file gives as the section `path`; notes it if the program has no such section.
+void walkSection(const std::string& path, const json& value, Walk& result, Problems& problems) {
+    const SectionInfo* section = findSection(path);
+    if (!section) {
+        problems.add("\"" + path + "\" is not a section the program knows." + didYouMean(closestNames(path, everySectionPath())) + " Its contents were not checked.");
+        return;
+    }
+    result.sectionsPresent.insert(section->path);
+    walk(value, path, result, problems);
+}
+
 /**
- * @brief Walks one object of the file, collecting the settings it holds and noting what it cannot place.
+ * @brief Places one entry of the file: as a section to walk, as a setting found, or as a problem.
  *
  * An entry whose value is an object is a section, unless its name is that of a setting of the section it sits in: then it is a
  * setting given a value of the wrong type, and apply() says so, rather than the entry being called an unknown section.
  */
+void walkEntry(const std::string& key, const json& value, const std::string& path, Walk& result, Problems& problems) {
+    const bool namesASetting = !path.empty() && findSetting(path, key) != nullptr;
+    if (value.is_object() && !namesASetting) walkSection(path.empty() ? key : path + "." + key, value, result, problems);
+    else if (path.empty()) noteTopLevelSetting(key, problems);
+    else if (const Setting* setting = findSetting(path, key)) result.found.push_back({setting, &value});
+    else noteUnknownSetting(path, key, problems);
+}
+
+/// @brief Walks one object of the file, collecting the settings it holds and noting what it cannot place. An entry whose name starts with an underscore is a note to the reader and is skipped.
 void walk(const json& object, const std::string& path, Walk& result, Problems& problems) {
-    for (const auto& item : object.items()) {
-        const std::string& key = item.key();
-        if (!key.empty() && key[0] == '_') continue;
-        const std::string written = path.empty() ? key : path + "." + key;
-        const std::vector<const Setting*> movedHere = findSettingsEarlierWrittenAt(written);
-        if (!movedHere.empty()) {
-            for (const Setting* setting : movedHere) {
-                result.found.push_back({setting, written, &item.value()});
-                result.sectionsPresent.insert(setting->section);
-            }
-            continue;
-        }
-        const bool namesASetting = !path.empty() && findSetting(path, key) != nullptr;
-        if (item.value().is_object() && !namesASetting) {
-            const SectionInfo* section = findSection(written);
-            if (!section && isEarlierGroup(written)) {
-                walk(item.value(), written, result, problems);
-                continue;
-            }
-            if (!section) {
-                problems.add("\"" + written + "\" is not a section the program knows." + didYouMean(currentSectionPaths(closestNames(written, everySectionPath()))) +
-                             " Its contents were not checked.");
-                continue;
-            }
-            result.sectionsPresent.insert(section->path);
-            walk(item.value(), written, result, problems);
-            continue;
-        }
-        if (path.empty()) {
-            const std::vector<const Setting*> homes = settingsNamed(key);
-            std::string hint = homes.empty() ? "" : " \"" + key + "\" is a setting of the \"" + homes.front()->section + "\" section.";
-            problems.add("\"" + key + "\" sits at the top level of the file, where only sections belong." + hint +
-                         " A note to yourself is fine if its name starts with an underscore.");
-            continue;
-        }
-        const Setting* setting = findSetting(path, key);
-        if (!setting) {
-            const SectionInfo* section = findSection(path);
-            std::string hint = section ? didYouMean(currentSettingNames(section->path, closestNames(key, everyNameIn(section->path)))) : "";
-            const std::vector<const Setting*> homes = settingsNamed(key);
-            if (!homes.empty()) hint += " A setting by that name belongs in the \"" + homes.front()->section + "\" section.";
-            problems.add("\"" + written + "\" is not a setting the program knows." + hint);
-            continue;
-        }
-        result.found.push_back({setting, written, &item.value()});
-        if (key == setting->name) continue;
-        for (const Setting& other : allSettings())
-            if (&other != setting && other.section == setting->section &&
-                std::find(other.earlierNames.begin(), other.earlierNames.end(), key) != other.earlierNames.end())
-                result.found.push_back({&other, written, &item.value()});
-    }
+    for (const auto& item : object.items())
+        if (item.key().empty() || item.key()[0] != '_') walkEntry(item.key(), item.value(), path, result, problems);
 }
 
-/// @return `written`, with the setting's current path added when the file used an earlier name.
-std::string labelOf(const Setting& setting, const std::string& written) {
-    return written == setting.path() ? written : written + " (now named " + setting.path() + ")";
-}
-
-/// @return The option a choice's value names, or nullptr.
+/// @return The option a choice's value names, ignoring the case of the letters, or nullptr.
 const ChoiceOption* matchOption(const Setting& setting, const std::string& typed) {
     const std::string wanted = lower(typed);
-    for (const ChoiceOption& option : setting.choices) {
+    for (const ChoiceOption& option : setting.choices)
         if (lower(option.name) == wanted) return &option;
-        for (const std::string& other : option.otherSpellings)
-            if (lower(other) == wanted) return &option;
-    }
     return nullptr;
 }
 
@@ -262,7 +212,7 @@ const ChoiceOption* matchOption(const Setting& setting, const std::string& typed
 void apply(const Found& found, SimulationConfig& config, Problems& problems) {
     const Setting& setting = *found.setting;
     const json& value = *found.value;
-    const std::string label = labelOf(setting, found.writtenPath);
+    const std::string label = setting.path();
     if (value.is_null()) {
         if (setting.mayBeNull) {
             setting.assign(config, value);
@@ -345,13 +295,9 @@ void apply(const Found& found, SimulationConfig& config, Problems& problems) {
             const std::string typed = value.get<std::string>();
             const ChoiceOption* option = matchOption(setting, typed);
             if (!option) {
-                std::vector<std::string> names, spellings;
-                for (const ChoiceOption& each : setting.choices) {
-                    names.push_back(each.name);
-                    spellings.push_back(each.name);
-                    for (const std::string& other : each.otherSpellings) spellings.push_back(other);
-                }
-                problems.add(label + " = \"" + typed + "\" is not valid; it must be one of " + quoted(names) + "." + didYouMean(closestNames(typed, spellings)));
+                std::vector<std::string> names;
+                for (const ChoiceOption& each : setting.choices) names.push_back(each.name);
+                problems.add(label + " = \"" + typed + "\" is not valid; it must be one of " + quoted(names) + "." + didYouMean(closestNames(typed, names)));
                 return;
             }
             setting.assign(config, json(option->name));
@@ -374,9 +320,25 @@ void checkRequired(const Walk& walked, const std::set<const Setting*>& given, Pr
             problems.add("config is missing the required \"" + section.path + "\" section, which must give: " + names + ".");
             continue;
         }
-        for (const Setting* setting : missing->second) {
-            std::string earlier = setting->earlierNames.empty() ? "" : " (earlier files called it \"" + setting->earlierNames.front() + "\")";
-            problems.add(setting->path() + " is required but missing from the config file" + earlier + ".");
+        for (const Setting* setting : missing->second) problems.add(setting->path() + " is required but missing from the config file.");
+    }
+}
+
+/// @return The settings the file gives; notes each that it gives twice, which a key written with dots at the top level can do.
+std::set<const Setting*> settingsGiven(const Walk& walked, Problems& problems) {
+    std::set<const Setting*> given;
+    for (const Found& found : walked.found)
+        if (!given.insert(found.setting).second) problems.add(found.setting->path() + " is given twice.");
+    return given;
+}
+
+/// @brief Checks and stores every value the file gave, setting by setting in the order of the table, and notes which settings the file gave.
+void applyInTableOrder(const Walk& walked, LoadedConfig& loaded, Problems& problems) {
+    for (const Setting& setting : allSettings()) {
+        for (const Found& found : walked.found) {
+            if (found.setting != &setting) continue;
+            apply(found, loaded.config, problems);
+            loaded.settingsGivenByFile.insert(setting.path());
         }
     }
 }
@@ -494,24 +456,8 @@ LoadedConfig loadConfig(const std::string& text, const std::string& source) {
 
     LoadedConfig loaded;
     loaded.text = text;
-    std::map<const Setting*, std::string> writtenAs;
-    std::set<const Setting*> given;
-    for (const Found& found : walked.found) {
-        const auto earlier = writtenAs.find(found.setting);
-        if (earlier != writtenAs.end()) {
-            problems.add("\"" + found.writtenPath + "\" and \"" + earlier->second + "\" are the same setting, " + found.setting->path() + ", given twice.");
-            continue;
-        }
-        writtenAs[found.setting] = found.writtenPath;
-        given.insert(found.setting);
-    }
-    for (const Setting& setting : allSettings()) {
-        for (const Found& found : walked.found) {
-            if (found.setting != &setting || writtenAs[found.setting] != found.writtenPath) continue;
-            apply(found, loaded.config, problems);
-            loaded.settingsGivenByFile.insert(setting.path());
-        }
-    }
+    const std::set<const Setting*> given = settingsGiven(walked, problems);
+    applyInTableOrder(walked, loaded, problems);
     checkRequired(walked, given, problems);
     if (!problems.any()) {
         for (const std::string& problem : crossCheck(loaded.config)) problems.add(problem);

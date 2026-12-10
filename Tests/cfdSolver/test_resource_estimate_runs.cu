@@ -116,7 +116,7 @@ struct RunOptions {
     std::string restartEntries;    ///< Entries of the restart section, each beginning with a comma, or nothing.
     std::string outputEntries;     ///< Entries of the output section, separated by commas; a test that adds one begins it with a comma.
     std::string timeAveraging;     ///< The entries of the time_averaging section, without the braces.
-    std::string historyProbe;      ///< The entries of the history_probe section, without the braces; empty for no extra probe.
+    std::string historyProbe;      ///< The entries of the history_probe_extra_positions section, without the braces; empty for no extra probe.
     std::string numericsEntries;   ///< Entries of the numerics section besides the duration, the precision and the printing, each beginning with a comma; they say when the run stops.
     int intervalsX, intervalsY, intervalsZ; ///< The grid.
     std::string gpuOfVelocityZAndPotential; ///< The index of the GPU that holds the z velocity and the potential, as JSON; every other field is on GPU 0.
@@ -127,21 +127,21 @@ std::string configText(const RunOptions& options) {
     const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
     const std::string onOtherDevice = R"({ "gpu_index_that_holds_and_solves_this_field": )" + options.gpuOfVelocityZAndPotential + " }";
     return R"({
-  "grid": { "grid_length_x": )" + std::to_string(options.intervalsX) + R"(, "grid_length_y": )" + std::to_string(options.intervalsY) + R"(, "grid_length_z": )" +
+  "grid_length": { "x": )" + std::to_string(options.intervalsX) + R"(, "y": )" + std::to_string(options.intervalsY) + R"(, "z": )" +
            std::to_string(options.intervalsZ) + R"( },
   "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
   "mesh": { "apply_tanh_clustering_towards_walls": false },
-  "numerics": { "delta_t": 5.5e-4, "floating_point_precision": ")" + options.precision + R"(", "print_every_n_steps": 2)" + options.numericsEntries + R"( },
-  "temperature": { "boundary_x1": "dirichlet", "boundary_x2": "dirichlet", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "electric_potential": { "boundary_x1": "neumann", "boundary_x2": "neumann", "boundary_y1": "neumann", "boundary_y2": "neumann", "boundary_z1": "neumann", "boundary_z2": "neumann" },
-  "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_x_velocity_everywhere": 0.02, "initial_y_velocity_everywhere": -0.03,
-                          "initial_z_velocity_everywhere": 0.04, "initial_pressure_everywhere": 0.0 },
+  "numerics": { "total_time": 5.5e-4, "floating_point_precision": ")" + options.precision + R"(", "print_every_n_steps": 2)" + options.numericsEntries + R"( },
+  "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
+  "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_pressure_everywhere": 0.0 },
+  "initial_velocity_everywhere": { "x": 0.02, "y": -0.03, "z": 0.04 },
   "time_averaging": { )" + options.timeAveraging + R"( },
-  "history_probe": { )" + options.historyProbe + R"( },
+  "history_probe_extra_positions": { )" + options.historyProbe + R"( },
   "restart": { "write_checkpoint_every_this_many_time_steps": 3 )" + options.restartEntries + R"( },
   "output": { )" + options.outputEntries + R"( },
-  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity_x": )" + onDevice0 + R"(, "velocity_y": )" + onDevice0 + R"(, "velocity_z": )" + onOtherDevice +
-           R"(, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onOtherDevice + R"( }
+  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity": { "x": )" + onDevice0 + R"(, "y": )" + onDevice0 + R"(, "z": )" + onOtherDevice +
+           R"( }, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onOtherDevice + R"( }
 })";
 }
 
@@ -152,7 +152,7 @@ RunOptions everythingOn(const std::string& precision) {
             R"("write_tecplot_field_snapshots_at_end_of_run": true, "write_tecplot_field_snapshots_every_this_many_time_steps": 3, "write_steady_state_ddd_at_end_of_run": true, )"
             R"("write_pres_av_dat_pressure_average": true, "write_wall_clock_seconds_to_cpu_dat": true, "print_mesh_tables_to_conv_out": true)",
             R"("accumulate_time_averages_and_fourier_modes": true, "fourier_angular_frequencies": [1.17114, 3.32])",
-            R"("x_positions_of_extra_probes": [0.3, 0.6], "y_positions_of_extra_probes": [0.3, 0.6], "z_positions_of_extra_probes": [0.3, 0.6])",
+            R"("x": [0.3, 0.6], "y": [0.3, 0.6], "z": [0.3, 0.6])",
             R"(, "stop_early_when_largest_residual_is_below": 0)",
             4, 5, 6, "0"};
 }
@@ -409,21 +409,6 @@ TEST_F(ResourceEstimateRunTest, ARunThatStopsEarlyLeavesNoMoreThanTheEstimateSay
     EXPECT_EQ(estimate.steps, 6);
     EXPECT_EQ(linesOf(folder + "/Serie.dat"), 1u) << "every residual is below the threshold after the first step";
     expectEstimateToMatchFiles(estimate, folder, true);
-}
-
-TEST_F(ResourceEstimateRunTest, ARunThatEndsAtTheStepLimitTakesTheStepsTheEstimateSays) {
-    if (deviceCount() < 1) GTEST_SKIP() << "no CUDA device";
-    const TemporaryFolder folders;
-    const std::string folder = folders.inside("step_limit").string();
-    RunOptions options = everythingOn("double");
-    options.numericsEntries = R"(, "stop_early_when_largest_residual_is_below": 0, "stop_run_when_maximum_number_of_time_steps_is_reached": true, "maximum_number_of_time_steps": 4)";
-    const SimulationConfig config = configOf(folder, options);
-    runQuietly(config);
-    const Estimate estimate = resource_estimate::estimate(config);
-    EXPECT_EQ(estimate.steps, 4);
-    EXPECT_TRUE(estimate.stopsAtStepLimit);
-    EXPECT_EQ(linesOf(folder + "/Serie.dat"), 4u);
-    expectEstimateToMatchFiles(estimate, folder, false);
 }
 
 namespace {
@@ -694,7 +679,7 @@ TEST_F(MissingGpuTest, TheMessageNamesTheGpusThatThisComputerLacksAndTheFieldsOn
     RunOptions options = everythingOff();
     options.gpuOfVelocityZAndPotential = std::to_string(count + 4);
     const SimulationConfig config = configOf(folders.inside("far").string(), options);
-    const std::string expected = "The configuration puts fields on GPU " + std::to_string(count + 4) + " (gpu.velocity_z, gpu.electric_potential), and this computer has " +
+    const std::string expected = "The configuration puts fields on GPU " + std::to_string(count + 4) + " (gpu.velocity.z, gpu.electric_potential), and this computer has " +
                                  whatTheComputerHas(count) + ". Set gpu_index_that_holds_and_solves_this_field in each of those gpu sections to a GPU that this computer has.";
     EXPECT_EQ(lackingGpusMessage(config), expected);
     EXPECT_EQ(lackingGpusMessage(resource_estimate::estimate(config), count), expected) << "the configuration's message is the estimate's message for the GPUs that CUDA reports";
@@ -785,7 +770,7 @@ TEST_F(CheckConfigEstimateTest, AFileThatIsNotAcceptedGetsNoEstimate) {
     const std::filesystem::path file = folders.inside("bad.json");
     {
         std::ofstream out(file);
-        out << sayingToCheck(R"({ "grid": { "grid_length_x": 4 } })");
+        out << sayingToCheck(R"({ "grid_length": { "x": 4 } })");
     }
     const CommandResult result = runFile(file.string(), folders.inside("where_the_run_would_go"));
     EXPECT_EQ(result.status, 1);

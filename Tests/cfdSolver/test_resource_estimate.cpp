@@ -119,7 +119,7 @@ MachineResources oneGpu(uint64_t freeBytes) { return machineWith(1, {{0, "Test G
 /**
  * @brief Expects every setting named in `text` to exist.
  *
- * A word is taken as the name of a setting when it joins a section's name to a setting's name with a dot, as `numerics.delta_t` does, or when it has the
+ * A word is taken as the name of a setting when it joins a section's name to a setting's name with a dot, as `numerics.total_time` does, or when it has the
  * long snake-case shape that the settings have; the first kind must be a setting's path or a section's, and the second a setting's name.
  */
 void expectSettingNamesToExist(const std::string& text) {
@@ -223,35 +223,13 @@ TEST(ResourceEstimateTest, AVeryLongRunIsCountedByItsQuotient) {
     EXPECT_NEAR((double)steps, 1e13, 1e13 * 1e-9) << "ten trillion steps are not stepped through to be counted";
 }
 
-TEST(ResourceEstimateTest, TheStepLimitCapsTheCountWhenTheRunEnforcesIt) {
-    SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
-    Estimate estimate = resource_estimate::estimate(config);
-    EXPECT_EQ(estimate.steps, 1000);
-    EXPECT_FALSE(estimate.stopsAtStepLimit);
-
-    config.maxIterations = 50;
-    estimate = resource_estimate::estimate(config);
-    EXPECT_EQ(estimate.steps, 1000) << "a limit that the run does not enforce stops nothing, as in the original";
-    EXPECT_FALSE(estimate.stopsAtStepLimit);
-
-    config.enforceMaxIterations = true;
-    estimate = resource_estimate::estimate(config);
-    EXPECT_EQ(estimate.steps, 50);
-    EXPECT_TRUE(estimate.stopsAtStepLimit);
-
-    config.maxIterations = 5000;
-    estimate = resource_estimate::estimate(config);
-    EXPECT_EQ(estimate.steps, 1000) << "a limit above the number of steps changes nothing";
-    EXPECT_FALSE(estimate.stopsAtStepLimit);
-}
-
 TEST(ResourceEstimateTest, GpuMemoryOfASmallGridIsTheSumOfItsArrays) {
     SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
     const Estimate estimate = resource_estimate::estimate(config);
     ASSERT_EQ(estimate.gpus.size(), 1u);
     const GpuUse& gpu = estimate.gpus[0];
     EXPECT_EQ(gpu.device, 0);
-    EXPECT_EQ(gpu.holds, (std::vector<std::string>{"gpu.temperature", "gpu.velocity_x", "gpu.velocity_y", "gpu.velocity_z", "gpu.pressure", "gpu.electric_potential"}));
+    EXPECT_EQ(gpu.holds, (std::vector<std::string>{"gpu.temperature", "gpu.velocity.x", "gpu.velocity.y", "gpu.velocity.z", "gpu.pressure", "gpu.electric_potential"}));
     EXPECT_EQ(gpu.fieldBytes, 1810u * 8u);
     EXPECT_EQ(gpu.solverBytes, 895u * 8u);
     EXPECT_EQ(gpu.meshBytes, 40u * 8u);
@@ -295,8 +273,8 @@ TEST(ResourceEstimateTest, FieldsOnDifferentGpusAreCountedOnTheirOwnGpuAndEachGp
     EXPECT_EQ(estimate.gpus[1].device, 1);
     EXPECT_EQ(estimate.gpus[2].device, 2);
     EXPECT_EQ(gpuRow(estimate, 0).holds, (std::vector<std::string>{"gpu.temperature", "gpu.pressure"}));
-    EXPECT_EQ(gpuRow(estimate, 1).holds, (std::vector<std::string>{"gpu.velocity_x", "gpu.velocity_y"}));
-    EXPECT_EQ(gpuRow(estimate, 2).holds, (std::vector<std::string>{"gpu.velocity_z", "gpu.electric_potential"}));
+    EXPECT_EQ(gpuRow(estimate, 1).holds, (std::vector<std::string>{"gpu.velocity.x", "gpu.velocity.y"}));
+    EXPECT_EQ(gpuRow(estimate, 2).holds, (std::vector<std::string>{"gpu.velocity.z", "gpu.electric_potential"}));
     EXPECT_EQ(gpuRow(estimate, 0).fieldBytes, 6000u);
     EXPECT_EQ(gpuRow(estimate, 0).solverBytes, 2640u);
     EXPECT_EQ(gpuRow(estimate, 0).meshBytes, 320u);
@@ -578,8 +556,8 @@ TEST(ResourceEstimateTest, TheReportNamesTheGridThePrecisionAndTheFieldsOfEachGp
     const std::string text = render(estimate, oneGpu(kPlentiful));
     EXPECT_TRUE(says(text, "GPU memory, in double precision on a grid of 4 x 4 x 4 intervals:")) << text;
     EXPECT_TRUE(says(text, "GPU 0: 21.4 KiB (fields 14.1 KiB, solver matrices 6.99 KiB, mesh 320 B)")) << text;
-    EXPECT_TRUE(says(text, "holding gpu.temperature, gpu.velocity_x, gpu.velocity_y, gpu.velocity_z, gpu.pressure, gpu.electric_potential.")) << text;
-    EXPECT_TRUE(says(text, "Time steps: at most 1000 (numerics.delta_t 0.1 divided by numerics.time_step_size 0.0001)")) << text;
+    EXPECT_TRUE(says(text, "holding gpu.temperature, gpu.velocity.x, gpu.velocity.y, gpu.velocity.z, gpu.pressure, gpu.electric_potential.")) << text;
+    EXPECT_TRUE(says(text, "Time steps: at most 1000 (numerics.total_time 0.1 divided by numerics.time_step_size 0.0001)")) << text;
 }
 
 TEST(ResourceEstimateTest, TheReportWritesTheDurationAndTheTimeStepWithFourSignificantDigits) {
@@ -588,7 +566,7 @@ TEST(ResourceEstimateTest, TheReportWritesTheDurationAndTheTimeStepWithFourSigni
     config.timeStep = 0.0001234567;
     const Estimate estimate = resource_estimate::estimate(config);
     const std::string text = render(estimate, oneGpu(kPlentiful));
-    EXPECT_TRUE(says(text, "Time steps: at most " + std::to_string(estimate.steps) + " (numerics.delta_t 0.1235 divided by numerics.time_step_size 0.0001235)")) << text;
+    EXPECT_TRUE(says(text, "Time steps: at most " + std::to_string(estimate.steps) + " (numerics.total_time 0.1235 divided by numerics.time_step_size 0.0001235)")) << text;
 }
 
 TEST(ResourceEstimateTest, TheReportSaysWhetherTheGpuHasRoomAtTheBoundaries) {
@@ -727,8 +705,6 @@ TEST(ResourceEstimateTest, NoLineOfTheReportIsWiderThanAHundredColumns) {
 
 TEST(ResourceEstimateTest, EverySettingTheReportNamesIsARealSetting) {
     SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
-    config.enforceMaxIterations = true;
-    config.maxIterations = 20;
     for (const Precision precision : {Precision::Double, Precision::Single}) {
         config.precision = precision;
         const Estimate estimate = resource_estimate::estimate(config);
@@ -736,19 +712,12 @@ TEST(ResourceEstimateTest, EverySettingTheReportNamesIsARealSetting) {
         expectSettingNamesToExist(render(estimate, oneGpu(kPlentiful)));
         expectSettingNamesToExist(render(estimate, machineWith(0, {}, std::nullopt, std::nullopt)));
     }
-    config.enforceMaxIterations = false;
-    expectSettingNamesToExist(render(resource_estimate::estimate(config), oneGpu(kPlentiful)));
 }
 
-TEST(ResourceEstimateTest, TheReportSaysWhereTheStepLimitCameFrom) {
-    SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
-    std::string text = render(resource_estimate::estimate(config), oneGpu(kPlentiful));
+TEST(ResourceEstimateTest, TheReportSaysThatAnEarlyStopMeansFewerStepsAndHowToFindOutHowLongTheyTake) {
+    const SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
+    const std::string text = render(resource_estimate::estimate(config), oneGpu(kPlentiful));
     EXPECT_TRUE(says(text, "fewer if every residual falls below numerics.stop_early_when_largest_residual_is_below first")) << text;
-    config.enforceMaxIterations = true;
-    config.maxIterations = 20;
-    text = render(resource_estimate::estimate(config), oneGpu(kPlentiful));
-    EXPECT_TRUE(says(text, "Time steps: at most 20")) << text;
-    EXPECT_TRUE(says(text, "the limit that numerics.maximum_number_of_time_steps sets")) << text;
     EXPECT_TRUE(says(text, "set program.what_to_do_with_this_file to \"measure_speed\" in the file and run it again")) << "it says how to find out how long they take";
 }
 
@@ -760,10 +729,10 @@ TEST(ResourceEstimateTest, AGpuThatTheComputerLacksIsNamedWithTheFieldsThatAreOn
     EXPECT_EQ(lackingGpusMessage(estimate, 4), "");
 
     EXPECT_EQ(lackingGpusMessage(estimate, 2),
-              "The configuration puts fields on GPU 2 (gpu.velocity_y, gpu.velocity_z), and this computer has 2 GPUs, numbered 0 to 1. "
+              "The configuration puts fields on GPU 2 (gpu.velocity.y, gpu.velocity.z), and this computer has 2 GPUs, numbered 0 to 1. "
               "Set gpu_index_that_holds_and_solves_this_field in each of those gpu sections to a GPU that this computer has.");
-    EXPECT_TRUE(says(lackingGpusMessage(estimate, 1), "GPU 1 (gpu.velocity_x) and GPU 2 (gpu.velocity_y, gpu.velocity_z), and this computer has 1 GPU, numbered 0."));
-    EXPECT_TRUE(says(lackingGpusMessage(estimate, 0), "GPU 0 (gpu.temperature, gpu.pressure, gpu.electric_potential), GPU 1 (gpu.velocity_x) and GPU 2 (gpu.velocity_y, gpu.velocity_z), "
+    EXPECT_TRUE(says(lackingGpusMessage(estimate, 1), "GPU 1 (gpu.velocity.x) and GPU 2 (gpu.velocity.y, gpu.velocity.z), and this computer has 1 GPU, numbered 0."));
+    EXPECT_TRUE(says(lackingGpusMessage(estimate, 0), "GPU 0 (gpu.temperature, gpu.pressure, gpu.electric_potential), GPU 1 (gpu.velocity.x) and GPU 2 (gpu.velocity.y, gpu.velocity.z), "
                                                     "and this computer has no CUDA GPU."));
     expectSettingNamesToExist(lackingGpusMessage(estimate, 0));
     expectSettingNamesToExist(lackingGpusMessage(estimate, 1));
@@ -803,13 +772,12 @@ TEST(SpeedReportTest, TheReportSaysWhichPrecisionWasTimed) {
     EXPECT_TRUE(says(text, "Stepping: 51.2 ms a step in double precision, the mean of 10 steps")) << text;
 }
 
-TEST(SpeedReportTest, ARunThatEndsAtTheStepLimitSaysSo) {
+TEST(SpeedReportTest, TheRunLineMultipliesTheTimeOfAStepByTheNumberOfStepsAndSaysAnEarlyStopTakesFewer) {
     SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
-    config.enforceMaxIterations = true;
-    config.maxIterations = 200;
+    config.runDuration = 199.5 * config.timeStep;
     const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
     EXPECT_TRUE(says(text, "The run: at most 200 steps, so about 10.2 s of stepping")) << text;
-    EXPECT_TRUE(says(text, "That is the limit that numerics.maximum_number_of_time_steps sets")) << text;
+    EXPECT_TRUE(says(text, "It takes fewer steps if every residual falls below numerics.stop_early_when_largest_residual_is_below first")) << text;
 }
 
 TEST(SpeedReportTest, LongRunsAreWrittenInTheUnitAPersonThinksIn) {
@@ -836,13 +804,9 @@ TEST(SpeedReportTest, WhatTheTimedStepsLeaveOutIsSaid) {
 TEST(SpeedReportTest, NoLineIsWiderThanAHundredColumnsAndEverySettingNamedIsReal) {
     SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
     config.runConservationChecks = true;
-    config.enforceMaxIterations = true;
-    config.maxIterations = 200;
     const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
     expectLinesToFit(text);
     expectSettingNamesToExist(text);
-    config.enforceMaxIterations = false;
-    expectSettingNamesToExist(renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config));
 }
 
 /// The plan of the command times at least three steps and at most twenty, and goes on past three while the timed steps have taken less than ten seconds.

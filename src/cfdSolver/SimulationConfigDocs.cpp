@@ -74,31 +74,11 @@ std::string defaultDescription(const Setting& setting) {
     return describeValue(setting.valueOf(SimulationConfig{}));
 }
 
-/// @return The names earlier files gave the setting in its own section, separated by commas.
-std::string earlierNamesText(const Setting& setting) {
-    std::string names;
-    for (const std::string& earlier : setting.earlierNames) names += (names.empty() ? "" : ", ") + earlier;
-    return names;
-}
-
-/// @return The earlier names and the earlier full paths of the setting, separated by commas.
-std::string everyEarlierNameText(const Setting& setting) {
-    std::string names = earlierNamesText(setting);
-    for (const std::string& earlier : setting.earlierPaths) names += (names.empty() ? "" : ", ") + earlier;
-    return names;
-}
-
 /// @return The meaning of each choice, one per line, each line starting with `indent`.
 std::string choiceLines(const Setting& setting, const std::string& indent) {
     std::string text;
     for (const ChoiceOption& option : setting.choices) {
-        text += indent + "\"" + option.name + "\"";
-        if (!option.otherSpellings.empty()) {
-            text += " (also";
-            for (const std::string& other : option.otherSpellings) text += " \"" + other + "\"";
-            text += ")";
-        }
-        text += ": " + option.meaning + "\n";
+        text += indent + "\"" + option.name + "\": " + option.meaning + "\n";
     }
     return text;
 }
@@ -177,11 +157,11 @@ struct FieldOnGpu {
 
 /// @return Every field with its GPU in `config`, in the order of the gpu section of the file.
 std::vector<FieldOnGpu> fieldsOf(const SimulationConfig& config) {
-    return {{"temperature", config.gpuTemperature.device}, {"velocity_x", config.gpuVelocity.x.device}, {"velocity_y", config.gpuVelocity.y.device},
-            {"velocity_z", config.gpuVelocity.z.device},   {"pressure", config.gpuPressure.device},    {"electric_potential", config.gpuPotential.device}};
+    return {{"temperature", config.gpuTemperature.device}, {"velocity.x", config.gpuVelocity.x.device}, {"velocity.y", config.gpuVelocity.y.device},
+            {"velocity.z", config.gpuVelocity.z.device},   {"pressure", config.gpuPressure.device},    {"electric_potential", config.gpuPotential.device}};
 }
 
-/// @return The fields that `config` puts on GPU `device`, written as a sentence would, such as "velocity_x, velocity_z and electric_potential".
+/// @return The fields that `config` puts on GPU `device`, written as a sentence would, such as "velocity.x, velocity.z and electric_potential".
 std::string fieldsOnGpu(const SimulationConfig& config, int device) {
     std::vector<std::string> names;
     for (const FieldOnGpu& field : fieldsOf(config))
@@ -223,8 +203,7 @@ std::string exampleHeader(ExampleFor machine) {
 /// @return The lines that open the reference manual, which say how to read an entry.
 std::string referenceIntroduction() {
     return "The names are long on purpose: each says what the setting does. A setting that the file leaves out takes the default listed here, and a setting\n"
-           "marked required has none: the file must give it. Under each setting, \"Fortran\" says which variable or line of the original program it replaces, and\n"
-           "\"Earlier names\" lists the names that earlier files gave it, which are still accepted.\n\n";
+           "marked required has none: the file must give it. Under each setting, \"Fortran\" says which variable or line of the original program it replaces.\n\n";
 }
 
 /// @return The list of the sections, each linked to its place in the reference manual.
@@ -235,12 +214,11 @@ std::string referenceContents() {
     return contents;
 }
 
-/// @return The bulleted facts of a setting: its type, its default, its earlier names, its Fortran origin, its cost and its choices.
+/// @return The bulleted facts of a setting: its type, its default, its Fortran origin, its cost and its choices.
 std::string referenceFacts(const Setting& setting) {
     std::ostringstream out;
     out << "- Type: " << typeDescription(setting) << "\n";
     out << "- Default: " << (setting.isRequired ? "none, required" : "`" + defaultDescription(setting) + "`") << "\n";
-    if (!setting.earlierNames.empty()) out << "- Earlier names, still accepted: `" << earlierNamesText(setting) << "`\n";
     if (!setting.fortranOrigin.empty()) out << "- Fortran: " << setting.fortranOrigin << "\n";
     if (!setting.cost.empty()) out << "- Cost: " << setting.cost << "\n";
     if (setting.kind == ValueKind::Choice) out << "- Choices:\n" << choiceLines(setting, "  - ");
@@ -304,8 +282,6 @@ std::string renderSettingHelp(const Setting& setting) {
     out << setting.path() << "\n";
     out << "    Type:        " << typeDescription(setting) << "\n";
     out << "    Default:     " << defaultDescription(setting) << "\n";
-    const std::string earlierNames = everyEarlierNameText(setting);
-    if (!earlierNames.empty()) out << "    Earlier names: " << earlierNames << "\n";
     if (!setting.fortranOrigin.empty()) out << wrapText("Fortran: " + setting.fortranOrigin, 100, "    ");
     out << "\n" << wrapText(setting.summary, 100, "    ");
     if (setting.kind == ValueKind::Choice) out << "\n" << choiceLines(setting, "      ");
@@ -327,7 +303,7 @@ std::string renderSettingList() {
             out << wrapText(setting->summary, 100, "      ");
         }
     }
-    out << "\nRun `cfdSolver --explain <word>` for the full documentation of every setting whose name, earlier name, Fortran variable or summary contains the word.\n";
+    out << "\nRun `cfdSolver --explain <word>` for the full documentation of every setting whose name, Fortran variable or summary contains the word.\n";
     return out.str();
 }
 
@@ -336,17 +312,14 @@ std::string renderSearch(const std::string& word) {
     std::ostringstream out;
     size_t matches = 0;
     for (const Setting& setting : allSettings()) {
-        std::string haystack = lowered(setting.path() + " " + everyEarlierNameText(setting) + " " + setting.fortranOrigin + " " + setting.summary);
+        std::string haystack = lowered(setting.path() + " " + setting.fortranOrigin + " " + setting.summary);
         if (haystack.find(wanted) == std::string::npos) continue;
         if (matches++) out << "\n";
         out << renderSettingHelp(setting);
     }
     if (matches) return out.str();
     std::vector<std::string> names;
-    for (const Setting& setting : allSettings()) {
-        names.push_back(setting.name.size() > 2 ? setting.name : setting.path());
-        for (const std::string& earlier : setting.earlierNames) names.push_back(earlier);
-    }
+    for (const Setting& setting : allSettings()) names.push_back(setting.name.size() > 2 ? setting.name : setting.path());
     std::string text = "No setting mentions \"" + word + "\".";
     const std::vector<std::string> close = closestNames(word, names);
     if (!close.empty()) {
