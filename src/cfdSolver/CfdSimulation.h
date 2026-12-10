@@ -60,8 +60,8 @@ public:
     /**
      * @brief Takes steps of the time scheme and times them, as a rehearsal of a run: it writes nothing and prints nothing. Call once, after initialize(), instead of run().
      *
-     * Each step does the work that a run's step does on the GPUs: the time scheme, the quantities of Serie.dat and History.dat where the run records them, and the
-     * accumulation of the time averages where they are on. It makes no conservation check, which prints its findings and takes longer than an ordinary step.
+     * Each step does the work that a run's step does on the GPUs: the time scheme, the measurement of the residuals at the steps where a run makes it, the
+     * quantities of Serie.dat and History.dat where the run records them, and the accumulation of the time averages where they are on. It makes no conservation check, which prints its findings and takes longer than an ordinary step.
      * It waits for every GPU to be idle before the clock is read.
      * The flow it leaves is that of a run that has taken the steps, which is no use for anything else.
      * @param plan How many steps to take, and how many of them to time.
@@ -77,10 +77,11 @@ private:
     /// @brief Why a run ended.
     enum class StopReason { Converged, EndTimeReached, StepLimit };
 
-    Residuals<Real> advanceFlow(bool makeConservationCheck);
+    std::optional<Residuals<Real>> advanceFlow(bool makeConservationCheck);
     void rehearseStep();
-    Residuals<Real> step(RunLog& log, const FieldFiles<Real>& files, double endTime);
-    std::optional<StopReason> stopReason(const Residuals<Real>& residuals, double endTime) const;
+    std::optional<Residuals<Real>> step(RunLog& log, const FieldFiles<Real>& files, double endTime);
+    std::optional<StopReason> stopReason(const std::optional<Residuals<Real>>& residuals, double endTime) const;
+    bool converged(const Residuals<Real>& residuals) const;
     void finishRun(const RunLog& log, const FieldFiles<Real>& files, StopReason reason);
     void startFresh();
     void noteInitialFieldsFile(const initial_fields_file::Contents<Real>& file);

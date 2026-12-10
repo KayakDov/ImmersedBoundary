@@ -187,6 +187,12 @@ struct SimulationConfig {
         return own ? *own : meshStretchingFactor;
     }
 
+    /// @return Whether the progress report is printed at step number `step`, counted from 1 at the first step of the run.
+    bool reportsAtStep(int step) const { return step % printEvery == 0; }
+
+    /// @return Whether anything uses the residuals of step number `step`: the stop test, which looks at every step while its threshold is above 0, and the progress report, which prints them at the steps that reportsAtStep() names.
+    bool usesResidualsAtStep(int step) const { return epsConvergence > 0.0 || reportsAtStep(step); }
+
     /// @return How many extra history probes there are: the length of the longest of the three position lists. crossCheck() requires every list that is not empty to be that long.
     size_t extraHistoryProbeCount() const {
         return std::max({extraHistoryProbePositions.x.size(), extraHistoryProbePositions.y.size(), extraHistoryProbePositions.z.size()});

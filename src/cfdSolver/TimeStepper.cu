@@ -37,30 +37,32 @@ TimeStepper<Real>::TimeStepper(const SimulationConfig& config, const Coefficient
       correctionSize_(fields.pressureCorrection.handle(), residualBatch_.slot(correctionSlot)) {}
 
 template<typename Real>
-Residuals<Real> TimeStepper<Real>::advance() {
-    const Residuals<Real> residuals = solveStep();
+std::optional<Residuals<Real>> TimeStepper<Real>::advance(bool residualsWanted) {
+    const std::optional<Residuals<Real>> residuals = solveStep(residualsWanted);
     advanceTimeLevels();
     return residuals;
 }
 
 template<typename Real>
-Residuals<Real> TimeStepper<Real>::advance(ConservationCheck<Real>& check) {
-    const Residuals<Real> residuals = solveStep();
+std::optional<Residuals<Real>> TimeStepper<Real>::advance(ConservationCheck<Real>& check, bool residualsWanted) {
+    const std::optional<Residuals<Real>> residuals = solveStep(residualsWanted);
     check.run();
     advanceTimeLevels();
     return residuals;
 }
 
-/// Everything of a step but the shift of the time levels. When it returns every stream is idle, the new level is solved and corrected, and the pressure is updated.
+/// Everything of a step but the shift of the time levels. When it returns every stream is idle, the new level is solved and corrected, and the pressure is updated. Reading the residuals waits for the streams; a step that does not measure them waits for the streams itself.
 template<typename Real>
-Residuals<Real> TimeStepper<Real>::solveStep() {
+std::optional<Residuals<Real>> TimeStepper<Real>::solveStep(bool residualsWanted) {
     fields_.remote.release();
     launchTemperature();
     launchPotential();
     launchVelocityY();
     launchForcedVelocities();
     projectVelocity();
-    return measureResiduals();
+    if (residualsWanted) return measureResiduals();
+    fields_.synch();
+    return std::nullopt;
 }
 
 template<typename Real>

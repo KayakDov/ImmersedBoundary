@@ -397,6 +397,7 @@ It is an interval, as in the original: a run that starts at clock time t0 stops 
 - Default: `1e-06`
 - Earlier names, still accepted: `eps_convergence`
 - Fortran: EpsCnv, Conv.dat
+- Cost: Five reductions over the fields, and the copy of their results to the host, at every step while this is above 0. At 0 they are made only at the steps that print a progress report.
 
 After each step the program measures how much each solved field changed over the step, as a relative difference: RNSx, RNSy and RNSz for the three velocity components and RTmpr for the temperature. The run ends once the largest of the four is below this threshold, which means the flow has reached a steady state. This is the original's test `max(RNSx, RNSy, RNSz, RTmpr) < EpsCnv` in Solution_time_Q2D.f90. Set it to 0 to never stop early.
 
@@ -440,7 +441,7 @@ The original has no step limit: a run ends when the simulated time has been adva
 - Earlier names, still accepted: `print_progress_every_this_many_time_steps, print_every`
 - Fortran: Iprint, Conv.dat (its magnitude)
 
-A report gives the step number, the time step, the clock, the end time and the five residuals RNSx, RNSy, RNSz, RTmpr and RDP, in the format of the original's progress lines. The original's Iprint also carried the restart choice in its sign (negative: read initial values from a file); here that is the separate setting resume_from_this_restart_file.
+A report gives the step number, the time step, the clock, the end time and the five residuals RNSx, RNSy, RNSz, RTmpr and RDP, in the format of the original's progress lines. The original's Iprint also carried the restart choice in its sign (negative: read initial values from a file); here that is the separate setting resume_from_this_restart_file. The residuals are measured at the steps that print a report, and at every step while stop_early_when_largest_residual_is_below is above 0.
 
 #### `numerics.floating_point_precision`
 

@@ -8,6 +8,7 @@
 #define CFDSOLVER_TIMESTEPPER_H
 
 #include <array>
+#include <optional>
 
 #include "fields/FirstCellZero.h"
 #include "fields/FlowFields.h"
@@ -42,20 +43,23 @@ public:
 
     /**
      * @brief Advances every field by one time step.
-     * @return How much the step changed the flow.
+     * @param residualsWanted Whether to measure how much the step changed the flow. Measuring is five passes over the fields and a copy of five numbers
+     * from each GPU, which a step whose residuals nobody uses is spared. The step ends the same way either way, with every stream idle.
+     * @return How much the step changed the flow; nothing if `residualsWanted` is false.
      */
-    Residuals<Real> advance();
+    std::optional<Residuals<Real>> advance(bool residualsWanted);
 
     /**
      * @brief Advances every field by one time step and runs a conservation check on the result, where the original runs its Check:
      * after the velocity is corrected and the pressure updated, before the time levels advance.
      * @param check The check to run.
-     * @return How much the step changed the flow.
+     * @param residualsWanted As for the other advance().
+     * @return How much the step changed the flow; nothing if `residualsWanted` is false.
      */
-    Residuals<Real> advance(ConservationCheck<Real>& check);
+    std::optional<Residuals<Real>> advance(ConservationCheck<Real>& check, bool residualsWanted);
 
 private:
-    Residuals<Real> solveStep();
+    std::optional<Residuals<Real>> solveStep(bool residualsWanted);
     void launchTemperature();
     void launchPotential();
     void launchVelocityX();

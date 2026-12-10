@@ -313,7 +313,7 @@ TEST(FieldSharingRunTest, AutomaticStepsRunWhereTheGpusCannotReadEachOther) {
     Rig<double> rig(splitConfig(FieldSharing::Automatic));
     EXPECT_EQ(rig.fields.remote.copying(), !gpusReadEachOther());
     TimeStepper<double> stepper(rig.config, rig.coefficients, rig.meshes, rig.fields);
-    EXPECT_NO_THROW(stepper.advance());
+    EXPECT_NO_THROW(stepper.advance(true));
 }
 
 /// Copying every time step leaves the flow as a direct step does, when both run from the same flow.
@@ -324,7 +324,7 @@ TEST(FieldSharingRunTest, StepsThatCopyLeaveTheSameFlowAsStepsThatDoNot) {
     TimeStepper<double> directStepper(direct.config, direct.coefficients, direct.meshes, direct.fields);
     TimeStepper<double> copiedStepper(copied.config, copied.coefficients, copied.meshes, copied.fields);
     for (int step = 0; step < 3; ++step) {
-        const Residuals<double> a = directStepper.advance(), b = copiedStepper.advance();
+        const Residuals<double> a = directStepper.advance(true).value(), b = copiedStepper.advance(true).value();
         EXPECT_EQ(a.temperature, b.temperature);
         EXPECT_EQ(a.velocity.x, b.velocity.x);
     }
@@ -381,8 +381,8 @@ TEST(FieldSharingEstimateTest, TheCopiesTakeTheMemoryTheEstimateCounts) {
     Rig<double> rig(config);
     const uint64_t before0 = freeBytesOf(0), before1 = freeBytesOf(1);
     TimeStepper<double> stepper(rig.config, rig.coefficients, rig.meshes, rig.fields);
-    stepper.advance();
-    stepper.advance();
+    stepper.advance(true);
+    stepper.advance(true);
     const uint64_t taken0 = before0 - freeBytesOf(0), taken1 = before1 - freeBytesOf(1);
     constexpr uint64_t slack = 64ull << 20;
     EXPECT_GE((double)taken0, 0.9 * (double)estimate.gpus[0].copyBytes);

@@ -527,6 +527,8 @@ std::vector<Setting> buildSettings() {
                      "largest of the four is below this threshold, which means the flow has reached a steady state. This is the "
                      "original's test `max(RNSx, RNSy, RNSz, RTmpr) < EpsCnv` in Solution_time_Q2D.f90. Set it to 0 to never stop "
                      "early.")
+            .cost("Five reductions over the fields, and the copy of their results to the host, at every step while this is above 0. At 0 they "
+                  "are made only at the steps that print a progress report.")
             .fortran("EpsCnv, Conv.dat")
             .bind([](auto& c) -> auto& { return c.epsConvergence; }));
     add(Entry("numerics", "include_pressure_correction_residual_in_stop_test")
@@ -556,7 +558,8 @@ std::vector<Setting> buildSettings() {
             .details("A report gives the step number, the time step, the clock, the end time and the five residuals RNSx, RNSy, RNSz, "
                      "RTmpr and RDP, in the format of the original's progress lines. The original's Iprint also carried the "
                      "restart choice in its sign (negative: read initial values from a file); here that is the separate setting "
-                     "resume_from_this_restart_file.")
+                     "resume_from_this_restart_file. The residuals are measured at the steps that print a report, and at every step while "
+                     "stop_early_when_largest_residual_is_below is above 0.")
             .fortran("Iprint, Conv.dat (its magnitude)")
             .bind([](auto& c) -> auto& { return c.printEvery; }));
 

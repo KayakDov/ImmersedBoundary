@@ -754,9 +754,9 @@ TEST(ConservationCheckTest, TheCheckInsideAStepMeasuresThatStepAndChangesNothing
     ConservationCheck<double> check(checked.config, checked.meshes, checked.fields);
 
     testing::internal::CaptureStdout();
-    const Residuals<double> withCheck = checkedStepper.advance(check);
+    const Residuals<double> withCheck = checkedStepper.advance(check, true).value();
     const std::string printed = testing::internal::GetCapturedStdout();
-    const Residuals<double> withoutCheck = plainStepper.advance();
+    const Residuals<double> withoutCheck = plainStepper.advance(true).value();
 
     expectSameMaximum("residual of Vx", withoutCheck.velocity.x, withCheck.velocity.x, 1e-12);
     expectSameMaximum("residual of Vy", withoutCheck.velocity.y, withCheck.velocity.y, 1e-12);

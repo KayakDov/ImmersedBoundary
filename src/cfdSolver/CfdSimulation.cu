@@ -140,21 +140,22 @@ void CfdSimulation<Real>::reportSinglePrecision(const RunLog& log) const {
                    config_.epsConvergence);
 }
 
-/// The conservation check, where the run makes one and the caller wants it, is part of the step: it looks at the flow between the correction of the velocity and the advance of the time levels.
+/// The conservation check, where the run makes one and the caller wants it, is part of the step: it looks at the flow between the correction of the velocity and the advance of the time levels. The residuals are measured only at the steps where something uses them.
 template<typename Real>
-Residuals<Real> CfdSimulation<Real>::advanceFlow(bool makeConservationCheck) {
+std::optional<Residuals<Real>> CfdSimulation<Real>::advanceFlow(bool makeConservationCheck) {
     ++iteration_;
     elapsedTime_ += config_.timeStep;
     const bool checkNow = makeConservationCheck && conservationCheck_ && iteration_ % config_.conservationCheckEvery == 0;
-    return checkNow ? stepper_.advance(*conservationCheck_) : stepper_.advance();
+    const bool residualsWanted = config_.usesResidualsAtStep(iteration_);
+    return checkNow ? stepper_.advance(*conservationCheck_, residualsWanted) : stepper_.advance(residualsWanted);
 }
 
 template<typename Real>
-Residuals<Real> CfdSimulation<Real>::step(RunLog& log, const FieldFiles<Real>& files, double endTime) {
-    const Residuals<Real> residuals = advanceFlow(true);
+std::optional<Residuals<Real>> CfdSimulation<Real>::step(RunLog& log, const FieldFiles<Real>& files, double endTime) {
+    const std::optional<Residuals<Real>> residuals = advanceFlow(true);
     if (log.recordsSerie() && iteration_ % config_.serieEvery == 0) recordSerie(log);
     if (timeAverage_) timeAverage_->accumulate(elapsedTime_);
-    if (iteration_ % config_.printEvery == 0) reportIteration(log, residuals, endTime);
+    if (config_.reportsAtStep(iteration_)) reportIteration(log, residuals.value(), endTime);
     if (iteration_ % config_.checkpointEvery == 0) writeCheckpoint(log);
     const long long stepNumber = stepNumberAtStart_ + iteration_;
     if (config_.snapshotEvery > 0 && stepNumber % config_.snapshotEvery == 0) writeSnapshot(log, files, stepNumber);
@@ -194,14 +195,20 @@ resource_estimate::SpeedMeasurement CfdSimulation<Real>::timeSteps(const resourc
     return measurement;
 }
 
-/// The original's order: convergence first, then the end time. Its ItMax stops nothing; the step limit is this program's own, off unless the configuration turns it on.
+/// The original's order: convergence first, then the end time. Its ItMax stops nothing; the step limit is this program's own, off unless the configuration turns it on. A step that measured no residuals cannot have converged.
 template<typename Real>
-std::optional<typename CfdSimulation<Real>::StopReason> CfdSimulation<Real>::stopReason(const Residuals<Real>& residuals, double endTime) const {
-    const Real worst = config_.includePressureCorrectionInConvergence ? residuals.worstWithPressureCorrection() : residuals.worst();
-    if (worst < (Real)config_.epsConvergence) return StopReason::Converged;
+std::optional<typename CfdSimulation<Real>::StopReason> CfdSimulation<Real>::stopReason(const std::optional<Residuals<Real>>& residuals, double endTime) const {
+    if (residuals && converged(*residuals)) return StopReason::Converged;
     if (!(elapsedTime_ < endTime)) return StopReason::EndTimeReached;
     if (config_.enforceMaxIterations && iteration_ >= config_.maxIterations) return StopReason::StepLimit;
     return std::nullopt;
+}
+
+/// Whether the largest residual is below the threshold. A NaN is below nothing, so a broken run never counts as converged.
+template<typename Real>
+bool CfdSimulation<Real>::converged(const Residuals<Real>& residuals) const {
+    const Real worst = config_.includePressureCorrectionInConvergence ? residuals.worstWithPressureCorrection() : residuals.worst();
+    return worst < (Real)config_.epsConvergence;
 }
 
 /// The checkpoint is the instantaneous final state, written before the averages replace the flow; the average along y then describes the averaged flow.
