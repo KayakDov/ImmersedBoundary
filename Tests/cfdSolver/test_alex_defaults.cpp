@@ -319,11 +319,6 @@ const Setting* settingAt(const std::string& path) {
     return nullptr;
 }
 
-/// @return The path of a file that ships in cfdSolver's source folder, found from the place of this test file, which is two folders below the project root.
-std::string shippedFilePath(const std::string& name) {
-    return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "src" / "cfdSolver" / name).lexically_normal().string();
-}
-
 /// @return The path of a document of cfdSolver, which ships in the folder docs/cfdSolver of the project, found from the place of this test file, which is two folders below the project root.
 std::string solverDocumentPath(const std::string& name) {
     return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "docs" / "cfdSolver" / name).lexically_normal().string();
@@ -336,8 +331,8 @@ std::string wholeFile(const std::string& path) {
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
-/// @return The path of the default configuration for `machine`, which ships in the folder exampleConfigs of cfdSolver's source folder.
-std::string shippedExampleFilePath(config_schema::ExampleFor machine) { return shippedFilePath("exampleConfigs/" + config_schema::exampleFileName(machine)); }
+/// @return The path of the default configuration for `machine`, which ships in the folder exampleConfigs of docs/cfdSolver.
+std::string shippedExampleFilePath(config_schema::ExampleFor machine) { return solverDocumentPath("exampleConfigs/" + config_schema::exampleFileName(machine)); }
 
 /// @return The two kinds of computer that a default configuration is written for.
 std::vector<config_schema::ExampleFor> bothMachines() { return {config_schema::ExampleFor::OneGpu, config_schema::ExampleFor::TwoGpus}; }
@@ -463,7 +458,7 @@ TEST(AlexDefaultsTest, TheDefaultConfigFilesShowTheValuesOfTheConvDatTheOriginal
  * send Alex to run a test by hand.
  */
 TEST(AlexDefaultsTest, NoFileOfExampleConfigsIsATest) {
-    const std::filesystem::path folder = shippedFilePath("exampleConfigs");
+    const std::filesystem::path folder = solverDocumentPath("exampleConfigs");
     ASSERT_TRUE(std::filesystem::is_directory(folder)) << folder;
     for (const auto& entry : std::filesystem::directory_iterator(folder)) {
         std::string name = entry.path().filename().string();

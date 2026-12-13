@@ -65,7 +65,7 @@ std::string usageText() {
            "  cfdSolver --reference-manual [<file>]    Prints the reference manual of every setting, in Markdown; or, given the README, rewrites the settings in it.\n"
            "  cfdSolver --help                         Prints this list.\n"
            "\n"
-           "A complete configuration to start from, with a comment on every line, is in the exampleConfigs folder of cfdSolver's source:\n" +
+           "A complete configuration to start from, with a comment on every line, is in the folder docs/cfdSolver/exampleConfigs of the project:\n" +
            exampleFileName(ExampleFor::OneGpu) + " for a computer with one GPU, " + exampleFileName(ExampleFor::TwoGpus) + " for one with two.\n";
 }
 

@@ -4,7 +4,7 @@
 # electric potential). That is twelve placements; the program's default is one of them.
 #
 # Usage, from the project folder, after building cfdSolver in build-term:
-#   bash Tests/cfdSolver/gpu_placement_trial.sh [grid intervals per axis, default 448] [base configuration, default exampleConfigs/default_config_two_gpu_machine.json]
+#   bash Tests/cfdSolver/gpu_placement_trial.sh [grid intervals per axis, default 448] [base configuration, default docs/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json]
 #
 # Writes its table to ForClaud.txt in the project folder and prints it. Each placement takes about a minute on a 448^3 grid.
 # It changes nothing else: every configuration it writes says "measure_speed", so the program takes a few steps of it and writes no files of the run.
@@ -13,7 +13,7 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD="$ROOT/build-term"
 GRID="${1:-448}"
-BASE_CONFIG="${2:-$ROOT/src/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json}"
+BASE_CONFIG="${2:-$ROOT/docs/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json}"
 LOG="$ROOT/ForClaud.txt"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

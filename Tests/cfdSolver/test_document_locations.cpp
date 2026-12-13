@@ -90,8 +90,8 @@ std::string withoutTrailingMarks(std::string word) {
 
 /**
  * @return The first parts of the places in the project that a document may name, each written from the project root. The folder exampleConfigs
- * is among them although it is not in the project root: it was beside the documents, so a document that still names it from there, without
- * src/cfdSolver before it, points nowhere.
+ * is among them although it is not in the project root: it is beside the documents, so a document that names it from there, without
+ * docs/cfdSolver before it, points nowhere.
  */
 const std::set<std::string>& firstPartsOfPlaces() {
     static const std::set<std::string> names = {"src", "Tests", "docs", "exampleConfigs"};

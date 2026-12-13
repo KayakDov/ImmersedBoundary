@@ -1164,11 +1164,6 @@ TEST(ConfigCommandsTest, AnUnknownOrIncompleteRequestPrintsTheUsageAndReturnsOne
 
 namespace {
 
-/// @return The path of a file that ships in cfdSolver's source folder, found from the place of this test file, which is two folders below the project root.
-std::string shippedFilePath(const std::string& name) {
-    return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "src" / "cfdSolver" / name).lexically_normal().string();
-}
-
 /// @return The path of a document of cfdSolver, which ships in the folder docs/cfdSolver of the project, found from the place of this test file, which is two folders below the project root.
 std::string solverDocumentPath(const std::string& name) {
     return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "docs" / "cfdSolver" / name).lexically_normal().string();
@@ -1181,8 +1176,8 @@ std::string wholeFile(const std::string& path) {
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
-/// @return The path of the default configuration for `machine`, which ships in the folder exampleConfigs of cfdSolver's source folder.
-std::string shippedExampleFilePath(config_schema::ExampleFor machine) { return shippedFilePath("exampleConfigs/" + config_schema::exampleFileName(machine)); }
+/// @return The path of the default configuration for `machine`, which ships in the folder exampleConfigs of docs/cfdSolver.
+std::string shippedExampleFilePath(config_schema::ExampleFor machine) { return solverDocumentPath("exampleConfigs/" + config_schema::exampleFileName(machine)); }
 
 /**
  * @param name What to call the file.
@@ -1239,7 +1234,7 @@ TEST(ShippedConfigFilesTest, TheTwoDefaultConfigFilesAreWhatTheTableOfSettingsRe
         ASSERT_NE(shipped.rfind("COULD NOT OPEN", 0), 0u) << shipped;
         const std::string rendered = config_schema::renderExampleConfig(machine);
         if (shipped == rendered) continue;
-        const std::string where = "src/cfdSolver/exampleConfigs/" + config_schema::exampleFileName(machine);
+        const std::string where = "docs/cfdSolver/exampleConfigs/" + config_schema::exampleFileName(machine);
         const std::string current = leftInTheTemporaryFolder(config_schema::exampleFileName(machine), rendered);
         ADD_FAILURE() << where << " is not what the table of settings renders. The current text is in " << current << "; copy it over the shipped file with: cp " << current << " " << where;
     }
@@ -1466,7 +1461,7 @@ std::string projectFilePath(const std::string& fromTheProjectRoot) {
 }
 
 /// Where the default files are, from the project root, as the documents write it.
-const std::string kDefaultFilesFolderAsTheDocumentsWriteIt = "src/cfdSolver/exampleConfigs/";
+const std::string kDefaultFilesFolderAsTheDocumentsWriteIt = "docs/cfdSolver/exampleConfigs/";
 
 } // namespace
 

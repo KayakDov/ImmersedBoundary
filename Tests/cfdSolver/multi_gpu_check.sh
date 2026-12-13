@@ -24,7 +24,7 @@ ROOT=$(realpath "$HERE/../..")
 BUILD="$ROOT/build-term"; LOG="$ROOT/ForClaud.txt"
 PROGRESS="$BUILD/multi_gpu_check_progress.txt"; PIDFILE="$BUILD/multi_gpu_check.pid"
 WORK="$BUILD/multi_gpu_check_runs"; SCRATCH="$BUILD/test_scratch"
-BASE_CONFIG="$ROOT/src/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json"
+BASE_CONFIG="$ROOT/docs/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json"
 ALL_STAGES="build tests memory timing"
 REFERENCE_SIZE=100
 GRID_SIZES=(100 128 160 192 224 256 288 320 352 384 416 448 480 512 544 576 608 640 672 704 736 768 800 832 864 896 928 960 992 1024)

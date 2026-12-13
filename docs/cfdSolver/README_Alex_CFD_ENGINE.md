@@ -105,7 +105,7 @@ that is a missing setting: tell him rather than editing the code.
 
 ## 3. The JSON files that already exist
 
-`src/cfdSolver/exampleConfigs/default_config_one_gpu_machine.json` and `src/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json`
+`docs/cfdSolver/exampleConfigs/default_config_one_gpu_machine.json` and `docs/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json`
 are complete files, for a computer with one GPU and for one with two, with every setting written out and explained line by line. Each
 runs as it is: a 100 x 100 x 100 case with the numbers of the Conv.dat that shipped with the original, which takes about a minute with
 the one-GPU file on a laptop GPU. For an experiment of your own, copy one of them and change its values.

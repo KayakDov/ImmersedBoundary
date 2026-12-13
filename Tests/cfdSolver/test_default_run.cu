@@ -193,9 +193,9 @@ std::set<std::string> filesLeftBy(const FinishedRun& run) {
     return left;
 }
 
-/// @return The path of the default file for `machine`, which ships in the folder exampleConfigs of cfdSolver's source folder, found from the place of this test file, which is two folders below the project root.
+/// @return The path of the default file for `machine`, which ships in the folder exampleConfigs of docs/cfdSolver, found from the place of this test file, which is two folders below the project root.
 std::filesystem::path shippedDefaultFile(config_schema::ExampleFor machine) {
-    return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "src" / "cfdSolver" / "exampleConfigs" / config_schema::exampleFileName(machine)).lexically_normal();
+    return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "docs" / "cfdSolver" / "exampleConfigs" / config_schema::exampleFileName(machine)).lexically_normal();
 }
 
 /// @return What the file at `path` gives, read as the program reads a configuration, which leaves its comments out.
