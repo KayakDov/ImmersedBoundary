@@ -240,17 +240,31 @@ private:
 // The table itself
 // ------------------------------------------------------------------------------------------------------------------
 
-TEST(ConfigSchemaTest, EverySettingIsDocumentedInFullSentences) {
+/// A summary, when a setting has one, is a sentence; a setting whose name and Fortran line say it all has none.
+TEST(ConfigSchemaTest, EverySettingBelongsToADocumentedSectionAndAnySummaryIsASentence) {
     for (const Setting& setting : config_schema::allSettings()) {
         SCOPED_TRACE(setting.path());
-        ASSERT_FALSE(setting.summary.empty());
-        EXPECT_EQ(setting.summary.back(), '.') << "a summary is a sentence: " << setting.summary;
-        EXPECT_GT(setting.details.size(), 40u) << "every setting explains itself beyond its summary";
+        if (!setting.summary.empty()) {
+            EXPECT_EQ(setting.summary.back(), '.') << "a summary is a sentence: " << setting.summary;
+        }
         EXPECT_FALSE(setting.exampleValue.is_discarded());
         const config_schema::SectionInfo* section = config_schema::findSection(setting.section);
         ASSERT_NE(section, nullptr) << "the section of the setting must be documented";
         EXPECT_FALSE(section->title.empty());
-        EXPECT_FALSE(section->description.empty());
+    }
+}
+
+/// Silence is for what the original's variable already explains: a setting with nothing like it in the original says what it does somewhere.
+TEST(ConfigSchemaTest, ASettingThatTheOriginalHasNothingLikeIsExplainedBeyondItsName) {
+    for (const Setting& setting : config_schema::allSettings()) {
+        if (setting.fortranOrigin.compare(0, 4, "None") != 0) continue;
+        SCOPED_TRACE(setting.path());
+        const config_schema::SectionInfo* section = config_schema::findSection(setting.section);
+        ASSERT_NE(section, nullptr);
+        bool optionExplained = false;
+        for (const config_schema::ChoiceOption& option : setting.choices) optionExplained = optionExplained || !option.meaning.empty();
+        EXPECT_TRUE(!setting.summary.empty() || !setting.details.empty() || optionExplained || !section->description.empty())
+            << "a setting that replaces nothing in the original has a summary, details, choices that say what they do, or a section that explains it";
     }
 }
 
@@ -261,15 +275,19 @@ TEST(ConfigSchemaTest, EverySettingSaysWhichFortranVariableItReplacesOrThatItIsN
     }
 }
 
-TEST(ConfigSchemaTest, EveryChoiceOptionSaysWhatChoosingItDoes) {
+/// The options of a choice either all say what choosing them does or, when their names say it, none does.
+TEST(ConfigSchemaTest, TheOptionsOfAChoiceAllSayWhatChoosingThemDoesOrNoneDoes) {
     for (const Setting& setting : config_schema::allSettings()) {
         if (setting.kind != ValueKind::Choice) continue;
         SCOPED_TRACE(setting.path());
         EXPECT_GE(setting.choices.size(), 2u);
+        size_t withMeaning = 0;
         for (const config_schema::ChoiceOption& option : setting.choices) {
             EXPECT_FALSE(option.name.empty());
-            EXPECT_GT(option.meaning.size(), 10u) << option.name;
+            if (!option.meaning.empty()) ++withMeaning;
+            EXPECT_TRUE(option.meaning.empty() || option.meaning.size() > 10u) << option.name;
         }
+        EXPECT_TRUE(withMeaning == 0 || withMeaning == setting.choices.size());
     }
 }
 
@@ -599,6 +617,40 @@ TEST(ConfigSchemaTest, TheManualTheListAndTheHelpMentionEverySettingAndWhatItRep
         EXPECT_TRUE(contains(manual, "- [" + section.title + "](#section-" + section.path + ") (`" + section.path + "`)\n")) << "the contents list of the manual: " << section.path;
         EXPECT_TRUE(contains(manual, "<a id=\"section-" + section.path + "\"></a>\n### " + section.title + " (`" + section.path + "`)\n")) << "the heading of the manual: " << section.path;
     }
+}
+
+/// The walls are chosen by words that say what they do, so a wall's documentation is its place, its type, its default and the Fortran line.
+TEST(ConfigSchemaTest, AWallSettingIsExplainedByItsChoicesAndItsFortranLineAlone) {
+    const config_schema::Setting* wall = config_schema::findSetting("temperature_boundary", "x1");
+    ASSERT_NE(wall, nullptr);
+    EXPECT_EQ(wall->summary, "The wall at the smallest x.");
+    EXPECT_EQ(wall->details, "");
+    EXPECT_TRUE(contains(wall->fortranOrigin, "EVD_BCx")) << wall->fortranOrigin;
+    EXPECT_TRUE(contains(wall->fortranOrigin, "0 is dirichlet, 1 is neumann")) << "the Fortran line says how the original wrote the two kinds";
+    const std::string help = config_schema::renderSettingHelp(*wall);
+    EXPECT_TRUE(contains(help, "Type:        one of \"dirichlet\", \"neumann\""));
+    EXPECT_TRUE(contains(help, "Fortran: EVD_BCx")) << help;
+    EXPECT_FALSE(contains(help, "\"dirichlet\":")) << "no line explains a choice whose name says it";
+    const std::string manual = config_schema::renderReferenceMarkdown();
+    EXPECT_TRUE(contains(manual, "\n#### `temperature_boundary.x1`\n\n**The wall at the smallest x.**\n\n- Type: one of \"dirichlet\", \"neumann\"\n"
+                                 "- Default: none, required\n- Fortran: EVD_BCx, Conv.dat (0 is dirichlet, 1 is neumann)\n\n#### `temperature_boundary.x2`\n"));
+    EXPECT_FALSE(contains(manual, "- Choices:\n  - \"dirichlet\"")) << "no line in the manual explains a choice whose name says it";
+}
+
+/// A setting that the original's variable explains has no text of its own; its entry is its facts, and no line of it is empty.
+TEST(ConfigSchemaTest, ASettingWithNoTextOfItsOwnPrintsItsFactsAndNothingElse) {
+    const config_schema::Setting* aspect = config_schema::findSetting("physics", "aspect_ratio");
+    ASSERT_NE(aspect, nullptr);
+    EXPECT_EQ(aspect->summary, "");
+    EXPECT_EQ(aspect->details, "");
+    const std::string help = config_schema::renderSettingHelp(*aspect);
+    EXPECT_EQ(help, "physics.aspect_ratio\n    Type:        number, greater than 0\n    Default:     none: the file must give it\n    Fortran: AspRa, Conv.dat\n");
+    const std::string manual = config_schema::renderReferenceMarkdown();
+    EXPECT_TRUE(contains(manual, "\n#### `physics.aspect_ratio`\n\n- Type: number, greater than 0\n- Default: none, required\n- Fortran: AspRa, Conv.dat\n"));
+    EXPECT_FALSE(contains(manual, "****")) << "an empty summary is not printed in bold";
+    const std::string example = config_schema::renderExampleConfig(config_schema::ExampleFor::OneGpu);
+    EXPECT_TRUE(contains(example, "\n    // Fortran: AspRa, Conv.dat\n    // Allowed: number, greater than 0.\n    \"aspect_ratio\": 1.0"))
+        << "the comment above the setting is its Fortran line and what it allows";
 }
 
 TEST(ConfigSchemaTest, TheHelpStatesTheTypeAndRangeOfEachSettingInWords) {

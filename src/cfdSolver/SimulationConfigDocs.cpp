@@ -74,12 +74,11 @@ std::string defaultDescription(const Setting& setting) {
     return describeValue(setting.valueOf(SimulationConfig{}));
 }
 
-/// @return The meaning of each choice, one per line, each line starting with `indent`.
+/// @return The meaning of each choice that has one, one per line, each line starting with `indent`; a choice whose name says what it does has no line.
 std::string choiceLines(const Setting& setting, const std::string& indent) {
     std::string text;
-    for (const ChoiceOption& option : setting.choices) {
-        text += indent + "\"" + option.name + "\": " + option.meaning + "\n";
-    }
+    for (const ChoiceOption& option : setting.choices)
+        if (!option.meaning.empty()) text += indent + "\"" + option.name + "\": " + option.meaning + "\n";
     return text;
 }
 
@@ -180,11 +179,11 @@ std::string exampleTitle(ExampleFor machine) {
 std::string exampleGpuParagraph(ExampleFor machine) {
     if (machine == ExampleFor::OneGpu)
         return "Every field is solved on GPU 0, which every computer with a GPU has. A computer with two GPUs starts from " +
-               exampleFileName(ExampleFor::TwoGpus) + " instead, which splits the fields over both.";
+               exampleFileName(ExampleFor::TwoGpus) + ", which splits the fields over both.";
     const SimulationConfig placement;
     return "GPU 0 solves " + fieldsOnGpu(placement, 0) + ", and GPU 1 solves " + fieldsOnGpu(placement, 1) +
-           ". This placement measured fastest on two GPUs, and gives them the same memory. A computer with one GPU starts from " +
-           exampleFileName(ExampleFor::OneGpu) + " instead, which has every field on GPU 0.";
+           ": the placement that measured fastest on two GPUs, with the same memory on each. A computer with one GPU starts from " +
+           exampleFileName(ExampleFor::OneGpu) + ", which has every field on GPU 0.";
 }
 
 /// @return The comment at the top of the example file for `machine`: its title, which computer it is for, and how to read it.
@@ -192,18 +191,18 @@ std::string exampleHeader(ExampleFor machine) {
     const std::string rule = "// " + std::string(96, '=') + "\n";
     const std::string comment = "// ";
     return rule + comment + exampleTitle(machine) + "\n" + rule + "//\n" + wrapText(exampleGpuParagraph(machine), 100, comment) + "//\n" +
-           wrapText("This file gives every setting of cfdSolver. Lines that begin with // are comments, and the program ignores them. So does any "
-                    "entry whose name begins with an underscore, which is a place for notes to yourself. Change the value of any setting that you want "
-                    "to change, and leave the others as they are.\n\n"
-                    "To check this file without running it, to time a few steps of it, or to find the largest grid that fits, set the first setting, what_to_do_with_this_file, to "
-                    "\"check\", \"measure_speed\" or \"find_largest_grid\", run `cfdSolver <this file>`, and set it back to \"run\". `cfdSolver --explain <word>` prints the full "
-                    "documentation of any setting.", 100, comment);
+           wrapText("This file gives every setting. Lines that begin with // are comments, and so is any entry whose name begins with an underscore, "
+                    "which is a place for notes to yourself. Change what you want and leave the rest.\n\n"
+                    "To check this file without running it, time a few steps of it, or find the largest grid that fits, set the first setting, "
+                    "what_to_do_with_this_file, to \"check\", \"measure_speed\" or \"find_largest_grid\", run `cfdSolver <this file>`, and set it back to \"run\". "
+                    "`cfdSolver --explain <word>` prints the full documentation of any setting.", 100, comment);
 }
 
 /// @return The lines that open the reference manual, which say how to read an entry.
 std::string referenceIntroduction() {
     return "The names are long on purpose: each says what the setting does. A setting that the file leaves out takes the default listed here, and a setting\n"
-           "marked required has none: the file must give it. Under each setting, \"Fortran\" says which variable or line of the original program it replaces.\n\n";
+           "marked required has none: the file must give it. \"Fortran\" says which variable or line of the original program a setting replaces. A setting\n"
+           "with no text of its own is explained by its name and its Fortran line.\n\n";
 }
 
 /// @return The list of the sections, each linked to its place in the reference manual.
@@ -221,20 +220,24 @@ std::string referenceFacts(const Setting& setting) {
     out << "- Default: " << (setting.isRequired ? "none, required" : "`" + defaultDescription(setting) + "`") << "\n";
     if (!setting.fortranOrigin.empty()) out << "- Fortran: " << setting.fortranOrigin << "\n";
     if (!setting.cost.empty()) out << "- Cost: " << setting.cost << "\n";
-    if (setting.kind == ValueKind::Choice) out << "- Choices:\n" << choiceLines(setting, "  - ");
+    const std::string choices = choiceLines(setting, "  - ");
+    if (!choices.empty()) out << "- Choices:\n" << choices;
     return out.str();
 }
 
-/// @return The entry of a setting in the reference manual: its heading, its summary, its facts and its details.
+/// @return The entry of a setting in the reference manual: its heading, its summary if it has one, its facts and its details if it has any.
 std::string referenceEntry(const Setting& setting) {
-    std::string entry = "\n#### `" + setting.path() + "`\n\n**" + setting.summary + "**\n\n" + referenceFacts(setting);
+    std::string entry = "\n#### `" + setting.path() + "`\n\n";
+    if (!setting.summary.empty()) entry += "**" + setting.summary + "**\n\n";
+    entry += referenceFacts(setting);
     if (!setting.details.empty()) entry += "\n" + setting.details + "\n";
     return entry;
 }
 
-/// @return The section of the reference manual for `section`: its heading, what it is for, and an entry for each of its settings.
+/// @return The section of the reference manual for `section`: its heading, what it is for if its title does not say, and an entry for each of its settings.
 std::string referenceSection(const SectionInfo& section) {
-    std::string text = "\n<a id=\"section-" + section.path + "\"></a>\n### " + section.title + " (`" + section.path + "`)\n\n" + section.description + "\n";
+    std::string text = "\n<a id=\"section-" + section.path + "\"></a>\n### " + section.title + " (`" + section.path + "`)\n";
+    if (!section.description.empty()) text += "\n" + section.description + "\n";
     for (const Setting& setting : allSettings())
         if (setting.section == section.path) text += referenceEntry(setting);
     return text;
@@ -283,8 +286,9 @@ std::string renderSettingHelp(const Setting& setting) {
     out << "    Type:        " << typeDescription(setting) << "\n";
     out << "    Default:     " << defaultDescription(setting) << "\n";
     if (!setting.fortranOrigin.empty()) out << wrapText("Fortran: " + setting.fortranOrigin, 100, "    ");
-    out << "\n" << wrapText(setting.summary, 100, "    ");
-    if (setting.kind == ValueKind::Choice) out << "\n" << choiceLines(setting, "      ");
+    if (!setting.summary.empty()) out << "\n" << wrapText(setting.summary, 100, "    ");
+    const std::string choices = choiceLines(setting, "      ");
+    if (!choices.empty()) out << "\n" << choices;
     if (!setting.details.empty()) out << "\n" << wrapText(setting.details, 100, "    ");
     if (!setting.cost.empty()) out << "\n" << wrapText("Cost: " + setting.cost, 100, "    ");
     return out.str();

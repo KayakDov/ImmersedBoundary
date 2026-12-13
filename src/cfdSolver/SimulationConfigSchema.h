@@ -35,7 +35,7 @@ enum class ExampleFor { OneGpu, TwoGpus };
 /// @brief One legal value of a setting that picks from a list.
 struct ChoiceOption {
     std::string name;    ///< The value as the documentation writes it.
-    std::string meaning; ///< What choosing it does.
+    std::string meaning; ///< What choosing it does; empty when its name says it.
 };
 
 /// @brief The values a number may take.
@@ -62,8 +62,8 @@ struct Setting {
     Range range;                           ///< Allowed values, for numbers.
     std::vector<ChoiceOption> choices;     ///< Allowed values, for choices.
     std::string fortranOrigin;             ///< The original's variable and where it sits; empty when the setting is new.
-    std::string summary;                   ///< One line saying what it does.
-    std::string details;                   ///< Paragraphs, separated by blank lines, with the full story.
+    std::string summary;                   ///< One sentence on what it does that its name and its Fortran origin do not say; empty when they say it all.
+    std::string details;                   ///< What else a reader needs, in paragraphs separated by blank lines; empty when there is nothing.
     std::string cost;                      ///< What it costs in time or memory; empty when it costs nothing.
     nlohmann::json exampleValue;           ///< What the example files show; the default unless the setting is required or the example is chosen.
     std::string exampleReason;             ///< Why the example files show a value other than the default; empty when they show the default.
@@ -94,7 +94,7 @@ struct Setting {
 struct SectionInfo {
     std::string path;        ///< Dotted path, such as "gpu.velocity.y".
     std::string title;       ///< Heading.
-    std::string description; ///< What the section is for.
+    std::string description; ///< What the section is for, beyond its title; empty when the title says it.
 };
 
 /// @return Every setting, in the order the documentation presents them.
