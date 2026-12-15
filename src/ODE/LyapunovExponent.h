@@ -70,8 +70,8 @@
  *
  * @par Choice of norm
  * Gram-Schmidt and the reset are always Euclidean, so every perturbation
- * is exactly epsilon long whatever the norm. compute() and interval()
- * take a Norm, Euclidean by default, and it changes only how growth is
+ * is exactly epsilon long whatever the norm. compute() takes a Norm,
+ * Euclidean by default, and it changes only how growth is
  * measured. A pseudo-norm N gives the reset perturbation a length of its
  * own: an interval starts with the deviation epsilon q_i, whose length
  * under N is epsilon N(q_i) and not epsilon, and ends with r_i q_i',
@@ -205,60 +205,6 @@ public:
     }
 
     /**
-     * @brief Runs one interval: advances the reference and every
-     *        deviated path, orthonormalizes the deviations, multiplies
-     *        each axis's growth into its running product on the device,
-     *        and resets the deviated points.
-     *
-     * x, y_i, epsilon, the exponent 1/T, each axis's start length and
-     * its running product are held in the workspace supplied at
-     * construction and carry over between calls, so repeated calls
-     * continue the same run. Nothing is read back: the host only
-     * enqueues work.
-     *
-     * @param stepsPerInterval Number of integration steps per interval.
-     * @param norm             How growth is measured. Must be the norm
-     *                         the run was started with.
-     *
-     * @pre x holds the reference state, each y_i holds its Gram-Schmidt
-     *      point, and epsilon, 1/T, the start lengths and the products
-     *      are set -- normally established by compute() before its first
-     *      interval, and kept so by this method at the end of every one.
-     */
-    void interval(
-        size_t stepsPerInterval,
-        const Norm<Real>& norm = euclideanNorm<Real>()
-    ) const {
-        Handle& lead = hands_[0];
-        const Singleton<Real>& one = GPUScalar<Real>::get(1, lead);
-
-        referencePath().advance(stepsPerInterval);
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
-            deviatedPath(exponentIndex).advance(stepsPerInterval);
-
-        hands_.waitForAll(0);
-
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
-            v_.col(exponentIndex).setDifference(y_.col(exponentIndex), x_, one, one, &lead);
-
-        orthonormalize();
-
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) {
-            Handle& hand = hands_[exponentIndex];
-            auto deviated = y_.col(exponentIndex);
-            deviated.set(x_, hand);
-            deviated.add(v_.col(exponentIndex), &epsilonScalar_, &hand);
-            norm.measure(v_.col(exponentIndex), measured_.get(exponentIndex), hand);
-        }
-
-        hands_.waitForAll(0);
-
-        accumulateGrowth();
-
-        hands_.allWaitFor(0);
-    }
-
-    /**
      * @brief Estimates the top n Lyapunov exponents over many intervals.
      *
      * Starts the reference path at initialPoint, advances it warmupSteps
@@ -355,6 +301,60 @@ public:
     }
 
 private:
+
+    /**
+     * @brief Runs one interval: advances the reference and every
+     *        deviated path, orthonormalizes the deviations, multiplies
+     *        each axis's growth into its running product on the device,
+     *        and resets the deviated points.
+     *
+     * x, y_i, epsilon, the exponent 1/T, each axis's start length and
+     * its running product are held in the workspace supplied at
+     * construction and carry over between calls, so repeated calls
+     * continue the same run. Nothing is read back: the host only
+     * enqueues work.
+     *
+     * @param stepsPerInterval Number of integration steps per interval.
+     * @param norm             How growth is measured. Must be the norm
+     *                         the run was started with.
+     *
+     * @pre x holds the reference state, each y_i holds its Gram-Schmidt
+     *      point, and epsilon, 1/T, the start lengths and the products
+     *      are set -- normally established by compute() before its first
+     *      interval, and kept so by this method at the end of every one.
+     */
+    void interval(
+        size_t stepsPerInterval,
+        const Norm<Real>& norm
+    ) const {
+        Handle& lead = hands_[0];
+        const Singleton<Real>& one = GPUScalar<Real>::get(1, lead);
+
+        referencePath().advance(stepsPerInterval);
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
+            deviatedPath(exponentIndex).advance(stepsPerInterval);
+
+        hands_.waitForAll(0);
+
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
+            v_.col(exponentIndex).setDifference(y_.col(exponentIndex), x_, one, one, &lead);
+
+        orthonormalize();
+
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) {
+            Handle& hand = hands_[exponentIndex];
+            auto deviated = y_.col(exponentIndex);
+            deviated.set(x_, hand);
+            deviated.add(v_.col(exponentIndex), &epsilonScalar_, &hand);
+            norm.measure(v_.col(exponentIndex), measured_.get(exponentIndex), hand);
+        }
+
+        hands_.waitForAll(0);
+
+        accumulateGrowth();
+
+        hands_.allWaitFor(0);
+    }
     const size_t numExponents;
     TimeSequence<Real>& sequence_;
     Handles& hands_;
