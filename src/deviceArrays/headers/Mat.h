@@ -213,6 +213,36 @@ public:
     static Mat<T> create(size_t rows, size_t cols, Handle& hand, bool initDescr = false);
 
     /**
+     * @brief Creates a matrix holding a copy of host values.
+     *
+     * The values are column-major: the first rows values are the first column,
+     * the next rows values are the second, and so on, which is the layout
+     * set(const T*, Handle&) reads. The column count is
+     * columnMajorValues.size() / rows. Allocates, then copies on hand's
+     * stream; the vector may be destroyed as soon as this returns, provided it
+     * is in pageable host memory, as a std::vector's is by default.
+     *
+     * @param columnMajorValues The entries, column by column.
+     * @param rows Number of rows.
+     * @param hand The handle whose stream carries the allocation and the copy.
+     * @return A new Mat<T> that owns its memory.
+     * @throws std::invalid_argument if rows is zero or does not divide
+     *         columnMajorValues.size().
+     */
+    static Mat<T> create(const std::vector<T>& columnMajorValues, size_t rows, Handle& hand);
+
+    /**
+     * @brief Creates a matrix with every entry set to one value.
+     *
+     * @param rows Number of rows.
+     * @param cols Number of columns.
+     * @param value The value of every entry.
+     * @param hand The handle whose stream carries the allocation and the fill.
+     * @return A new Mat<T> that owns its memory.
+     */
+    static Mat<T> createFilled(size_t rows, size_t cols, T value, Handle& hand);
+
+    /**
      * @brief Static factory method to create a new matrix.
      * @param rows Number of rows.
      * @param cols Number of columns.

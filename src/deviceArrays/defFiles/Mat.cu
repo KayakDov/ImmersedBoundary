@@ -390,6 +390,24 @@ Mat<T> Mat<T>::create(size_t rows, size_t cols, Handle& hand, bool initDescr){
 }
 
 template<typename T>
+Mat<T> Mat<T>::create(const std::vector<T>& columnMajorValues, size_t rows, Handle& hand) {
+    if (rows == 0 || columnMajorValues.size() % rows != 0) throw std::invalid_argument(
+        "Mat::create: " + std::to_string(columnMajorValues.size()) + " values do not fill whole columns of "
+        + std::to_string(rows) + " rows."
+    );
+    Mat<T> result = create(rows, columnMajorValues.size() / rows, hand);
+    result.set(columnMajorValues.data(), hand);
+    return result;
+}
+
+template<typename T>
+Mat<T> Mat<T>::createFilled(size_t rows, size_t cols, T value, Handle& hand) {
+    Mat<T> result = create(rows, cols, hand);
+    result.fill(value, hand);
+    return result;
+}
+
+template<typename T>
 Mat<T> Mat<T>::create(size_t rows, size_t cols, const size_t ld, Handle& hand, GpuPointer<T> devicePointer) {
     return Mat<T>(rows, cols, ld, devicePointer);
 }

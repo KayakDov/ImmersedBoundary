@@ -30,6 +30,14 @@ void GpuArray<T>::get(T *hostData, Handle &hand) const{
     get(hostData, _rows, hand);
 }
 
+template<typename T>
+std::vector<T> GpuArray<T>::toHost(Handle& hand) const {
+    std::vector<T> host(size());
+    get(host.data(), hand);
+    hand.synch();
+    return host;
+}
+
 template <typename T>
 __global__ void fill2dKernel(DeviceData2d<T> a, const T val){
     if (const GridInd2d ind; ind < a) a[ind] = val;

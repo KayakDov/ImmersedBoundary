@@ -54,6 +54,19 @@ public:
     static SquareMat<T> create(size_t rowsCols, Handle& hand);
 
     /**
+     * @brief Factory method to create a SquareMat holding a copy of host values.
+     *
+     * The values are column-major, as in Mat::create(const std::vector<T>&, size_t, Handle&).
+     * The side is the square root of columnMajorValues.size().
+     *
+     * @param columnMajorValues The entries, column by column.
+     * @param hand The handle whose stream carries the allocation and the copy.
+     * @return A new SquareMat object that owns its memory.
+     * @throws std::invalid_argument if columnMajorValues.size() is not a perfect square.
+     */
+    static SquareMat<T> create(const std::vector<T>& columnMajorValues, Handle& hand);
+
+    /**
      * @brief Factory method to create a SquareMat from memory managed elsewhere.  Use this overload only when the device allocation is managed externally.
      *
      * Allocates a square matrix of size `rowsCols x rowsCols` in GPU memory.

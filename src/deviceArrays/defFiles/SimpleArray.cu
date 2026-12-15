@@ -13,9 +13,16 @@ SimpleArray<T> SimpleArray<T>::create(size_t size, Handle& stream, bool initDesc
 }
 
 template<typename T>
-SimpleArray<T> SimpleArray<T>::create(std::vector<T> hostData, Handle& handle, bool initDescr) {
+SimpleArray<T> SimpleArray<T>::create(const std::vector<T>& hostData, Handle& handle, bool initDescr) {
     auto deviceData = SimpleArray<T>::create(hostData.size(), handle, initDescr);
     deviceData.set(hostData.data(), handle);
+    return deviceData;
+}
+
+template<typename T>
+SimpleArray<T> SimpleArray<T>::createFilled(size_t size, T value, Handle& handle) {
+    auto deviceData = SimpleArray<T>::create(size, handle);
+    deviceData.fill(value, handle);
     return deviceData;
 }
 

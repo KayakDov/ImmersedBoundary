@@ -79,6 +79,29 @@ public:
     static Vec<T> create(size_t length, Handle& handle);
 
     /**
+     * @brief Creates a vector holding a copy of host values.
+     *
+     * Allocates, then copies on handle's stream. values may be destroyed as
+     * soon as this returns, provided it is in pageable host memory, as a
+     * std::vector's is by default.
+     *
+     * @param values The entries, in order. The length is values.size().
+     * @param handle The handle whose stream carries the allocation and the copy.
+     * @return A new Vec<T> that owns its memory.
+     */
+    static Vec<T> create(const std::vector<T>& values, Handle& handle);
+
+    /**
+     * @brief Creates a vector with every entry set to one value.
+     *
+     * @param length Number of elements.
+     * @param value The value of every entry.
+     * @param handle The handle whose stream carries the allocation and the fill.
+     * @return A new Vec<T> that owns its memory.
+     */
+    static Vec<T> createFilled(size_t length, T value, Handle& handle);
+
+    /**
      * @brief Factory method to create a new vector of given length.
      *
      * @param length Number of elements.

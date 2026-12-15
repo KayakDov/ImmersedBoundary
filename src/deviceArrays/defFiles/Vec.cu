@@ -24,6 +24,20 @@ Vec<T> Vec<T>::create(size_t length, Handle& handle) {
 }
 
 template<typename T>
+Vec<T> Vec<T>::create(const std::vector<T>& values, Handle& handle) {
+    Vec<T> result = create(values.size(), handle);
+    result.set(values.data(), handle);
+    return result;
+}
+
+template<typename T>
+Vec<T> Vec<T>::createFilled(size_t length, T value, Handle& handle) {
+    Vec<T> result = create(length, handle);
+    result.fill(value, handle);
+    return result;
+}
+
+template<typename T>
 Vec<T> Vec<T>::create(size_t length, size_t stride, T *pointer) {
     return Vec<T>(length, GpuPointer<T>(pointer, false), stride);
 }

@@ -1,6 +1,9 @@
 #include <cusolver_common.h>
+#include <cmath>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
+#include <string>
 
 #include "../headers/SquareMat.h"
 #include "../headers/KernelSupport.cuh"
@@ -20,6 +23,17 @@ template<typename T>
 SquareMat<T> SquareMat<T>::create(size_t rowsCols, Handle& hand) {
     Mat<T> mat = Mat<T>::create(rowsCols, rowsCols, hand);
     return SquareMat<T>(rowsCols, mat._ld, mat.ptr());
+}
+
+template<typename T>
+SquareMat<T> SquareMat<T>::create(const std::vector<T>& columnMajorValues, Handle& hand) {
+    const auto side = static_cast<size_t>(std::llround(std::sqrt(static_cast<double>(columnMajorValues.size()))));
+    if (side * side != columnMajorValues.size()) throw std::invalid_argument(
+        "SquareMat::create: " + std::to_string(columnMajorValues.size()) + " values do not make a square matrix."
+    );
+    SquareMat<T> result = create(side, hand);
+    result.set(columnMajorValues.data(), hand);
+    return result;
 }
 
 template<typename T>

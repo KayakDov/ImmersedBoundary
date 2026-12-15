@@ -48,6 +48,17 @@ SparseCSR<Real, Int> SparseCSR<Real, Int>::create(size_t cols, SimpleArray<Real>
 }
 
 template<typename Real, typename Int>
+SparseCSR<Real, Int> SparseCSR<Real, Int>::create(size_t cols, const std::vector<Real>& values, const std::vector<Int>& rowOffsets, const std::vector<Int>& colInds, Handle& handle) {
+    if (rowOffsets.empty()) throw std::invalid_argument("SparseCSR::create: rowOffsets needs rows + 1 entries, so it cannot be empty.");
+    return create(
+        cols,
+        SimpleArray<Real>::create(values, handle),
+        SimpleArray<Int>::create(rowOffsets, handle),
+        SimpleArray<Int>::create(colInds, handle)
+    );
+}
+
+template<typename Real, typename Int>
 std::unique_ptr<SparseMat<Real, Int>> SparseCSR<Real, Int>::createWithPointer(SimpleArray<Real> vals, SimpleArray<Int> offsets, SimpleArray<Int> inds) const {
     return std::make_unique<SparseCSR<Real, Int>>(SparseCSR<Real, Int>::create(this->cols, vals, offsets, inds));
 }

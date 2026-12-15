@@ -100,16 +100,28 @@ public:
     static SimpleArray create(size_t size, Handle& stream, bool initDescr = false);
 
     /**
-     * @brief Allocates a new GPU array.
+     * @brief Allocates a new GPU array holding a copy of host values.
      *
-     * @param hostData host data to be placed on the device.
-     * @param size Number of scalar elements to allocate.
+     * hostData may be destroyed as soon as this returns, provided it is in
+     * pageable host memory, as a std::vector's is by default.
+     *
+     * @param hostData Host data to be placed on the device. The length is hostData.size().
      * @param handle CUDA stream used for allocation/initialization.
      * @param initDescr If true, initializes the cuSPARSE dense-vector
      *                  descriptor before returning.
      * @return A newly allocated @c SimpleArray<T>.
      */
-    static SimpleArray<T> create(std::vector<T> hostData, Handle &handle, bool initDescr = false);
+    static SimpleArray<T> create(const std::vector<T>& hostData, Handle &handle, bool initDescr = false);
+
+    /**
+     * @brief Allocates a new GPU array with every entry set to one value.
+     *
+     * @param size Number of scalar elements to allocate.
+     * @param value The value of every entry.
+     * @param handle CUDA stream used for allocation and the fill.
+     * @return A newly allocated @c SimpleArray<T>.
+     */
+    static SimpleArray<T> createFilled(size_t size, T value, Handle& handle);
 
     /**
     * @brief Creates an empty simple array.

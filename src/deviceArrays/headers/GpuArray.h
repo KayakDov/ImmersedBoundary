@@ -12,6 +12,7 @@
 #include <memory> // For std::shared_ptr
 #include "handle.h"
 #include <iomanip>
+#include <vector>
 #include "Support/KernelPrep.cuh"
 #include <cuda_runtime_api.h>
 
@@ -252,6 +253,18 @@ public:
      *               on the device.
      */
     void get(T * hostData, Handle &hand) const;
+
+    /**
+     * @brief Copies this array into a new host vector and waits for the copy.
+     *
+     * The values are in column-major order with no padding, the layout that
+     * get(T*, Handle&) writes. Unlike get(), this blocks: it synchronizes hand
+     * before returning, so the vector is complete and ready to use.
+     *
+     * @param hand The handle whose stream carries the copy.
+     * @return size() values.
+     */
+    [[nodiscard]] std::vector<T> toHost(Handle& hand) const;
 
     virtual void get(T * hostData, size_t ld, Handle &hand) const = 0;
 
