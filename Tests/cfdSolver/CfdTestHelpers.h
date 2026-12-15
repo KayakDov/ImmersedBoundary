@@ -80,8 +80,8 @@ private:
  * @brief A ghost-padded 3D array: 1-indexed over [0, N+1] with one ghost
  * layer on every face. Shared by every host-only test that checks a
  * production finite-difference operator against a hand-written,
- * ghost-padded reference (test_operators_host.cpp,
- * test_electromagnetic_force.cpp).
+ * ghost-padded reference (OperatorsTest.cpp,
+ * ElectromagneticForceTest.cpp).
  */
 struct PaddedField {
     XYZ<int> extents; ///< Last index along (x, y, z); the field holds indices 0 to extents inclusive.

@@ -2,7 +2,7 @@
 
 Covers: `TimeSequence.h`, `ODE.h`, `ODE.cpp`, `Lorenz.cuh`, `Norm.h`,
 `LyapunovExponent.h`, `AttractorDim.h`, `PhasePortrait3d.h`, and the tests
-in `LorenzTest.cu`.
+in `Tests/ODE/`.
 
 A small set of classes for stepping GPU-resident ODE state forward in time,
 estimating the top *n* Lyapunov exponents of the resulting trajectory, and
@@ -326,7 +326,11 @@ All methods must be called from the same GUI thread.
 
 ---
 
-## Tests — `LorenzTest.cu`
+## Tests — `Tests/ODE/`
+
+`LyapunovExponentTest.cu` holds the Lyapunov tests, `AttractorDimTest.cu` the attractor-dimension tests, and
+`PhasePortrait3dTest.cu` the portrait test, the only one that needs VTK. Run them with
+`bash Tests/run_tests_for.sh src/ODE`.
 
 | Test | What it checks |
 |---|---|

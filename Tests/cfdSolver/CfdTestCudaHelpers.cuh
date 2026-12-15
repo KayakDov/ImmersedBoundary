@@ -1,8 +1,8 @@
 /**
  * @file CfdTestCudaHelpers.cuh
  * @brief Shared CUDA-device helpers for the kernel-launch GoogleTest files
- * (test_nusselt_kernel_launch.cu, test_elementwise_ops_kernel_launch.cu,
- * test_electromagnetic_force_kernel_launch.cu).
+ * (physics/DiagnosticsNusseltKernelTest.cu, physics/ElectromagneticForceKernelLaunchTest.cu,
+ * physics/RightHandSidesKernelLaunchTest.cu).
  *
  * Kept separate from CfdTestHelpers.h, which every host-only .cpp test also
  * includes and which deliberately never pulls in <cuda_runtime.h> or needs
@@ -38,7 +38,7 @@ inline std::vector<double> FromDevice(double* devicePtr, size_t count) {
 /// @brief threadPerCell's real geometry for a non-reduction, full-volume
 /// kernel: 8 threads per block on every axis, block count ceil-divided by
 /// 8. No shared memory -- for a kernel with a shared-memory reduction
-/// buffer to size (e.g. nusseltKernel), see test_nusselt_kernel_launch.cu's
+/// buffer to size (e.g. nusseltKernel), see DiagnosticsNusseltKernelTest.cu's
 /// own KernelLaunchGeometry instead.
 struct LaunchGeometry {
     dim3 blocks, threads;

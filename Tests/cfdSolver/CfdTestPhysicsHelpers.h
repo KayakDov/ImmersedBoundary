@@ -3,12 +3,12 @@
  * @brief Shared host-only helpers for GoogleTest files that check a
  * production FiniteDifferenceOperators/ElectromagneticForce function
  * against a hand-written, ghost-padded reference using the project's own
- * BoundaryKind and Spacing<T> types (test_operators_host.cpp,
- * test_electromagnetic_force.cpp).
+ * BoundaryKind and Spacing<T> types (OperatorsTest.cpp,
+ * ElectromagneticForceTest.cpp).
  *
  * Kept separate from CfdTestHelpers.h, which every host-only .cpp test
  * includes -- including ones with nothing to do with boundary conditions
- * or mesh spacing, such as test_config.cpp. BoundaryKind and Spacing<T>
+ * or mesh spacing, such as SimulationConfigTest.cpp. BoundaryKind and Spacing<T>
  * are only reachable through physics/Operators.cuh's own include chain,
  * which pulls in math/XYZ.cuh and, with it, <cuda_runtime.h>; folding
  * FillTempGhosts/Sp into CfdTestHelpers.h would force that chain onto

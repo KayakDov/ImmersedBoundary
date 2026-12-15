@@ -425,13 +425,14 @@ set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 # =========================
 enable_testing()
 
-file(GLOB TEST_SOURCES CONFIGURE_DEPENDS
+# Every .cpp and .cu anywhere under Tests/ is a unit test, so a new test file needs no change here. Tests/ mirrors src/ (see
+# Tests/README.md): Tests/deviceArrays/VecTest.cpp tests src/deviceArrays/*/Vec.*. The one exception is Tests/benchmarks/: benchmarks
+# take long and print a lot, so they are built on their own as run_benchmarks below and are not part of this list.
+file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/*.cu"
-        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/cfdSolver/*.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/cfdSolver/*.cu"
 )
-list(FILTER TEST_SOURCES EXCLUDE REGEX "BenchMark\\.cpp$")
+list(FILTER TEST_SOURCES EXCLUDE REGEX "/Tests/benchmarks/")
 
 # The Lorenz phase-portrait viewer needs VTK. It is built where VTK is found and skipped, with a note, where it is not, so that no flag
 # is needed on a computer without VTK. -DBUILD_LORENZ_VIEWER=OFF skips it where VTK is installed.
@@ -445,11 +446,12 @@ find_package(VTK QUIET COMPONENTS
 include(CMakeDependentOption)
 cmake_dependent_option(BUILD_LORENZ_VIEWER "Build the Lorenz phase-portrait viewer, which needs VTK" ON "VTK_FOUND" OFF)
 if(NOT VTK_FOUND)
-    message(STATUS "VTK with the components the viewer needs was not found: the Lorenz phase-portrait viewer and Tests/ODETest.cu are skipped.")
+    message(STATUS "VTK with the components the viewer needs was not found: the Lorenz phase-portrait viewer and Tests/ODE/PhasePortrait3dTest.cu are skipped.")
 endif()
 if(NOT BUILD_LORENZ_VIEWER)
-    # Tests/ODETest.cu includes src/ODE/PhasePortrait3d.h, which needs VTK; without the viewer it cannot be compiled.
-    list(FILTER TEST_SOURCES EXCLUDE REGEX "ODETest\\.cu$")
+    # Tests/ODE/PhasePortrait3dTest.cu includes src/ODE/PhasePortrait3d.h, which needs VTK; without the viewer it cannot be compiled.
+    # The other ODE tests (Tests/ODE/LyapunovExponentTest.cu, Tests/ODE/AttractorDimTest.cu) do not need it and are still built.
+    list(FILTER TEST_SOURCES EXCLUDE REGEX "PhasePortrait3dTest\\.cu$")
 endif()
 
 add_executable(run_unit_tests ${TEST_SOURCES})
@@ -464,18 +466,22 @@ target_link_libraries(run_unit_tests
         GTest::gtest
         GTest::gtest_main
 )
-# Tests/cfdSolver/*.cpp use unqualified includes ("SimulationConfig.h",
-# "physics/Operators.cuh") that only resolve with src/cfdSolver itself as a
-# search root -- CudaBandedLib's own include dirs expose src/, not src/cfdSolver/.
-# No extra link library needed: src/cfdSolver/*.cpp is already compiled into
-# CudaBandedLib via LIB_SOURCES' recursive glob above, and these tests are
-# host-only (no CUDA/GPU calls -- see verify_padding_equivalence.cpp's header).
+# Include roots of the tests:
+#   Tests/             the helpers shared by every test directory:   #include "common/MatrixAsserts.h"
+#   Tests/cfdSolver/   the helpers of the cfdSolver tests, which sit in subfolders of it:   #include "CfdTestHelpers.h"
+#   src/cfdSolver/     the cfdSolver sources use unqualified includes ("SimulationConfig.h", "physics/Operators.cuh") that only
+#                      resolve with src/cfdSolver itself as a search root -- CudaBandedLib's own include dirs expose src/, not
+#                      src/cfdSolver/.
+# No extra link library needed: src/cfdSolver/*.cpp is already compiled into CudaBandedLib via LIB_SOURCES' recursive glob above, and
+# the cfdSolver tests that are host-only make no CUDA/GPU calls -- see OperatorsPaddingEquivalenceTest.cpp's header.
 target_include_directories(run_unit_tests
         PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/cfdSolver"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/cfdSolver"
 )
 
-# golden-value regression test (Tests/cfdSolver/test_golden_value.cpp) needs
+# golden-value regression test (Tests/cfdSolver/MainGoldenValueTest.cpp) needs
 # to know, at runtime, where the real cfdSolver binary is and where its own
 # checked-in scenario configs live; CFD_CPP_EXE uses cfdSolver's real build
 # output via generator expression so it never goes stale if the target is
@@ -557,7 +563,7 @@ endif()
 # Benchmark Executable
 # =========================
 add_executable(run_benchmarks
-        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/BenchMark.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/benchmarks/BenchMark.cpp"
 )
 
 set_target_properties(run_benchmarks PROPERTIES
@@ -627,7 +633,7 @@ endif()
 # Aggregate "run everything that is a real test, never benchmarks" target
 # =========================
 # run_unit_tests now includes both the original CudaBandedLib suites and the
-# cfdSolver suites (Tests/cfdSolver/*.cpp, folded in above) -- one binary, so
+# cfdSolver suites (Tests/cfdSolver/, folded in above) -- one binary, so
 # this list currently has one entry. Add any future standalone test
 # executable here and it is automatically (a) built as a dependency and
 # (b) swept into the single ctest invocation below. run_benchmarks is

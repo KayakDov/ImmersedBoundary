@@ -11,7 +11,7 @@
  * Every default is what the original did. A setting that Conv.dat holds has the value of the Conv.dat
  * the original ships with; a setting for something the original does without being asked (writing
  * Conv.ddd, printing the mesh tables) is on, and a setting for something its source has commented
- * out or never uses is off. The test AlexDefaultsTest in test_alex_defaults.cpp states each default
+ * out or never uses is off. The test AlexDefaultsTest in SimulationConfigSchemaAlexDefaultsTest.cpp states each default
  * beside the line of the original's source that decides it.
  *
  * The JSON file is the only interface the person who runs the solver has to it, so every setting

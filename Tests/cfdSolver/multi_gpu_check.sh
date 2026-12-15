@@ -253,12 +253,17 @@ stage_build() {
     record "Build: ok in $(( (SECONDS - started) / 60 )) min; CUDA ${release:-unknown}, C++ compiler ${compiler:-unknown}"
 }
 
+# Prints the path of every cfdSolver test source, in Tests/cfdSolver and in its subfolders, each ended by a NUL for xargs -0.
+cfd_test_sources() {
+    find "$ROOT/Tests/cfdSolver" -type f \( -name '*.cpp' -o -name '*.cu' \) -print0
+}
+
 # Runs the unit tests and says how many passed, failed and skipped; false only when the GPUs are in use.
 stage_tests() {
     require_idle_gpus "the tests" || return 1
     local suites line total failed skipped failures first needing_two
-    suites=$(grep -hoE '^[[:space:]]*TEST(_F)?\([[:space:]]*[A-Za-z0-9_]+' "$ROOT"/Tests/cfdSolver/*.cpp "$ROOT"/Tests/cfdSolver/*.cu | sed -E 's/.*\([[:space:]]*//' | sort -u | paste -sd'|')
-    needing_two=$(cat "$ROOT"/Tests/cfdSolver/*.cpp "$ROOT"/Tests/cfdSolver/*.cu | grep -c 'deviceCount() *< *2')
+    suites=$(cfd_test_sources | xargs -0 grep -hoE '^[[:space:]]*TEST(_F)?\([[:space:]]*[A-Za-z0-9_]+' | sed -E 's/.*\([[:space:]]*//' | sort -u | paste -sd'|')
+    needing_two=$(cfd_test_sources | xargs -0 cat | grep -c 'deviceCount() *< *2')
     rm -rf "$SCRATCH"; mkdir -p "$SCRATCH"
     stage "running the cfdSolver unit tests, $needing_two of which need two GPUs (follow with: tail -f $LOG)"
     TMPDIR="$SCRATCH" TEST_TMPDIR="$SCRATCH/" ctest --test-dir "$BUILD" -R "^($suites)\." --no-tests=error --output-on-failure >> "$LOG" 2>&1
