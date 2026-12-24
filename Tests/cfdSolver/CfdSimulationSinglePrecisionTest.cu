@@ -27,14 +27,28 @@
 #include <vector>
 
 #include "CfdSimulation.h"
-#include "SimulationConfig.h"
+#include "config/SimulationConfig.h"
 #include "output/TimeAverage.h"
 #include "poisson/BoundaryConfig.cuh"
 #include "setup/CheckpointIO.h"
 #include "setup/LibraryAxis.h"
 #include "setup/Mesh.h"
+#include "common/TextChecks.h"
+#include "resources/MachineResources.h"
+#include "common/TemporaryFolder.h"
+#include "FinishedRun.h"
+#include "ConfigInFolder.h"
 
 namespace {
+
+using cfd_configs::configInFolder;
+using cfd_runs::FinishedRun;
+using cfd_runs::SerieRow;
+using cfd_runs::capturedRun;
+using cfd_runs::serieOf;
+using resource_estimate::countGpus;
+using test_files::TemporaryFolder;
+using test_text::contains;
 
 /// @brief The library's rebuilding of cell widths from the gaps between cell centres, written out again: w[0] = 2 d[0], w[i] = 2 d[i] - w[i-1].
 template<typename Real>
@@ -245,41 +259,8 @@ TEST(FourierAngleTest, InSinglePrecisionTheAngleIsReducedToATurnInDoublePrecisio
 
 namespace {
 
-/// @return The number of CUDA devices; 0 if the query fails.
-int deviceCount() {
-    int count = 0;
-    return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
-}
-
-/// @return Whether `text` contains `part`.
-bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
-
-/// @return The text of the file at `path`, or an empty string if there is no such file.
-std::string textOf(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-/// @brief A folder in the temporary directory that is emptied and removed when the object goes.
-class TemporaryFolder {
-public:
-    TemporaryFolder() : path_(std::filesystem::temp_directory_path() / ("cfd_single_precision_test_" + std::to_string(::getpid()))) {
-        std::filesystem::remove_all(path_);
-        std::filesystem::create_directories(path_);
-    }
-    ~TemporaryFolder() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
-    }
-    TemporaryFolder(const TemporaryFolder&) = delete;
-    TemporaryFolder& operator=(const TemporaryFolder&) = delete;
-
-    /// @return The path of the folder `name` inside this one, which a run will create.
-    std::filesystem::path subfolder(const std::string& name) const { return path_ / name; }
-
-private:
-    std::filesystem::path path_;
-};
+/// What the names of the folders that the tests of this file make start with.
+constexpr const char* kFolderName = "cfd_single_precision_test_";
 
 /// @brief What a test asks of a run.
 struct RunSettings {
@@ -308,32 +289,6 @@ std::string configText(const RunSettings& settings) {
 })";
 }
 
-/// @brief What a finished run printed and left.
-struct FinishedRun {
-    std::string terminal;         ///< Everything the run printed to the terminal.
-    std::filesystem::path folder; ///< The folder the run's files are in.
-    std::string convOut;          ///< The text of Conv.out.
-
-    /// @return The checkpoint the run wrote.
-    std::filesystem::path checkpoint() const { return folder / "checkpoint.cfdc"; }
-};
-
-/// @brief One row of Serie.dat: the time as the run wrote it, the kinetic energy and the Nusselt number.
-struct SerieRow {
-    std::string time;
-    double kineticEnergy;
-    double nusselt;
-};
-
-/// @return The rows of Serie.dat in `run`'s folder.
-std::vector<SerieRow> serieOf(const FinishedRun& run) {
-    std::vector<SerieRow> rows;
-    std::ifstream in(run.folder / "Serie.dat");
-    SerieRow row;
-    while (in >> row.time >> row.kineticEnergy >> row.nusselt) rows.push_back(row);
-    return rows;
-}
-
 /**
  * @param folders Where the test's runs may leave their files.
  * @param name The name of this run's own folder.
@@ -341,20 +296,8 @@ std::vector<SerieRow> serieOf(const FinishedRun& run) {
  * @return What the run, started the way main starts it, printed and left.
  */
 FinishedRun runOf(const TemporaryFolder& folders, const std::string& name, const RunSettings& settings) {
-    SimulationConfig config = SimulationConfig::loadFromText(configText(settings), "the test");
-    config.outputDirectory = folders.subfolder(name).string();
-    FinishedRun run;
-    run.folder = folders.subfolder(name);
-    testing::internal::CaptureStdout();
-    try {
-        runSimulation(config);
-    } catch (...) {
-        run.terminal = testing::internal::GetCapturedStdout();
-        throw;
-    }
-    run.terminal = testing::internal::GetCapturedStdout();
-    run.convOut = textOf(run.folder / "Conv.out");
-    return run;
+    SimulationConfig config = configInFolder(folders.inside(name).string(), configText(settings));
+    return capturedRun(folders.inside(name), [&] { runSimulation(config); });
 }
 
 } // namespace
@@ -365,8 +308,8 @@ FinishedRun runOf(const TemporaryFolder& folders, const std::string& name, const
  * the original's format. The checkpoint is in the precision of the run.
  */
 TEST(SinglePrecisionRunTest, ARunInEitherPrecisionRunsToTheEndSaysWhichItIsAndWritesFilesInThatPrecision) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun single = runOf(folders, "single", {"single", 6, 10.0, 5.5e-4, ""});
     const FinishedRun exact = runOf(folders, "double", {"double", 6, 10.0, 5.5e-4, ""});
 
@@ -392,8 +335,8 @@ TEST(SinglePrecisionRunTest, ARunInEitherPrecisionRunsToTheEndSaysWhichItIsAndWr
  * times, so they are the same to the last digit; a 32-bit clock would show them off in the 8th digit and worse as time went on.
  */
 TEST(SinglePrecisionRunTest, TheClockOfASinglePrecisionRunIsTheClockOfADoublePrecisionRun) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const std::vector<SerieRow> single = serieOf(runOf(folders, "single", {"single", 6, 10.0, 5.5e-4, ""}));
     const std::vector<SerieRow> exact = serieOf(runOf(folders, "double", {"double", 6, 10.0, 5.5e-4, ""}));
     ASSERT_EQ(single.size(), exact.size());
@@ -407,8 +350,8 @@ TEST(SinglePrecisionRunTest, TheClockOfASinglePrecisionRunIsTheClockOfADoublePre
  * and is the small difference of large forces, so it is held to less.
  */
 TEST(SinglePrecisionRunTest, SinglePrecisionAgreesWithDoublePrecisionToTheAccuracyOfSinglePrecisionOnAModerateMesh) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const std::vector<SerieRow> single = serieOf(runOf(folders, "single", {"single", 12, 2.0, 2.05e-3, ""}));
     const std::vector<SerieRow> exact = serieOf(runOf(folders, "double", {"double", 12, 2.0, 2.05e-3, ""}));
     ASSERT_EQ(single.size(), exact.size());
@@ -427,8 +370,8 @@ TEST(SinglePrecisionRunTest, SinglePrecisionAgreesWithDoublePrecisionToTheAccura
  * 32-bit gaps and the run does not produce a number that is not a number.
  */
 TEST(SinglePrecisionRunTest, AStronglyClusteredMeshRunsInSinglePrecisionAndStaysFinite) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const std::vector<SerieRow> single = serieOf(runOf(folders, "single", {"single", 6, 10.0, 5.5e-4, ""}));
     ASSERT_EQ(single.size(), 6u);
     for (const SerieRow& row : single) {
@@ -442,8 +385,8 @@ TEST(SinglePrecisionRunTest, AStronglyClusteredMeshRunsInSinglePrecisionAndStays
  * precision run starts from is the rounded one, and the first step ends one time step after it.
  */
 TEST(SinglePrecisionRunTest, ASinglePrecisionCheckpointResumesInDoublePrecisionAndTheReverse) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun single = runOf(folders, "single", {"single", 6, 10.0, 5.5e-4, ""});
     const FinishedRun exact = runOf(folders, "double", {"double", 6, 10.0, 5.5e-4, ""});
 

@@ -12,19 +12,14 @@
 #include <string>
 
 #include "GoldenSupport.h"
+#include "common/TextChecks.h"
+#include "common/FileText.h"
 
 namespace {
 
 using namespace cfd_golden;
-
-/// @return The text of a file of the project, which is empty where the file cannot be opened, so that a test that looks for words in it fails.
-std::string textOfProjectFile(const fs::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-}
-
-/// @return Whether `text` holds `part`.
-bool holds(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+using test_files::textOf;
+using test_text::contains;
 
 /// @return `path` as it is written from the project root, which is the same on every computer.
 fs::path fromTheProjectRoot(const fs::path& path) {
@@ -58,34 +53,34 @@ TEST(GoldenPathsTest, EveryPathStartsInsideTheProjectRoot) {
 
 /// The golden test, when it cannot find the Fortran program, names a command with no flags, and the top-level project defines the target that the command names.
 TEST(GoldenPathsTest, TheCommandThatBuildsTheFortranProgramNamesATargetTheTopLevelProjectDefines) {
-    const std::string topLevel = textOfProjectFile(projectRoot() / "CMakeLists.txt");
+    const std::string topLevel = textOf(projectRoot() / "CMakeLists.txt");
     ASSERT_FALSE(topLevel.empty());
-    EXPECT_TRUE(holds(topLevel, "add_custom_target(fortran_reference"));
-    EXPECT_TRUE(holds(fortranBuildCommand(), "--target fortran_reference"));
-    EXPECT_FALSE(holds(fortranBuildCommand(), "-D")) << "the command takes no flags";
+    EXPECT_TRUE(contains(topLevel, "add_custom_target(fortran_reference"));
+    EXPECT_TRUE(contains(fortranBuildCommand(), "--target fortran_reference"));
+    EXPECT_FALSE(contains(fortranBuildCommand(), "-D")) << "the command takes no flags";
 }
 
 /// The target builds the program that the golden test runs, into the folder where the golden test looks for it, from the Fortran project that is checked in.
 TEST(GoldenPathsTest, TheTargetBuildsTheProgramInTheFolderWhereTheGoldenTestLooksForIt) {
-    const std::string topLevel = textOfProjectFile(projectRoot() / "CMakeLists.txt");
+    const std::string topLevel = textOf(projectRoot() / "CMakeLists.txt");
     const std::string buildFolder = fortranExecutable().parent_path().filename().string();
-    EXPECT_TRUE(holds(topLevel, "/" + buildFolder + "\"")) << "the target builds into " << buildFolder;
-    EXPECT_TRUE(holds(topLevel, "--target " + fortranExecutable().filename().string())) << "the target builds the program " << fortranExecutable().filename();
-    EXPECT_TRUE(holds(topLevel, fromTheProjectRoot(fortranProjectFolder()).generic_string())) << "the target builds the project in " << fortranProjectFolder();
+    EXPECT_TRUE(contains(topLevel, "/" + buildFolder + "\"")) << "the target builds into " << buildFolder;
+    EXPECT_TRUE(contains(topLevel, "--target " + fortranExecutable().filename().string())) << "the target builds the program " << fortranExecutable().filename();
+    EXPECT_TRUE(contains(topLevel, fromTheProjectRoot(fortranProjectFolder()).generic_string())) << "the target builds the project in " << fortranProjectFolder();
 }
 
 /// The Fortran project builds against the library that the top-level build has just made, because the target gives it that library's folder and the project takes it.
 TEST(GoldenPathsTest, TheFortranProjectUsesTheLibraryFolderThatTheTargetGivesIt) {
-    const std::string topLevel = textOfProjectFile(projectRoot() / "CMakeLists.txt");
-    const std::string fortran = textOfProjectFile(fortranProjectFolder() / "CMakeLists.txt");
+    const std::string topLevel = textOf(projectRoot() / "CMakeLists.txt");
+    const std::string fortran = textOf(fortranProjectFolder() / "CMakeLists.txt");
     ASSERT_FALSE(fortran.empty());
-    EXPECT_TRUE(holds(topLevel, "-DDEP_LIB_DIR=$<TARGET_FILE_DIR:CudaBandedLib>"));
-    EXPECT_TRUE(holds(fortran, "if(DEFINED DEP_LIB_DIR)")) << "a folder that is given is used before the Fortran project chooses one";
+    EXPECT_TRUE(contains(topLevel, "-DDEP_LIB_DIR=$<TARGET_FILE_DIR:CudaBandedLib>"));
+    EXPECT_TRUE(contains(fortran, "if(DEFINED DEP_LIB_DIR)")) << "a folder that is given is used before the Fortran project chooses one";
 }
 
 /// Nothing that builds the project names a folder of one person's computer, which is what made the golden test fail anywhere but the computer it was written on.
 TEST(GoldenPathsTest, TheTopLevelCMakeListsNamesNoFolderOfAnyonesComputer) {
-    const std::string topLevel = textOfProjectFile(projectRoot() / "CMakeLists.txt");
+    const std::string topLevel = textOf(projectRoot() / "CMakeLists.txt");
     ASSERT_FALSE(topLevel.empty());
-    for (const char* home : {"/home/", "/Users/", "C:\\Users", "C:/Users"}) EXPECT_FALSE(holds(topLevel, home)) << home;
+    for (const char* home : {"/home/", "/Users/", "C:\\Users", "C:/Users"}) EXPECT_FALSE(contains(topLevel, home)) << home;
 }

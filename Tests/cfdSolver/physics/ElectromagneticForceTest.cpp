@@ -16,6 +16,7 @@
 #include "physics/ElectromagneticForce.cuh"
 #include "CfdTestHelpers.h"
 #include "CfdTestPhysicsHelpers.h"
+#include "common/RandomNumbers.h"
 #include <random>
 #include <vector>
 
@@ -23,9 +24,7 @@ using std::vector;
 
 namespace {
 
-std::mt19937 rng(20261108);
-std::uniform_real_distribution<double> dist(-1.0, 1.0);
-double R() { return dist(rng); }
+test_random::UnitRange R(20261108);
 
 /// potentialRightHandSide's domain (i in [1,nx], j in [1,ny1], k in [1,nz])
 /// never crosses a velocity ghost -- VMx's own z-extent is nz1 and VMz's

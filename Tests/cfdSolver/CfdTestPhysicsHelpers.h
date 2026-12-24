@@ -47,12 +47,14 @@ inline void FillTempGhosts(PaddedField& t, BoundaryKind bx, BoundaryKind by, Bou
 /// @brief Shared mesh-spacing arrays (not boundary-related -- plain 0-indexed coefficient arrays).
 struct Sp {
     std::vector<double> hx12, hy12, hz12, hpx, hpy, hpz;
+    /// @brief Makes the spacings of n + 2 cells along each axis: smooth but unequal, so that a swapped axis or a shifted index is found.
     explicit Sp(int n) : hx12(n + 2), hy12(n + 2), hz12(n + 2), hpx(n + 2), hpy(n + 2), hpz(n + 2) {
         for (int i = 0; i < n + 2; ++i) {
             hx12[i] = 0.5 + 0.3 * std::sin(0.37 * i + 1.0); hy12[i] = 0.5 + 0.3 * std::sin(0.41 * i + 2.0); hz12[i] = 0.5 + 0.3 * std::sin(0.29 * i + 3.0);
             hpx[i] = 0.5 + 0.3 * std::sin(0.53 * i + 4.0);  hpy[i] = 0.5 + 0.3 * std::sin(0.61 * i + 5.0);  hpz[i] = 0.5 + 0.3 * std::sin(0.71 * i + 6.0);
         }
     }
+    /// @return The spacings as the view that the operators take.
     Spacing<double> view() const { return Spacing<double>{{hx12.data(), hy12.data(), hz12.data()}, {hpx.data(), hpy.data(), hpz.data()}}; }
 };
 

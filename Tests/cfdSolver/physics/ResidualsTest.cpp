@@ -7,13 +7,14 @@
 #include <gtest/gtest.h>
 #include <limits>
 #include <vector>
-#include "SimulationConfig.h"
+#include "config/SimulationConfig.h"
 #include "physics/Residuals.h"
 
 namespace {
 
 const double kNaN = std::numeric_limits<double>::quiet_NaN();
 
+/// @return Residuals that hold these numbers.
 Residuals<double> residuals(double vx, double vy, double vz, double temperature, double pressureCorrection) {
     return Residuals<double>{XYZ<double>(vx, vy, vz), temperature, pressureCorrection};
 }

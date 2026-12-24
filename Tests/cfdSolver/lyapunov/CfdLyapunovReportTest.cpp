@@ -1,0 +1,406 @@
+/**
+ * @file CfdLyapunovReportTest.cpp
+ * @brief GoogleTest verification of what the cfdSolver program does before and after it measures the Lyapunov exponents: how a plan is made from the settings, what it refuses, and the words it prints.
+ *
+ * The measurement itself is tested with the solver, in CfdTimeSequenceTest.cu. Nothing here needs a GPU.
+ */
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <functional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "RangedConfigs.h"
+#include "config/SimulationConfigSchema.h"
+#include "lyapunov/CfdLyapunov.h"
+#include "runs/SeveralRuns.h"
+#include "common/TextChecks.h"
+
+namespace {
+
+using test_text::contains;
+using test_text::flat;
+
+/// What the report of a flow with three exponents that add up to a negative number must say.
+const std::vector<std::string> kFullReport = {"alex_case.json",
+                                              "30907000 numbers per point, in double precision, on a grid of 150 x 150 x 150 intervals",
+                                              "100 intervals of 5000 steps of 0.002 = 1000 time units, after 10000 warm-up steps",
+                                              "lambda 1 = 0.25",
+                                              "lambda 3 = -1.5",
+                                              "Sum of the exponents = -1.25",
+                                              "Kaplan-Yorke dimension = 2.1666"};
+
+/// Expects `text` to contain every one of `parts`.
+void expectContainsAll(const std::string& text, const std::vector<std::string>& parts) {
+    for (const std::string& part : parts) EXPECT_TRUE(contains(text, part)) << "\"" << part << "\" is not in:\n" << text;
+}
+
+/// @return The settings of a measurement of 2 exponents over 100 intervals of 5000 steps, with perturbations of 1e-6 and a warm-up of 10000 steps, as `change` leaves them.
+LyapunovSettings settingsChangedBy(const std::function<void(LyapunovSettings&)>& change) {
+    LyapunovSettings settings{2, 100, 5000, 1e-6, 10000};
+    change(settings);
+    return settings;
+}
+
+/// Expects the settings that `change` makes to be refused with an std::invalid_argument whose message contains `part`.
+void expectRefusal(const std::function<void(LyapunovSettings&)>& change, const std::string& part) {
+    try {
+        LyapunovPlan::from(settingsChangedBy(change));
+        ADD_FAILURE() << "settings were accepted that should have been refused for \"" << part << "\"";
+    } catch (const std::invalid_argument& error) {
+        EXPECT_TRUE(contains(error.what(), part)) << error.what();
+    }
+}
+
+/// Expects `plan` to ask for the given exponents, intervals, steps in an interval, perturbation length and warm-up steps.
+void expectPlan(const LyapunovPlan& plan, size_t exponents, size_t intervals, size_t steps, double epsilon, size_t warmup) {
+    EXPECT_EQ(plan.numExponents, exponents);
+    EXPECT_EQ(plan.numIntervals, intervals);
+    EXPECT_EQ(plan.stepsPerInterval, steps);
+    EXPECT_EQ(plan.epsilon, epsilon);
+    EXPECT_EQ(plan.warmupSteps, warmup);
+}
+
+/// @return A result of `exponents` that the Kaplan-Yorke dimension `dimension` was found from, for a state of 30907000 numbers measured over 1000 time units.
+LyapunovResult resultOf(const std::vector<double>& exponents, double dimension) { return {30907000, 1000.0, exponents, dimension}; }
+
+/// @return The words of the report for `result` of a run of 100 intervals of 5000 steps of 0.002 on a grid of 150 by 150 by 150 intervals.
+std::string reportOf(const LyapunovResult& result) {
+    SimulationConfig config;
+    config.gridIntervals = XYZ<int>(150, 150, 150);
+    config.timeStep = 0.002;
+    return renderLyapunov(result, {result.exponents.size(), 100, 5000, 1e-6, 10000}, config, "alex_case.json");
+}
+
+/// @return The configuration of a file that asks for `runs` runs and starts the pressure at random from the seed 100.
+SimulationConfig configOfRuns(int runs) {
+    SimulationConfig config;
+    config.numberOfRuns = runs;
+    return cfd_configs::withRandomPressure(config, 100);
+}
+
+/// @return The results of three runs of three exponents each: the largest exponent 0.2, 0.4 and 0.3, then 0 and -1 in every run, and the dimensions 1.5, 2.5 and 2.
+std::vector<LyapunovResult> threeRuns() {
+    return {resultOf({0.2, 0.0, -1.0}, 1.5), resultOf({0.4, 0.0, -1.0}, 2.5), resultOf({0.3, 0.0, -1.0}, 2.0)};
+}
+
+/// @return The words of each line of `text` whose first word is `first`, in the order of the lines.
+std::vector<std::vector<std::string>> wordsOfTheLinesThatBegin(const std::string& text, const std::string& first) {
+    std::istringstream lines(text);
+    std::vector<std::vector<std::string>> found;
+    for (std::string line; std::getline(lines, line);) found.push_back(test_text::wordsOf(line));
+    found.erase(std::remove_if(found.begin(), found.end(), [&](const std::vector<std::string>& words) { return words.empty() || words.front() != first; }), found.end());
+    return found;
+}
+
+/// @return The words of the first line of `text` whose first word is `first`; none if there is no such line.
+std::vector<std::string> wordsOfTheLineThatBegins(const std::string& text, const std::string& first) {
+    const std::vector<std::vector<std::string>> found = wordsOfTheLinesThatBegin(text, first);
+    return found.empty() ? std::vector<std::string>{} : found.front();
+}
+
+/// @return What the cfdSolver program prints after the runs that `results` found, for a file that asks for as many runs as there are.
+std::string reportOfRuns(const std::vector<LyapunovResult>& results) { return renderLyapunovRuns(results, configOfRuns((int)results.size()), "alex_case.json"); }
+
+/// @return The configuration of a file that asks for `starts` runs at each of the 4 points of grashof 1000 and 2000 with hartmann 100 and 200, and starts the pressure at random from the seed 100.
+SimulationConfig configOfRunsOverRanges(int starts) {
+    SimulationConfig config = configOfRuns(starts);
+    config.gridIntervals = XYZ<int>(150, 150, 150);
+    config.timeStep = 0.002;
+    return cfd_configs::loopedOverRanges(config, 2, 2);
+}
+
+/// @return A result for each run of `config`: the largest exponent 0.1 in the first run and 0.1 higher in each run after it, then 0 and -1, and the dimension 1 in the first run and 0.2 higher in each.
+std::vector<LyapunovResult> resultsOfTheRunsOf(const SimulationConfig& config) {
+    std::vector<LyapunovResult> results;
+    for (size_t run = 0; run < config.totalRuns(); ++run) results.push_back(resultOf({0.1 * (double)(run + 1), 0.0, -1.0}, 1.0 + 0.2 * (double)run));
+    return results;
+}
+
+/// @return What the cfdSolver program prints after the runs of a file that asks for `starts` runs at each point of the ranges of configOfRunsOverRanges.
+std::string reportOfRunsOverRanges(int starts) {
+    const SimulationConfig config = configOfRunsOverRanges(starts);
+    return renderLyapunovRuns(resultsOfTheRunsOf(config), config, "alex_case.json");
+}
+
+} // namespace
+
+/// The five settings of lyapunov_exponents make the plan, in the order of its members.
+TEST(CfdLyapunovReportTest, TheFiveSettingsMakeAPlan) {
+    expectPlan(LyapunovPlan::from(settingsChangedBy([](LyapunovSettings&) {})), 2, 100, 5000, 1e-6, 10000);
+}
+
+/// A warm-up of no steps is a plan, since the flow may start where the exponents are wanted.
+TEST(CfdLyapunovReportTest, ANoStepWarmUpIsAllowed) {
+    EXPECT_EQ(LyapunovPlan::from(settingsChangedBy([](LyapunovSettings& settings) { settings.warmupSteps = 0; })).warmupSteps, 0u);
+}
+
+/// A configuration that leaves one of the settings null is refused, and the message says that the settings of lyapunov_exponents are what it lacks.
+TEST(CfdLyapunovReportTest, ASettingThatIsNullIsRefused) {
+    expectRefusal([](LyapunovSettings& settings) { settings.numExponents.reset(); }, "lyapunov_exponents");
+    expectRefusal([](LyapunovSettings& settings) { settings.numIntervals.reset(); }, "lyapunov_exponents");
+    expectRefusal([](LyapunovSettings& settings) { settings.stepsPerInterval.reset(); }, "lyapunov_exponents");
+    expectRefusal([](LyapunovSettings& settings) { settings.epsilon.reset(); }, "lyapunov_exponents");
+    expectRefusal([](LyapunovSettings& settings) { settings.warmupSteps.reset(); }, "lyapunov_exponents");
+}
+
+/// A count below zero is refused by the name of the setting, and not turned into an enormous number of steps.
+TEST(CfdLyapunovReportTest, ACountBelowZeroIsRefusedByName) {
+    expectRefusal([](LyapunovSettings& settings) { settings.numExponents = -1; }, "number_of_exponents_to_find");
+    expectRefusal([](LyapunovSettings& settings) { settings.numIntervals = -1; }, "number_of_intervals");
+    expectRefusal([](LyapunovSettings& settings) { settings.stepsPerInterval = -1; }, "time_steps_per_interval");
+    expectRefusal([](LyapunovSettings& settings) { settings.warmupSteps = -1; }, "warm_up_time_steps_before_measuring");
+}
+
+/// A plan that asks for no exponent, no interval, no step, or perturbations that are not a positive length is refused.
+TEST(CfdLyapunovReportTest, AUnusablePlanIsRefused) {
+    expectRefusal([](LyapunovSettings& settings) { settings.numExponents = 0; }, "at least one exponent");
+    expectRefusal([](LyapunovSettings& settings) { settings.numIntervals = 0; }, "at least one exponent");
+    expectRefusal([](LyapunovSettings& settings) { settings.stepsPerInterval = 0; }, "at least one exponent");
+    expectRefusal([](LyapunovSettings& settings) { settings.epsilon = 0.0; }, "positive");
+    expectRefusal([](LyapunovSettings& settings) { settings.epsilon = -1e-6; }, "positive");
+}
+
+/// The steps that a measurement takes are the warm-up and, in each interval, the steps of the flow itself and of each perturbed flow.
+TEST(CfdLyapunovReportTest, ASolverStepIsTakenByEveryPathInEveryInterval) {
+    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000};
+    EXPECT_EQ(plan.solverSteps(), 10000u + 3u * 100u * 5000u);
+    EXPECT_TRUE(contains(announceLyapunov(plan, 1), "1510000 steps of the solver, each as long as a step that \"measure_speed\" times"));
+}
+
+/// Several engines share the steps, and step at the same time, so the announcement says how long the measurement takes in steps, which is the busiest engine's.
+TEST(CfdLyapunovReportTest, ASharedMeasurementIsAnnouncedWithItsEnginesAndTheStepsOfTheBusiestOne) {
+    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000};
+    expectContainsAll(announceLyapunov(plan, 2), {"1510000 steps of the solver in all. They are shared between 2 engines that step at the same time, so the measurement takes as long as 1010000 of them in a row, "
+                                                  "each as long as a step that \"measure_speed\" times. Nothing is printed until they are done."});
+    EXPECT_FALSE(contains(announceLyapunov(plan, 1), "engines")) << "one solver has nothing to share";
+}
+
+/// The report of a measurement that engines shared says how many there were and which GPUs they were on, and the report of one that they did not share says nothing of engines.
+TEST(CfdLyapunovReportTest, TheReportOfASharedMeasurementNamesTheEnginesAndTheirGpus) {
+    SimulationConfig config;
+    config.gridIntervals = XYZ<int>(150, 150, 150);
+    config.timeStep = 0.002;
+    const LyapunovResult result = resultOf({0.25, 0.0, -1.5}, 2.1666);
+    const LyapunovPlan plan{3, 100, 5000, 1e-6, 10000};
+    EXPECT_FALSE(contains(renderLyapunov(result, plan, config, "alex_case.json"), "Engines:"));
+    config.lyapunov.gpuOfEachEngine = std::vector<int>{0, 1};
+    expectContainsAll(renderLyapunov(result, plan, config, "alex_case.json"), {"Engines: 2, each a complete solver, on GPUs 0, 1; the paths of the measurement were shared between them"});
+}
+
+/// The report says what was run, lists the exponents in the order they were found with their sum, and gives the dimension as a value when the exponents are enough to find it.
+TEST(CfdLyapunovReportTest, TheReportListsTheRunTheExponentsAndTheDimension) {
+    const std::string report = reportOf(resultOf({0.25, 0.0, -1.5}, 2.1666));
+    expectContainsAll(report, kFullReport);
+    EXPECT_FALSE(contains(report, "ask for more"));
+}
+
+/// Exponents whose sum is not negative do not give a dimension, only a bound, and the report says that more are needed.
+TEST(CfdLyapunovReportTest, AnExhaustedSpectrumGivesABoundNotAValue) {
+    expectContainsAll(reportOf(resultOf({0.25, 0.0}, 2.0)), {"Kaplan-Yorke dimension >= 2", "ask for more of them"});
+}
+
+/// When even the largest exponent is negative the report says that perturbations die out, as in a steady state, and that a short run shows this too.
+TEST(CfdLyapunovReportTest, ANegativeLargestExponentIsSaidToBeASteadyStateOrAShortRun) {
+    expectContainsAll(reportOf(resultOf({-0.5, -2.0}, 0.0)), {"settles to a steady state", "A short run", "Kaplan-Yorke dimension = 0"});
+}
+
+/// The largest exponent is the largest of them all and not the first: a negative first exponent with a positive one after it is not a steady state.
+TEST(CfdLyapunovReportTest, TheLargestExponentIsJudgedByValueNotByPlace) {
+    EXPECT_FALSE(contains(reportOf(resultOf({-2.0, 0.3, -1.0}, 1.0)), "steady state"));
+}
+
+/// Exponents that are not in decreasing order have not settled, and the report says that the run is too short.
+TEST(CfdLyapunovReportTest, ExponentsOutOfOrderAreSaidNotToHaveSettled) {
+    expectContainsAll(reportOf(resultOf({0.25, -1.5, -0.5}, 1.0)), {"not in decreasing order", "Use more intervals"});
+}
+
+/// Exponents in decreasing order, equal ones among them, are not said to be unsettled.
+TEST(CfdLyapunovReportTest, ExponentsInOrderAreNotSaidToBeUnsettled) {
+    EXPECT_FALSE(contains(reportOf(resultOf({0.25, 0.25, -1.5}, 2.0)), "not in decreasing order"));
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// Several runs
+// ------------------------------------------------------------------------------------------------------------------
+
+/// The report over the runs says what it is of, how the runs differ and how the deviation is worked out.
+TEST(CfdLyapunovReportTest, TheReportOverSeveralRunsSaysWhatItIsOfAndHowTheRunsDiffer) {
+    const std::string report = reportOfRuns(threeRuns());
+    expectContainsAll(flat(report), {"Lyapunov exponents of the flow in alex_case.json, from 3 runs, per unit of simulated time",
+                                     "The file asks for 3 runs, one after the other (program.number_of_runs)", "which is 100 for the first run and 102 for the last",
+                                     "The deviation divides by the number of runs."});
+    EXPECT_FALSE(contains(report, ">=")) << report;
+    EXPECT_FALSE(contains(report, "\n\n\n")) << "one blank line between the note and the table, not two\n" << report;
+}
+
+/// Each run has a row with its number, its dimension and its exponents, in the order of the runs.
+TEST(CfdLyapunovReportTest, TheTableHasARowForEachRunWithItsDimensionAndItsExponents) {
+    const std::string report = reportOfRuns(threeRuns());
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "1"), (std::vector<std::string>{"1", "1.5", "0.2", "0", "-1"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "2"), (std::vector<std::string>{"2", "2.5", "0.4", "0", "-1"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "3"), (std::vector<std::string>{"3", "2", "0.3", "0", "-1"})) << report;
+}
+
+/// The head of the table names the columns: the dimension, and a lambda for each exponent.
+TEST(CfdLyapunovReportTest, TheHeadOfTheTableNamesTheDimensionAndEachExponent) {
+    EXPECT_EQ(wordsOfTheLineThatBegins(reportOfRuns(threeRuns()), "run"),
+              (std::vector<std::string>{"run", "dimension", "lambda", "1", "lambda", "2", "lambda", "3"}));
+}
+
+/// The mean of a column is the mean over the runs, and the deviation divides by the number of runs, so that the deviation of three runs of 1.5, 2.5 and 2 is the square root of 0.5 / 3.
+TEST(CfdLyapunovReportTest, TheMeanAndTheDeviationOfEachColumnAreTakenOverTheRuns) {
+    const std::string report = reportOfRuns(threeRuns());
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "mean"), (std::vector<std::string>{"mean", "2", "0.3", "0", "-1"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "deviation"), (std::vector<std::string>{"deviation", "0.40825", "0.08165", "0", "0"})) << report;
+}
+
+/// Runs that find the same thing have no deviation, and the table says so with zeros and not with a blank.
+TEST(CfdLyapunovReportTest, RunsThatFindTheSameThingHaveNoDeviation) {
+    const std::string report = reportOfRuns({resultOf({0.25, -1.5}, 1.1), resultOf({0.25, -1.5}, 1.1)});
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "mean"), (std::vector<std::string>{"mean", "1.1", "0.25", "-1.5"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "deviation"), (std::vector<std::string>{"deviation", "0", "0", "0"})) << report;
+}
+
+/// A dimension that is only a lower bound is marked in its row, makes the mean one too, has no deviation, and the note says what the mark means.
+TEST(CfdLyapunovReportTest, ADimensionThatIsOnlyABoundMakesTheMeanABoundAndLeavesNoDeviation) {
+    const std::string report = reportOfRuns({resultOf({0.2, 0.1, 0.05}, 3.0), resultOf({0.4, 0.0, -1.0}, 2.5)});
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "1"), (std::vector<std::string>{"1", ">=", "3", "0.2", "0.1", "0.05"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "2"), (std::vector<std::string>{"2", "2.5", "0.4", "0", "-1"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "mean"), (std::vector<std::string>{"mean", ">=", "2.75", "0.3", "0.05", "-0.475"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "deviation").at(1), "-") << report;
+    expectContainsAll(report, {">= marks a dimension that is only a lower bound", "ask for more of them", "has no deviation"});
+}
+
+/// A single exponent in each run is a table of two columns, and every number of the table has five significant digits at most.
+TEST(CfdLyapunovReportTest, ATableOfOneExponentIsATableOfTwoColumnsWithFiveSignificantDigits) {
+    const std::string report = reportOfRuns({resultOf({0.123456789}, 0.5), resultOf({0.123456781}, 0.5)});
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "1"), (std::vector<std::string>{"1", "0.5", "0.12346"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "mean"), (std::vector<std::string>{"mean", "0.5", "0.12346"})) << report;
+}
+
+/// The first column is eleven characters wide after two spaces, and every other column twelve, with the numbers at their right edge.
+TEST(CfdLyapunovReportTest, TheRowsOfTheTableAreSetInColumnsOfTwelveCharactersAfterALabelOfEleven) {
+    const std::string report = reportOfRuns(threeRuns());
+    EXPECT_TRUE(contains(report, "\n  run           dimension    lambda 1    lambda 2    lambda 3\n")) << report;
+    EXPECT_TRUE(contains(report, "\n  mean                  2         0.3           0          -1\n")) << report;
+}
+
+/// A line of the report is no wider than a terminal of a hundred columns, however the note on the runs is worded, for a table of a few exponents.
+TEST(CfdLyapunovReportTest, NoLineOfTheReportOverSeveralRunsIsWiderThanAHundredColumns) {
+    std::istringstream lines(reportOfRuns(threeRuns()));
+    for (std::string line; std::getline(lines, line);) EXPECT_LE(line.size(), 100u) << line;
+}
+
+
+// ------------------------------------------------------------------------------------------------------------------
+// Several runs at each point of ranges
+// ------------------------------------------------------------------------------------------------------------------
+
+/// The report over runs at the points of ranges says what it is of, how many runs there are at each point, and over which constants.
+TEST(CfdLyapunovReportTest, TheReportOverRangesSaysTheRunsTheirPointsAndTheConstantsThatVary) {
+    expectContainsAll(flat(reportOfRunsOverRanges(2)), {"Lyapunov exponents of the flow in alex_case.json, from 8 runs, per unit of simulated time",
+                                                         "The file asks for 8 runs, 2 at each of the 4 points of the ranges, one after the other (program.number_of_runs), over physics.grashof "
+                                                         "(2 values: 1000, 2000) and physics.hartmann (2 values: 100, 200)",
+                                                         "which is 100 for the first start and 101 for the last"});
+}
+
+/// The head of the table has a column for each constant that has a range, before the dimension, named without its section.
+TEST(CfdLyapunovReportTest, TheHeadOfTheTableOverRangesHasAColumnForEachConstantBeforeTheDimension) {
+    EXPECT_EQ(wordsOfTheLineThatBegins(reportOfRunsOverRanges(2), "run"),
+              (std::vector<std::string>{"run", "grashof", "hartmann", "dimension", "lambda", "1", "lambda", "2", "lambda", "3"}));
+}
+
+/// A row for each run, numbered over all the points, gives the constants of its point before its dimension and its exponents.
+TEST(CfdLyapunovReportTest, EachRunOverRangesHasARowWithTheConstantsOfItsPoint) {
+    const std::string report = reportOfRunsOverRanges(2);
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "1"), (std::vector<std::string>{"1", "1000", "100", "1", "0.1", "0", "-1"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "2"), (std::vector<std::string>{"2", "1000", "100", "1.2", "0.2", "0", "-1"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "7"), (std::vector<std::string>{"7", "2000", "200", "2.2", "0.7", "0", "-1"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "8"), (std::vector<std::string>{"8", "2000", "200", "2.4", "0.8", "0", "-1"})) << report;
+}
+
+/// Each point has its own mean and deviation, under its runs and over them alone, with the constants of the point in front.
+TEST(CfdLyapunovReportTest, EachPointOverRangesHasItsOwnMeanAndDeviationOverItsRuns) {
+    const std::string report = reportOfRunsOverRanges(2);
+    const std::vector<std::vector<std::string>> means = wordsOfTheLinesThatBegin(report, "mean");
+    const std::vector<std::vector<std::string>> deviations = wordsOfTheLinesThatBegin(report, "deviation");
+    ASSERT_EQ(means.size(), 4u) << report;
+    ASSERT_EQ(deviations.size(), 4u) << report;
+    EXPECT_EQ(means.front(), (std::vector<std::string>{"mean", "1000", "100", "1.1", "0.15", "0", "-1"}));
+    EXPECT_EQ(means.back(), (std::vector<std::string>{"mean", "2000", "200", "2.3", "0.75", "0", "-1"}));
+    EXPECT_EQ(deviations.front(), (std::vector<std::string>{"deviation", "1000", "100", "0.1", "0.05", "0", "0"}));
+    EXPECT_EQ(deviations.at(1), (std::vector<std::string>{"deviation", "1000", "200", "0.1", "0.05", "0", "0"}));
+}
+
+/// The rows of a point come in a block, so a mean is under the runs that it is the mean of, and the points come in the order of the loops.
+TEST(CfdLyapunovReportTest, TheRowsOverRangesComeInBlocksOfAPointInTheOrderOfTheLoops) {
+    std::vector<std::string> firstWords;
+    std::istringstream lines(reportOfRunsOverRanges(2));
+    for (std::string line; std::getline(lines, line);) {
+        std::istringstream in(line);
+        std::string word;
+        if (in >> word) firstWords.push_back(word);
+    }
+    const std::vector<std::string> block = {"1", "2", "mean", "deviation", "3", "4", "mean", "deviation", "5", "6", "mean", "deviation", "7", "8", "mean", "deviation"};
+    const auto begin = std::search(firstWords.begin(), firstWords.end(), block.begin(), block.end());
+    EXPECT_NE(begin, firstWords.end()) << "the rows are not in blocks of a point";
+}
+
+/// The note under the table says that the first columns are the constants of the point, and what the mean and the deviation are over.
+TEST(CfdLyapunovReportTest, TheNoteUnderTheTableOverRangesSaysWhatTheConstantColumnsAndTheMeanAreOver) {
+    expectContainsAll(flat(reportOfRunsOverRanges(2)), {"The columns before the dimension give the constants of the point. The mean and the deviation under the runs of a point are over those runs, "
+                                                         "and the deviation divides by the number of them."});
+}
+
+/// With one run at each point there is nothing to take a mean or a deviation of, and the note says so in place of the note on the mean.
+TEST(CfdLyapunovReportTest, OneRunAtEachPointHasNoMeanOrDeviationAndTheNoteSaysSo) {
+    const std::string report = reportOfRunsOverRanges(1);
+    EXPECT_TRUE(wordsOfTheLinesThatBegin(report, "mean").empty()) << report;
+    EXPECT_TRUE(wordsOfTheLinesThatBegin(report, "deviation").empty()) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "4"), (std::vector<std::string>{"4", "2000", "200", "1.6", "0.4", "0", "-1"})) << report;
+    expectContainsAll(flat(report), {"from 4 runs", "one at each of the 4 points of the ranges", "each point has one run, so there is no mean or deviation."});
+    EXPECT_FALSE(contains(report, "The deviation divides")) << report;
+}
+
+/// A dimension that is only a bound is marked in its row in a table over ranges as it is in one without them.
+TEST(CfdLyapunovReportTest, ADimensionThatIsOnlyABoundIsMarkedInATableOverRangesToo) {
+    const SimulationConfig config = configOfRunsOverRanges(1);
+    std::vector<LyapunovResult> results = resultsOfTheRunsOf(config);
+    results.front() = resultOf({0.2, 0.1, 0.05}, 3.0);
+    const std::string report = renderLyapunovRuns(results, config, "alex_case.json");
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "1"), (std::vector<std::string>{"1", "1000", "100", ">=", "3", "0.2", "0.1", "0.05"})) << report;
+    expectContainsAll(report, {">= marks a dimension that is only a lower bound"});
+}
+
+/// No line of the report over ranges is wider than a terminal of a hundred columns, the notes under the table included.
+TEST(CfdLyapunovReportTest, NoLineOfTheReportOverRangesIsWiderThanAHundredColumns) {
+    for (const int starts : {1, 2}) {
+        std::istringstream lines(reportOfRunsOverRanges(starts));
+        for (std::string line; std::getline(lines, line);) EXPECT_LE(line.size(), 100u) << line;
+    }
+}
+
+/// The report of one run of a file with ranges says which run it is, its point and its start, and what the constants of its point are.
+TEST(CfdLyapunovReportTest, TheReportOfOneRunOverRangesNamesItsPointItsStartAndItsConstants) {
+    const SimulationConfig run = several_runs::configOfRun(configOfRunsOverRanges(2), 3);
+    const std::string report = renderLyapunov(resultOf({0.2, 0.0, -1.0}, 2.2), {3, 100, 5000, 1e-6, 10000}, run, "alex_case.json");
+    EXPECT_TRUE(contains(report, "Lyapunov exponents of the flow in alex_case.json, run 3 of 8 (point 2 of 4, start 1 of 2)\n")) << report;
+    EXPECT_TRUE(contains(report, "\n  Constants: physics.grashof = 1000, physics.hartmann = 200\n")) << report;
+}
+
+/// The report of one of several runs of a file with no ranges names the run and says nothing of constants, as it did before the ranges.
+TEST(CfdLyapunovReportTest, TheReportOfOneOfSeveralRunsWithoutRangesNamesTheRunAndNoConstants) {
+    const SimulationConfig run = several_runs::configOfRun(configOfRuns(3), 3);
+    const std::string report = renderLyapunov(resultOf({0.2, 0.0, -1.0}, 2.2), {3, 100, 5000, 1e-6, 10000}, run, "alex_case.json");
+    EXPECT_TRUE(contains(report, "Lyapunov exponents of the flow in alex_case.json, run 3 of 3\n")) << report;
+    EXPECT_FALSE(contains(report, "Constants:")) << report;
+}
+
+/// The report of the one run of a file that makes one run does not name a run at all, as before.
+TEST(CfdLyapunovReportTest, TheReportOfTheOnlyRunNamesNoRun) {
+    EXPECT_TRUE(contains(reportOf(resultOf({0.25, 0.0, -1.5}, 2.1666)), "Lyapunov exponents of the flow in alex_case.json\n"));
+}

@@ -10,24 +10,16 @@
 
 #include "deviceArrays/headers/Singleton.h"
 
-/**
- * The memory is plain device memory, not the library's `SimpleArray::create`: that allocates from CUDA's stream-ordered pool, whose memory
- * another GPU can neither copy from nor read (the copy fails with "invalid argument", and the library does not report it), and fields are
- * read and copied across GPUs. The library's classes still own and free it, through `GpuPointer`.
- */
 template<typename Real>
 GpuField<Real> GpuField<Real>::allocate(const XYZ<int>& extents, Handle& hand) {
-    hand.ensureDevice();
-    Real* cells = nullptr;
-    CHECK_CUDA_ERROR(cudaMalloc(&cells, FieldView<Real>(nullptr, extents).size() * sizeof(Real)));
-    GpuField field(GpuPointer<Real>(cells, hand.gpuIndex()), extents);
+    GpuField field(Mat<Real>::create(cellCount(extents), 1, hand).col(0).tensor(extents.x, extents.y), hand.gpuIndex());
     field.fill(Real(0), hand);
     return field;
 }
 
 template<typename Real>
 void GpuField<Real>::requireOwnDevice(const Handle& hand) const {
-    if (hand.gpuIndex() != buffer_.gpuIndex())
+    if (hand.gpuIndex() != gpuIndex())
         throw std::invalid_argument("GpuField: the handle is on another GPU than the field");
 }
 
@@ -48,31 +40,46 @@ void GpuField<Real>::upload(const std::vector<Real>& cells, Handle& hand) {
 template<typename Real>
 HostField<Real> GpuField<Real>::download(Handle& hand) const {
     requireOwnDevice(hand);
-    HostField<Real> host = HostField<Real>::zeros(extents_);
+    HostField<Real> host = HostField<Real>::zeros(extents());
     array().get(host.cells.data(), 1, hand);
     hand.synch();
     return host;
 }
 
 template<typename Real>
+void GpuField<Real>::requireCells(size_t count) const {
+    if (count != view().size()) throw std::invalid_argument("GpuField: copy between arrays of different sizes");
+}
+
+template<typename Real>
 void GpuField<Real>::copyFrom(const GpuField& source, Handle& hand) {
+    copyFrom(source.array(), hand);
+}
+
+template<typename Real>
+void GpuField<Real>::copyFrom(const Vec<Real>& source, Handle& hand) {
     requireOwnDevice(hand);
-    if (source.view().size() != view().size()) throw std::invalid_argument("GpuField: copy between fields of different sizes");
-    array().set(source.array(), hand);
+    requireCells(source.size());
+    array().set(source, hand);
+}
+
+template<typename Real>
+void GpuField<Real>::copyTo(Vec<Real> destination, Handle& hand) const {
+    requireOwnDevice(hand);
+    requireCells(destination.size());
+    array().get(destination, hand);
 }
 
 template<typename Real>
 Real GpuField<Real>::read(const XYZ<int>& cell, Handle& hand) const {
     requireOwnDevice(hand);
-    const size_t offset = (size_t)(&view().at(cell) - buffer_.get());
-    return array().get(offset).get(hand);
+    return array().get(view().offsetOf(cell)).get(hand);
 }
 
 template<typename Real>
 void GpuField<Real>::copyCell(const XYZ<int>& cell, Singleton<Real> destination, Handle& hand) const {
     requireOwnDevice(hand);
-    const size_t offset = (size_t)(&view().at(cell) - buffer_.get());
-    destination.set(array().get(offset), hand);
+    destination.set(array().get(view().offsetOf(cell)), hand);
 }
 
 template class GpuField<double>;

@@ -8,6 +8,7 @@
 #define CFDSOLVER_FLOWFIELDS_H
 
 #include <array>
+#include <stdexcept>
 
 #include "HostField.h"
 #include "RemoteCopies.h"
@@ -79,6 +80,59 @@ struct FlowFields {
     void uploadLevels(const HostFlow<Real>& current, const HostFlow<Real>& old) {
         temperature.uploadLevels(current.temperature.cells, old.temperature.cells);
         for (size_t axis = 0; axis < 3; ++axis) velocity[axis].uploadLevels(current.velocity[axis].cells, old.velocity[axis].cells);
+    }
+
+    /**
+     * @return The nine fields that hold the flow between steps, in the order of a checkpoint's arrays: the current level of the temperature and of the three
+     * velocity components, the pressure, then the old level of the temperature and of the velocity components. Call between steps only; a field object shares its memory with its copies.
+     */
+    std::array<GpuField<Real>, 9> stateFields() const {
+        return {temperature.currentField(), velocity[0].currentField(), velocity[1].currentField(), velocity[2].currentField(), pressure,
+                temperature.solutionField(), velocity[0].solutionField(), velocity[1].solutionField(), velocity[2].solutionField()};
+    }
+
+    /// @return How many numbers the state between steps has: the cells of the nine fields of stateFields().
+    size_t stateSize() const {
+        size_t size = 0;
+        for (const GpuField<Real>& field : stateFields()) size += field.view().size();
+        return size;
+    }
+
+    /**
+     * @brief Launches the copy of the state into an array, field after field in the order of stateFields(), without waiting.
+     * @param state stateSize() numbers on the GPU that holds every field.
+     * @param hand Carries the copies; it is on that GPU.
+     * @throws std::invalid_argument if `state` has another length than stateSize(), or a field is on another GPU than `hand`.
+     */
+    void copyStateTo(Vec<Real> state, Handle& hand) const {
+        forEachStateSlice(state, [&](const GpuField<Real>& field, Vec<Real> slice) { field.copyTo(slice, hand); });
+    }
+
+    /**
+     * @brief Launches the copy of an array into the state, field after field in the order of stateFields(), without waiting. Call between steps only.
+     * @param state stateSize() numbers on the GPU that holds every field.
+     * @param hand Carries the copies; it is on that GPU.
+     * @throws std::invalid_argument if `state` has another length than stateSize(), or a field is on another GPU than `hand`.
+     */
+    void copyStateFrom(const Vec<Real>& state, Handle& hand) {
+        forEachStateSlice(state, [&](GpuField<Real> field, Vec<Real> slice) { field.copyFrom(slice, hand); });
+    }
+
+private:
+    /// @brief Calls `visit(field, slice)` for each field of stateFields(), with the part of `state` that is that field's.
+    template<typename Visit>
+    void forEachStateSlice(const Vec<Real>& state, Visit visit) const {
+        requireStateSize(state);
+        size_t offset = 0;
+        for (const GpuField<Real>& field : stateFields()) {
+            visit(field, state.subVec(offset, field.view().size()));
+            offset += field.view().size();
+        }
+    }
+
+    /// @throws std::invalid_argument if `state` has another length than stateSize().
+    void requireStateSize(const Vec<Real>& state) const {
+        if (state.size() != stateSize()) throw std::invalid_argument("FlowFields: the state array does not have one number for each cell of the nine fields");
     }
 };
 

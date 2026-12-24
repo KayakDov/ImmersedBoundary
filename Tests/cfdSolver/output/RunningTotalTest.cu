@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "CfdTestHelpers.h"
-#include "MachineResources.h"
+#include "resources/MachineResources.h"
 #include "fields/FirstCellZero.h"
 #include "output/RunningTotal.h"
 
@@ -28,6 +28,7 @@ std::vector<double> numbers(size_t count, int seed) {
 /// @return The extents and the cell count of the fields these tests use: not a multiple of any block size.
 XYZ<int> testExtents() { return XYZ<int>(7, 9, 11); }
 
+/// @return The number of cells of the fields these tests use.
 size_t testCount() { return 7 * 9 * 11; }
 
 /// @return A field on `hand`'s GPU that holds `values`, once its upload is done.

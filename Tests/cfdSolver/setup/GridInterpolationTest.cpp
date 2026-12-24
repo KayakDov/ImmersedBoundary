@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 #include "setup/GridInterpolation.h"
 #include "setup/GhostLayers.h"
+#include "config/PlainText.h"
 #include "CfdTestHelpers.h"
 #include <algorithm>
 #include <array>
@@ -124,6 +125,7 @@ public:
     bool isSet(int i, int j, int k) const { return set_[offset(i, j, k)]; }
 
 private:
+    /// @return The place of the element in the values, after checking that its index is inside the declared bounds.
     size_t offset(int i, int j, int k) const {
         const int index[3] = {i - lower_[0], j - lower_[1], k - lower_[2]};
         for (int axis = 0; axis < 3; ++axis)
@@ -267,11 +269,6 @@ const char* nameOf(Quantity quantity) {
     return "?";
 }
 
-/// @return A grid as text, such as "4x5x6".
-std::string textOf(const XYZ<int>& intervals) {
-    return std::to_string(intervals.x) + "x" + std::to_string(intervals.y) + "x" + std::to_string(intervals.z);
-}
-
 /// @return The field of a quantity as the original stores it on a grid, filled with reproducible random numbers in [-1, 1].
 HostField<double> randomField(Quantity quantity, const StaggeredGrid& grid, unsigned seed) {
     HostField<double> field = HostField<double>::zeros(grid_interpolation::storedExtents(quantity, grid));
@@ -281,21 +278,27 @@ HostField<double> randomField(Quantity quantity, const StaggeredGrid& grid, unsi
     return field;
 }
 
-/// @return The positions that the elements of a field's array have along an axis, as the array is stored: wall layers included, except for the pressure.
-std::vector<double> storedPositions(Quantity quantity, size_t axis, const Mesh<double>& mesh) {
+/// @return The positions along an axis of the cells of a quantity, wall layers included: the nodes where the quantity is staggered along the axis, the cell centres where it is not.
+std::vector<double> positionsWithWallLayers(Quantity quantity, size_t axis, const Mesh<double>& mesh) {
     const bool staggered = (quantity == Quantity::VelocityX && axis == 0) || (quantity == Quantity::VelocityY && axis == 1) ||
                            (quantity == Quantity::VelocityZ && axis == 2);
-    const std::vector<double>& all = staggered ? mesh.nodes()[axis] : mesh.centres()[axis];
-    if (quantity == Quantity::Pressure) return std::vector<double>(all.begin() + 1, all.end() - 1);
-    return all;
+    return staggered ? mesh.nodes()[axis] : mesh.centres()[axis];
+}
+
+/// @return The positions without the first and the last, which are the wall layers.
+std::vector<double> withoutWallLayers(const std::vector<double>& positions) {
+    return std::vector<double>(positions.begin() + 1, positions.end() - 1);
+}
+
+/// @return The positions that the elements of a field's array have along an axis, as the array is stored: wall layers included, except for the pressure.
+std::vector<double> storedPositions(Quantity quantity, size_t axis, const Mesh<double>& mesh) {
+    const std::vector<double> all = positionsWithWallLayers(quantity, axis, mesh);
+    return quantity == Quantity::Pressure ? withoutWallLayers(all) : all;
 }
 
 /// @return The positions of the cells inside the walls along an axis.
 std::vector<double> interiorPositions(Quantity quantity, size_t axis, const Mesh<double>& mesh) {
-    const bool staggered = (quantity == Quantity::VelocityX && axis == 0) || (quantity == Quantity::VelocityY && axis == 1) ||
-                           (quantity == Quantity::VelocityZ && axis == 2);
-    const std::vector<double>& all = staggered ? mesh.nodes()[axis] : mesh.centres()[axis];
-    return std::vector<double>(all.begin() + 1, all.end() - 1);
+    return withoutWallLayers(positionsWithWallLayers(quantity, axis, mesh));
 }
 
 /// @return A field whose value at each cell is `function` of the cell's position, given the position of each index along each axis.
@@ -329,8 +332,8 @@ std::vector<GridPair> gridPairs() {
 
 TEST(GridInterpolationTest, StoredAndInteriorExtentsAreTheOriginalsDeclarations) {
     const StaggeredGrid grid = StaggeredGrid(XYZ<int>(4, 5, 6));
-    const auto stored = [&](Quantity q) { return textOf(grid_interpolation::storedExtents(q, grid)); };
-    const auto interior = [&](Quantity q) { return textOf(grid_interpolation::interiorExtents(q, grid)); };
+    const auto stored = [&](Quantity q) { return plain_text::gridName(grid_interpolation::storedExtents(q, grid)); };
+    const auto interior = [&](Quantity q) { return plain_text::gridName(grid_interpolation::interiorExtents(q, grid)); };
     EXPECT_EQ(stored(Quantity::Temperature), "7x8x9") << "Tmpr(0:Nx2, 0:Ny2, 0:Nz2)";
     EXPECT_EQ(stored(Quantity::VelocityX), "6x8x9") << "VMx(0:Nx1, 0:Ny2, 0:Nz2)";
     EXPECT_EQ(stored(Quantity::VelocityY), "7x7x9") << "VMy(0:Nx2, 0:Ny1, 0:Nz2)";
@@ -363,7 +366,7 @@ TEST(GridInterpolationTest, AgreesWithATranscriptionOfMeshIntrpAtEveryPointWhere
         const IntrpMesh oldLiteral = meshOfMeshIntrp(pair.from.x, pair.from.y, pair.from.z, oldConfig.aspectRatio, oldConfig.widthRatio);
         const IntrpMesh newLiteral = meshOfMeshIntrp(pair.to.x, pair.to.y, pair.to.z, newConfig.aspectRatio, newConfig.widthRatio);
         for (Quantity quantity : allQuantities()) {
-            SCOPED_TRACE(std::string(pair.what) + " (" + textOf(pair.from) + " to " + textOf(pair.to) + "), " + nameOf(quantity));
+            SCOPED_TRACE(std::string(pair.what) + " (" + plain_text::gridName(pair.from) + " to " + plain_text::gridName(pair.to) + "), " + nameOf(quantity));
             const HostField<double> from = randomField(quantity, oldGrid, 12345u + (unsigned)static_cast<int>(quantity));
             const HostField<double> production = grid_interpolation::interpolate(quantity, from, oldGrid, oldMesh, newGrid, newMesh);
             const FortranArray reference =
@@ -395,7 +398,7 @@ TEST(GridInterpolationTest, ReproducesALinearFunctionOfPositionEverywhereIncludi
         const Mesh<double> oldMesh = Mesh<double>::generate(runConfig(pair.from.x, pair.from.y, pair.from.z));
         const Mesh<double> newMesh = Mesh<double>::generate(runConfig(pair.to.x, pair.to.y, pair.to.z));
         for (Quantity quantity : allQuantities()) {
-            SCOPED_TRACE(std::string(pair.what) + " (" + textOf(pair.from) + " to " + textOf(pair.to) + "), " + nameOf(quantity));
+            SCOPED_TRACE(std::string(pair.what) + " (" + plain_text::gridName(pair.from) + " to " + plain_text::gridName(pair.to) + "), " + nameOf(quantity));
             const HostField<double> from = fieldOfFunction(grid_interpolation::storedExtents(quantity, oldGrid),
                                                            {storedPositions(quantity, 0, oldMesh), storedPositions(quantity, 1, oldMesh), storedPositions(quantity, 2, oldMesh)}, linear);
             const HostField<double> expected = fieldOfFunction(grid_interpolation::interiorExtents(quantity, newGrid),
@@ -437,7 +440,7 @@ TEST(GridInterpolationTest, ReadsExactlyTheCellsOfTheOldFieldThatTheOriginalRead
         const IntrpMesh newLiteral = meshOfMeshIntrp(pair.to.x, pair.to.y, pair.to.z, newConfig.aspectRatio, newConfig.widthRatio);
         for (Quantity quantity : allQuantities()) {
             for (size_t planted : {size_t(1), size_t(2), size_t(3)}) {
-                SCOPED_TRACE(std::string(pair.what) + " (" + textOf(pair.from) + " to " + textOf(pair.to) + "), " + nameOf(quantity) + ", NaN planted at " + std::to_string(planted) + "/4 of the cells");
+                SCOPED_TRACE(std::string(pair.what) + " (" + plain_text::gridName(pair.from) + " to " + plain_text::gridName(pair.to) + "), " + nameOf(quantity) + ", NaN planted at " + std::to_string(planted) + "/4 of the cells");
                 HostField<double> from = randomField(quantity, oldGrid, 4242u + (unsigned)static_cast<int>(quantity));
                 from.cells[from.cells.size() * planted / 4] = notANumber;
                 const HostField<double> production = grid_interpolation::interpolate(quantity, from, oldGrid, oldMesh, newGrid, newMesh);

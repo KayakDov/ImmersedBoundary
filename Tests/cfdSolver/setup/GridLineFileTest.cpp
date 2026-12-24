@@ -11,28 +11,13 @@
 #include <string>
 
 #include "setup/GridLineFile.h"
+#include "common/TemporaryFile.h"
+#include "common/ThrownErrors.h"
 
 namespace {
 
-/// @brief A file in the temporary directory that is removed when the object goes.
-class GridLineTestFile {
-public:
-    /// @param name The file's name inside the temporary directory.
-    /// @param text What the file holds.
-    GridLineTestFile(const std::string& name, const std::string& text) : path_(testing::TempDir() + name) {
-        std::ofstream file(path_, std::ios::binary);
-        file << text;
-    }
-    ~GridLineTestFile() { std::remove(path_.c_str()); }
-    GridLineTestFile(const GridLineTestFile&) = delete;
-    GridLineTestFile& operator=(const GridLineTestFile&) = delete;
-
-    /// @return The file's path.
-    const std::string& path() const { return path_; }
-
-private:
-    std::string path_;
-};
+using test_errors::runtimeErrorOf;
+using test_files::TemporaryFile;
 
 const XYZ<int> kIntervals(2, 1, 3);
 const XYZ<double> kLengths(2.0, 0.5, 1.0);
@@ -42,19 +27,14 @@ const std::string kGoodZ = "z 0 0.2 0.4 0.8 1\n";
 
 /// @return The message of the error that reading `text` throws, or "" if it throws none.
 std::string errorOf(const std::string& text) {
-    const GridLineTestFile file("cfd_grid_line_test.txt", text);
-    try {
-        grid_line_file::read(file.path(), kIntervals, kLengths);
-    } catch (const std::runtime_error& error) {
-        return error.what();
-    }
-    return "";
+    const TemporaryFile file("cfd_grid_line_test.txt", text);
+    return runtimeErrorOf([&] { grid_line_file::read(file.path(), kIntervals, kLengths); });
 }
 
 } // namespace
 
 TEST(GridLineFileTest, ReadsEveryAxisInAnyOrderWithCommentsCommasAndAnyCaseOfTheLetter) {
-    const GridLineTestFile file("cfd_grid_line_good.txt",
+    const TemporaryFile file("cfd_grid_line_good.txt",
                                 "# the grid lines\nZ 0, 0.2, 0.4 # three intervals\n 0.8 1\n\n"
                                 "Y\t0 0.1\t0.5\nx\n0 0.5\n1.5 2\n");
     const XYZ<std::vector<double>> lines = grid_line_file::read(file.path(), kIntervals, kLengths);

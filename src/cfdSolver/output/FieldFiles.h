@@ -96,11 +96,27 @@ public:
     void writeSteadyState(const HostFlow<Real>& flow, const HostField<Real>& pressure, bool conductionProfileAdded) const;
 
 private:
+    /**
+     * @brief Writes five Fortran unformatted records: the three velocity components and the temperature with wall values, and the pressure as it is.
+     * @param fileName The file in the output directory.
+     * @param velocity The velocity components (x, y, z).
+     * @param temperature The temperature deviation.
+     * @param pressure The pressure.
+     * @param conductionProfileAdded Whether to add the conduction profile to the temperature.
+     */
     void writeFiveRecords(const char* fileName, const XYZ<HostField<Real>>& velocity, const HostField<Real>& temperature,
                           const HostField<Real>& pressure, bool conductionProfileAdded) const;
+
+    /// @return The axes of `field`, with the walls, which give each of its cells a position.
     GridAxes<Real> axesOf(const HostField<Real>& field) const;
+
+    /// @return The temperature at the cells and the walls: the deviation, its wall values, and the conduction profile added.
     std::vector<Real> temperatureWithWalls(const HostField<Real>& deviation) const;
+
+    /// @return Each of `modes` at the cells and the walls.
     std::vector<std::vector<Real>> modesWithWalls(const std::vector<HostField<Real>>& modes) const;
+
+    /// @brief Writes the electric potential, with wall values, to the named file.
     void writePotential(const char* fileName, const HostField<Real>& potential) const;
 
     /// @brief Writes the six files of writeSnapshots() under `prefix`, which is empty or ends in a slash.

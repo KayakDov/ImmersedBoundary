@@ -27,21 +27,18 @@
 #include <string>
 #include <vector>
 
+#include "BuiltRun.h"
 #include "CfdSimulation.h"
 #include "CfdTestHelpers.h"
 #include "CfdTestPhysicsHelpers.h"
 #include "physics/ConservationCheck.h"
 #include "setup/GpuSolverSetup.h"
+#include "resources/MachineResources.h"
 
 namespace {
 
 using cfdtest::PaddedField;
-
-/// @return The number of CUDA devices; 0 if the query fails.
-int deviceCount() {
-    int count = 0;
-    return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
-}
+using resource_estimate::countGpus;
 
 /// @brief The grid and boundary kinds of one test case, and the seed of its random fields.
 struct Case {
@@ -87,6 +84,7 @@ std::vector<Case> randomCases() {
 /// @brief Fills fields with values of both small and large speed, so that the scaling of the divergence applies to some cells and not others.
 class Random {
 public:
+    /// @brief Starts the random numbers from `seed`, so that a failure can be repeated.
     explicit Random(unsigned seed) : engine_(seed) {}
 
     /// @return A value in [-1, 1).
@@ -136,32 +134,19 @@ CheckInputs<Real> zeroInputs(const SimulationConfig& config) {
     return CheckInputs<Real>{HostFlow<Real>::zeros(grid), HostFlow<Real>::zeros(grid), HostField<Real>::zeros(grid.cellCentred())};
 }
 
-/// @brief A run's mesh, fields and device meshes, built as CfdSimulation builds them.
+/// @brief Puts the two levels and the pressure of `inputs` on the GPU: the started level as current, the solved level as the one just solved.
 template<typename Real>
-struct Rig {
-    explicit Rig(SimulationConfig configuration)
-        : config(std::move(configuration)), coefficients(config), mesh(Mesh<Real>::generate(config)), meshes(mesh, config),
-          fields(GpuSolverBuilder::build<Real>(config, coefficients, mesh)) {}
-
-    /// @brief Puts the two levels and the pressure of `inputs` on the GPU: the started level as current, the solved level as the one just solved.
-    void load(const CheckInputs<Real>& inputs) {
-        fields.uploadLevels(inputs.started, inputs.solved);
-        fields.pressure.upload(inputs.pressure.cells, fields.pressureCorrection.handle());
-        fields.synch();
-    }
-
-    SimulationConfig config;
-    Coefficients<Real> coefficients;
-    Mesh<Real> mesh;
-    DeviceMeshes<Real> meshes;
-    FlowFields<Real> fields;
-};
+void loadInputs(cfdtest::BuiltRun<Real>& run, const CheckInputs<Real>& inputs) {
+    run.fields.uploadLevels(inputs.started, inputs.solved);
+    run.fields.pressure.upload(inputs.pressure.cells, run.fields.pressureCorrection.handle());
+    run.fields.synch();
+}
 
 /// @return The report of a check of `inputs` on the GPU.
 template<typename Real>
 ConservationReport<Real> measureOnGpu(const SimulationConfig& config, const CheckInputs<Real>& inputs) {
-    Rig<Real> rig(config);
-    rig.load(inputs);
+    cfdtest::BuiltRun<Real> rig(config);
+    loadInputs(rig, inputs);
     ConservationCheck<Real> check(rig.config, rig.meshes, rig.fields);
     return check.measure();
 }
@@ -214,6 +199,7 @@ struct Sum {
     double value = 0.0;
     double termSize = 0.0;
 
+    /// @brief Adds a term to the sum, and its size to the sum of the sizes.
     void add(double term) {
         value += term;
         termSize += std::fabs(term);
@@ -581,7 +567,7 @@ void expectSameCells(const std::string& what, const std::vector<double>& expecte
 }
 
 TEST(ConservationCheckTest, MatchesTheOriginalOnRandomFlowsOverGridsAndBoundaryKinds) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     for (const Case& c : randomCases()) compareRandomCase<double>(c, 1e-11, true);
 }
 
@@ -594,9 +580,9 @@ TEST(ConservationCheckTest, MatchesTheOriginalOnRandomFlowsOverGridsAndBoundaryK
  * mesh of the first random case; CfdSimulationSinglePrecisionTest.cu tests the gaps themselves against the library's own routine.
  */
 TEST(ConservationCheckTest, SinglePrecisionSolversAreBuiltOnAClusteredMesh) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     const SimulationConfig config = configurationOf(randomCases()[0]);
-    EXPECT_NO_THROW(Rig<float> rig(config));
+    EXPECT_NO_THROW(cfdtest::BuiltRun<float> rig(config));
 }
 
 /**
@@ -606,7 +592,7 @@ TEST(ConservationCheckTest, SinglePrecisionSolversAreBuiltOnAClusteredMesh) {
  * Every divergence below is the value of one face over the width of a cell, so equal values are equal to the last bit.
  */
 TEST(ConservationCheckTest, ReportsTheFirstOfEqualMaximaInTheOrderOfLoopsIJK) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     const SimulationConfig config = configurationOf(singleValueCase());
     const Mesh<double> mesh = Mesh<double>::generate(config);
     ASSERT_LT(mesh.cellWidths().x[0], mesh.cellWidths().x[1]) << "the cells at the wall are the narrower ones, so they hold the larger divergence";
@@ -643,7 +629,7 @@ TEST(ConservationCheckTest, ReportsTheFirstOfEqualMaximaInTheOrderOfLoopsIJK) {
  * speed of 2.25, which scales it below b; the cell with 0.9 b has a squared speed of 0.25, which must not scale it up above b.
  */
 TEST(ConservationCheckTest, ScalesTheDivergenceBySpeedOnlyWhereTheSquaredSpeedExceedsOne) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     const SimulationConfig config = configurationOf(singleValueCase());
     const Mesh<double> mesh = Mesh<double>::generate(config);
     ASSERT_LT(mesh.cellWidths().x[0], mesh.cellWidths().x[1]);
@@ -667,7 +653,7 @@ TEST(ConservationCheckTest, ScalesTheDivergenceBySpeedOnlyWhereTheSquaredSpeedEx
  * One face holds a value; of the two cells it joins, the one at the wall is narrower and so holds the larger divergence.
  */
 TEST(ConservationCheckTest, FindsTheLargestDivergenceAtTheFirstAndLastCellOfEveryAxis) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     const Case c = singleValueCase();
     const SimulationConfig config = configurationOf(c);
     const Mesh<double> mesh = Mesh<double>::generate(config);
@@ -697,7 +683,7 @@ TEST(ConservationCheckTest, FindsTheLargestDivergenceAtTheFirstAndLastCellOfEver
  * @brief Where nothing diverges the original's cell is undefined (its variables are never set); the port reports (0, 0, 0) and a largest divergence of 0.
  */
 TEST(ConservationCheckTest, ReportsNoCellWhereTheVelocityHasNoDivergence) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     const SimulationConfig config = configurationOf(singleValueCase());
     const ConservationReport<double> report = measureOnGpu<double>(config, zeroInputs<double>(config));
     expectCell(report, 0, 0, 0);
@@ -742,13 +728,13 @@ TEST(ConservationCheckTest, TextFollowsTheOriginalsFormatStatements) {
  * per cell width, which is far below the difference between the two time levels that a check of the wrong level would give.
  */
 TEST(ConservationCheckTest, TheCheckInsideAStepMeasuresThatStepAndChangesNothing) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     const Case c{6, 5, 7, BoundaryKind::Dirichlet, BoundaryKind::Neumann, BoundaryKind::Neumann, 77};
     const SimulationConfig config = configurationOf(c);
-    Rig<double> checked(config), plain(config);
+    cfdtest::BuiltRun<double> checked(config), plain(config);
     const CheckInputs<double> start = randomInputs<double>(config, c.seed);
-    checked.load(start);
-    plain.load(start);
+    loadInputs(checked, start);
+    loadInputs(plain, start);
     TimeStepper<double> checkedStepper(checked.config, checked.coefficients, checked.meshes, checked.fields);
     TimeStepper<double> plainStepper(plain.config, plain.coefficients, plain.meshes, plain.fields);
     ConservationCheck<double> check(checked.config, checked.meshes, checked.fields);
@@ -806,7 +792,7 @@ TEST(ConservationCheckTest, TheCheckInsideAStepMeasuresThatStepAndChangesNothing
  * begins ` Div=` each.
  */
 TEST(ConservationCheckTest, ASimulationChecksEveryGivenNumberOfStepsAndNeverWhenOff) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     const auto directory = std::filesystem::temp_directory_path() / ("cfd_conservation_check_test_" + std::to_string(::getpid()));
     std::filesystem::create_directories(directory);
     const auto countBlocksOf = [&](bool checksOn, int every) {

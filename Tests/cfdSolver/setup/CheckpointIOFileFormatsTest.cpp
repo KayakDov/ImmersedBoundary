@@ -12,6 +12,9 @@
 #include "setup/ReplacingWrite.h"
 #include "CfdTestHelpers.h"
 #include "GoldenSupport.h"
+#include "common/TextChecks.h"
+#include "common/ThrownErrors.h"
+#include "setup/CheckpointTestData.h"
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -20,55 +23,11 @@
 
 namespace {
 
-/// @return The grid of nx by ny by nz intervals.
-StaggeredGrid gridOf(int nx, int ny, int nz) {
-    SimulationConfig config;
-    config.gridIntervals = XYZ<int>(nx, ny, nz);
-    return StaggeredGrid(config);
-}
-
-/// @return Data whose every value tells which array and which position it belongs to.
-template<typename Real>
-CheckpointData<Real> patternedData(const StaggeredGrid& grid) {
-    CheckpointData<Real> data = CheckpointData<Real>::zeros(grid);
-    Real tag = Real(1);
-    data.forEachArray([&](const char*, HostField<Real>& array) {
-        for (size_t i = 0; i < array.cells.size(); ++i) array.cells[i] = tag + Real(1e-3) * Real(i) + Real(1e-9) * Real(i);
-        tag += Real(1);
-    });
-    data.elapsedTime = Real(123.456789012345);
-    return data;
-}
-
-/// @brief Fails unless every array has the same extents and the same values, bit for bit, and the times are equal.
-template<typename Real>
-void expectEqual(const CheckpointData<Real>& expected, const CheckpointData<Real>& actual) {
-    std::vector<std::pair<std::string, const HostField<Real>*>> expectedArrays, actualArrays;
-    expected.forEachArray([&](const char* label, const HostField<Real>& array) { expectedArrays.emplace_back(label, &array); });
-    actual.forEachArray([&](const char* label, const HostField<Real>& array) { actualArrays.emplace_back(label, &array); });
-    ASSERT_EQ(expectedArrays.size(), actualArrays.size());
-    for (size_t array = 0; array < expectedArrays.size(); ++array) {
-        EXPECT_TRUE(expectedArrays[array].second->cells == actualArrays[array].second->cells) << expectedArrays[array].first;
-        EXPECT_EQ(expectedArrays[array].second->extents.x, actualArrays[array].second->extents.x) << expectedArrays[array].first;
-        EXPECT_EQ(expectedArrays[array].second->extents.y, actualArrays[array].second->extents.y) << expectedArrays[array].first;
-        EXPECT_EQ(expectedArrays[array].second->extents.z, actualArrays[array].second->extents.z) << expectedArrays[array].first;
-    }
-    EXPECT_EQ(expected.elapsedTime, actual.elapsedTime);
-}
-
-/// @return What a runtime_error thrown by `action` says, or an empty string if it throws nothing.
-template<typename Action>
-std::string errorMessage(Action action) {
-    try {
-        action();
-    } catch (const std::runtime_error& error) {
-        return error.what();
-    }
-    return "";
-}
-
-/// @return Whether `text` contains `part`.
-bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+using checkpoint_test::expectEqual;
+using checkpoint_test::gridOf;
+using checkpoint_test::patternedDataToTheLastDigit;
+using test_errors::runtimeErrorOf;
+using test_text::contains;
 
 /// @return A new scratch directory.
 std::filesystem::path scratch() { return cfd_golden::uniqueRunDirectory("checkpoint_formats"); }
@@ -109,7 +68,7 @@ void writeOnlyAHeader(const std::string& path, uint32_t magic, int nx, int ny, i
 TEST(CheckpointFileTest, ADoublePrecisionFileIsReadByASinglePrecisionRunAsTheRoundedNumbers) {
     const StaggeredGrid grid = gridOf(4, 3, 5);
     const std::string path = (scratch() / "double.bin").string();
-    const CheckpointData<double> written = patternedData<double>(grid);
+    const CheckpointData<double> written = patternedDataToTheLastDigit<double>(grid);
     CheckpointIO::writeData<double>(path, grid, written);
     const CheckpointData<float> read = CheckpointIO::readData<float>(path, grid);
     expectEqual(written.convertedTo<float>(), read);
@@ -119,7 +78,7 @@ TEST(CheckpointFileTest, ADoublePrecisionFileIsReadByASinglePrecisionRunAsTheRou
 TEST(CheckpointFileTest, ASinglePrecisionFileIsReadByADoublePrecisionRunExactly) {
     const StaggeredGrid grid = gridOf(4, 3, 5);
     const std::string path = (scratch() / "single.bin").string();
-    const CheckpointData<float> written = patternedData<float>(grid);
+    const CheckpointData<float> written = patternedDataToTheLastDigit<float>(grid);
     CheckpointIO::writeData<float>(path, grid, written);
     const CheckpointData<double> read = CheckpointIO::readData<double>(path, grid);
     expectEqual(written.convertedTo<double>(), read);
@@ -134,9 +93,9 @@ TEST(CheckpointFileTest, TheLengthOfACompleteFileIsWhatSizeInBytesSaysForBothPre
     int index = 0;
     for (const StaggeredGrid& grid : {gridOf(2, 2, 2), gridOf(7, 3, 2), gridOf(3, 8, 5)}) {
         const std::string path = (directory / ("sized_" + std::to_string(index++) + ".bin")).string();
-        CheckpointIO::writeData<double>(path, grid, patternedData<double>(grid));
+        CheckpointIO::writeData<double>(path, grid, patternedDataToTheLastDigit<double>(grid));
         EXPECT_EQ(std::filesystem::file_size(path), CheckpointIO::sizeInBytes(grid, 8));
-        CheckpointIO::writeData<float>(path, grid, patternedData<float>(grid));
+        CheckpointIO::writeData<float>(path, grid, patternedDataToTheLastDigit<float>(grid));
         EXPECT_EQ(std::filesystem::file_size(path), CheckpointIO::sizeInBytes(grid, 4));
     }
 }
@@ -144,9 +103,9 @@ TEST(CheckpointFileTest, TheLengthOfACompleteFileIsWhatSizeInBytesSaysForBothPre
 TEST(CheckpointFileTest, AFileLongerThanAnyCompleteCheckpointIsRefusedAndTheMessageNamesBothLengthsItCouldHave) {
     const StaggeredGrid grid = gridOf(4, 3, 5);
     const std::string path = (scratch() / "long.bin").string();
-    CheckpointIO::writeData<double>(path, grid, patternedData<double>(grid));
+    CheckpointIO::writeData<double>(path, grid, patternedDataToTheLastDigit<double>(grid));
     append(path, "x");
-    for (const std::string& message : {errorMessage([&] { CheckpointIO::readData<double>(path, grid); }), errorMessage([&] { CheckpointIO::readData<float>(path, grid); })}) {
+    for (const std::string& message : {runtimeErrorOf([&] { CheckpointIO::readData<double>(path, grid); }), runtimeErrorOf([&] { CheckpointIO::readData<float>(path, grid); })}) {
         EXPECT_TRUE(contains(message, "holds 7481 bytes")) << message;
         EXPECT_TRUE(contains(message, "4x3x5 grid is 7480 bytes in double precision or 3748 in single precision")) << message;
         EXPECT_TRUE(contains(message, "damaged")) << message;
@@ -156,11 +115,11 @@ TEST(CheckpointFileTest, AFileLongerThanAnyCompleteCheckpointIsRefusedAndTheMess
 TEST(CheckpointFileTest, AFileCutShortIsRefusedByNamingTheArrayWhereItEndsOrTheLengthsItCouldHave) {
     const StaggeredGrid grid = gridOf(4, 3, 5);
     const std::string path = (scratch() / "short.bin").string();
-    CheckpointIO::writeData<double>(path, grid, patternedData<double>(grid));
+    CheckpointIO::writeData<double>(path, grid, patternedDataToTheLastDigit<double>(grid));
     std::filesystem::resize_file(path, std::filesystem::file_size(path) - 1);
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::readData<double>(path, grid); }), "'elapsed time'"))
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::readData<double>(path, grid); }), "'elapsed time'"))
         << "a double precision run reads a file as long as its own and finds the end of it";
-    const std::string message = errorMessage([&] { CheckpointIO::readData<float>(path, grid); });
+    const std::string message = runtimeErrorOf([&] { CheckpointIO::readData<float>(path, grid); });
     EXPECT_TRUE(contains(message, "holds 7479 bytes")) << message;
     EXPECT_TRUE(contains(message, "7480 bytes in double precision or 3748 in single precision")) << "a single precision run sees a file longer than its own and says what lengths a complete file has: " << message;
 }
@@ -174,8 +133,8 @@ TEST(CheckpointFileTest, InspectNamesTheGridAndThePrecisionFromTheHeaderAndTheLe
     const auto directory = scratch();
     const std::string doublePath = (directory / "double.bin").string();
     const std::string singlePath = (directory / "single.bin").string();
-    CheckpointIO::writeData<double>(doublePath, grid, patternedData<double>(grid));
-    CheckpointIO::writeData<float>(singlePath, grid, patternedData<float>(grid));
+    CheckpointIO::writeData<double>(doublePath, grid, patternedDataToTheLastDigit<double>(grid));
+    CheckpointIO::writeData<float>(singlePath, grid, patternedDataToTheLastDigit<float>(grid));
     const CheckpointFileInfo inDouble = CheckpointIO::inspect(doublePath);
     EXPECT_EQ(inDouble.intervals.x, 4);
     EXPECT_EQ(inDouble.intervals.y, 3);
@@ -191,7 +150,7 @@ TEST(CheckpointFileTest, InspectNamesTheGridAndThePrecisionFromTheHeaderAndTheLe
 TEST(CheckpointFileTest, InspectReportsAFileOfTheWrongLengthAsFittingNeitherPrecision) {
     const StaggeredGrid grid = gridOf(4, 3, 5);
     const std::string path = (scratch() / "damaged.bin").string();
-    CheckpointIO::writeData<double>(path, grid, patternedData<double>(grid));
+    CheckpointIO::writeData<double>(path, grid, patternedDataToTheLastDigit<double>(grid));
     append(path, "x");
     EXPECT_EQ(CheckpointIO::inspect(path).bytesPerNumber, 0) << "one byte too many";
     std::filesystem::resize_file(path, std::filesystem::file_size(path) - 2);
@@ -204,27 +163,27 @@ TEST(CheckpointFileTest, InspectReportsAFileOfTheWrongLengthAsFittingNeitherPrec
 TEST(CheckpointFileTest, InspectRefusesAFileThatDoesNotStartLikeACheckpointAndSaysWhy) {
     const auto directory = scratch();
     const std::string missing = (directory / "missing.bin").string();
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::inspect(missing); }), "could not open " + missing + " for reading"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::inspect(missing); }), "could not open " + missing + " for reading"));
 
     const std::string wrongMagic = (directory / "wrong_magic.bin").string();
     writeOnlyAHeader(wrongMagic, 0xDEADBEEFu, 4, 3, 5);
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::inspect(wrongMagic); }), wrongMagic + " is not a valid checkpoint file"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::inspect(wrongMagic); }), wrongMagic + " is not a valid checkpoint file"));
 
     const std::string tiny = (directory / "tiny.bin").string();
     overwrite(tiny, "CFDC");
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::inspect(tiny); }), tiny + " is not a valid checkpoint file")) << "shorter than the header";
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::inspect(tiny); }), tiny + " is not a valid checkpoint file")) << "shorter than the header";
 
     const std::string empty = (directory / "empty.bin").string();
     overwrite(empty, "");
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::inspect(empty); }), empty + " is not a valid checkpoint file"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::inspect(empty); }), empty + " is not a valid checkpoint file"));
 
     const std::string zeroExtent = (directory / "zero_extent.bin").string();
     writeOnlyAHeader(zeroExtent, kCheckpointMagic, 0, 3, 5);
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::inspect(zeroExtent); }), "its header names the grid 0x3x5"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::inspect(zeroExtent); }), "its header names the grid 0x3x5"));
 
     const std::string negativeExtent = (directory / "negative_extent.bin").string();
     writeOnlyAHeader(negativeExtent, kCheckpointMagic, 4, 3, -5);
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::inspect(negativeExtent); }), "its header names the grid 4x3x-5"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::inspect(negativeExtent); }), "its header names the grid 4x3x-5"));
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -236,9 +195,9 @@ TEST(CheckpointFileTest, ReadingAFileOfAnyGridReturnsItsOwnGridsArraysWithoutBei
     int index = 0;
     for (const StaggeredGrid& grid : {gridOf(2, 2, 2), gridOf(5, 3, 4), gridOf(3, 7, 2)}) {
         const std::string path = (directory / ("any_" + std::to_string(index++) + ".bin")).string();
-        CheckpointIO::writeData<double>(path, grid, patternedData<double>(grid));
+        CheckpointIO::writeData<double>(path, grid, patternedDataToTheLastDigit<double>(grid));
         const CheckpointData<double> read = CheckpointIO::readDataOfAnyGrid<double>(path);
-        expectEqual(patternedData<double>(grid), read);
+        expectEqual(patternedDataToTheLastDigit<double>(grid), read);
         EXPECT_EQ(read.pressure.extents.x, grid.cellCentred().x);
         EXPECT_EQ(read.pressure.extents.y, grid.cellCentred().y);
         EXPECT_EQ(read.pressure.extents.z, grid.cellCentred().z);
@@ -251,18 +210,18 @@ TEST(CheckpointFileTest, ReadingAFileOfAnyGridConvertsItToTheRunsPrecision) {
     const auto directory = scratch();
     const std::string singlePath = (directory / "single.bin").string();
     const std::string doublePath = (directory / "double.bin").string();
-    CheckpointIO::writeData<float>(singlePath, grid, patternedData<float>(grid));
-    CheckpointIO::writeData<double>(doublePath, grid, patternedData<double>(grid));
-    expectEqual(patternedData<float>(grid).convertedTo<double>(), CheckpointIO::readDataOfAnyGrid<double>(singlePath));
-    expectEqual(patternedData<double>(grid).convertedTo<float>(), CheckpointIO::readDataOfAnyGrid<float>(doublePath));
+    CheckpointIO::writeData<float>(singlePath, grid, patternedDataToTheLastDigit<float>(grid));
+    CheckpointIO::writeData<double>(doublePath, grid, patternedDataToTheLastDigit<double>(grid));
+    expectEqual(patternedDataToTheLastDigit<float>(grid).convertedTo<double>(), CheckpointIO::readDataOfAnyGrid<double>(singlePath));
+    expectEqual(patternedDataToTheLastDigit<double>(grid).convertedTo<float>(), CheckpointIO::readDataOfAnyGrid<float>(doublePath));
 }
 
 TEST(CheckpointFileTest, ReadingAFileOfAnyGridRefusesADamagedFileAndNamesTheLengthsItShouldHave) {
     const StaggeredGrid grid = gridOf(4, 3, 5);
     const std::string path = (scratch() / "damaged.bin").string();
-    CheckpointIO::writeData<double>(path, grid, patternedData<double>(grid));
+    CheckpointIO::writeData<double>(path, grid, patternedDataToTheLastDigit<double>(grid));
     std::filesystem::resize_file(path, std::filesystem::file_size(path) - 100);
-    const std::string message = errorMessage([&] { CheckpointIO::readDataOfAnyGrid<double>(path); });
+    const std::string message = runtimeErrorOf([&] { CheckpointIO::readDataOfAnyGrid<double>(path); });
     EXPECT_TRUE(contains(message, "holds 7380 bytes")) << message;
     EXPECT_TRUE(contains(message, "4x3x5 grid, which its header names, is 7480 bytes in double precision or 3748 in single precision")) << message;
     EXPECT_TRUE(contains(message, "damaged or was cut short")) << message;
@@ -271,8 +230,8 @@ TEST(CheckpointFileTest, ReadingAFileOfAnyGridRefusesADamagedFileAndNamesTheLeng
 TEST(CheckpointFileTest, ReadingAFileOfAnyGridPassesOnTheProblemsOfAFileThatIsNotACheckpoint) {
     const std::string path = (scratch() / "not_a_checkpoint.bin").string();
     overwrite(path, "this is not a checkpoint, however long it is");
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::readDataOfAnyGrid<double>(path); }), "is not a valid checkpoint file"));
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::readDataOfAnyGrid<double>(path + ".missing"); }), "could not open"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::readDataOfAnyGrid<double>(path); }), "is not a valid checkpoint file"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::readDataOfAnyGrid<double>(path + ".missing"); }), "could not open"));
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -294,7 +253,7 @@ TEST(ReplacingWriteTest, AFinishedWriteLeavesTheNewFileAndNoPartialFile) {
 TEST(ReplacingWriteTest, AWriteThatFailsPartwayLeavesThePreviousFileUntouchedAndNoPartialFile) {
     const std::string path = (scratch() / "checkpoint.cfdc").string();
     overwrite(path, "the last good checkpoint");
-    const std::string message = errorMessage([&] {
+    const std::string message = runtimeErrorOf([&] {
         writeReplacing(path, [](std::ofstream& out) {
             out << "half of the new fi";
             throw std::runtime_error("the solver stopped");
@@ -308,7 +267,7 @@ TEST(ReplacingWriteTest, AWriteThatFailsPartwayLeavesThePreviousFileUntouchedAnd
 TEST(ReplacingWriteTest, AStreamThatFailsIsReportedAsAFullDiskAndLeavesThePreviousFile) {
     const std::string path = (scratch() / "checkpoint.cfdc").string();
     overwrite(path, "the last good checkpoint");
-    const std::string message = errorMessage([&] {
+    const std::string message = runtimeErrorOf([&] {
         writeReplacing(path, [](std::ofstream& out) {
             out << "some bytes";
             out.setstate(std::ios::failbit);
@@ -330,7 +289,7 @@ TEST(ReplacingWriteTest, APartialFileLeftByAnEarlierCrashIsReplacedAndNotAddedTo
 
 TEST(ReplacingWriteTest, AMissingDirectoryIsReportedByTheFileThatCouldNotBeOpened) {
     const std::string path = (scratch() / "no_such_directory" / "checkpoint.cfdc").string();
-    const std::string message = errorMessage([&] { writeReplacing(path, [](std::ofstream& out) { out << "x"; }); });
+    const std::string message = runtimeErrorOf([&] { writeReplacing(path, [](std::ofstream& out) { out << "x"; }); });
     EXPECT_TRUE(contains(message, "could not open " + path + ".partial for writing")) << message;
 }
 
@@ -339,7 +298,7 @@ TEST(ReplacingWriteTest, AFileThatCannotBeReplacedIsReportedAndTheTemporaryFileR
     const std::string path = (directory / "in_the_way").string();
     std::filesystem::create_directory(path);
     overwrite(path + "/inside.txt", "a directory stands where the file should go");
-    const std::string message = errorMessage([&] { writeReplacing(path, [](std::ofstream& out) { out << "x"; }); });
+    const std::string message = runtimeErrorOf([&] { writeReplacing(path, [](std::ofstream& out) { out << "x"; }); });
     EXPECT_TRUE(contains(message, "could not move " + path + ".partial to " + path)) << message;
     EXPECT_FALSE(std::filesystem::exists(path + ".partial"));
     EXPECT_TRUE(std::filesystem::is_directory(path));
@@ -348,10 +307,10 @@ TEST(ReplacingWriteTest, AFileThatCannotBeReplacedIsReportedAndTheTemporaryFileR
 TEST(ReplacingWriteTest, AnInterruptedCheckpointLeavesThePreviousCheckpointReadable) {
     const StaggeredGrid grid = gridOf(4, 3, 5);
     const std::string path = (scratch() / "checkpoint.cfdc").string();
-    const CheckpointData<double> good = patternedData<double>(grid);
+    const CheckpointData<double> good = patternedDataToTheLastDigit<double>(grid);
     CheckpointIO::writeData<double>(path, grid, good);
     const std::string before = contentsOf(path);
-    const std::string message = errorMessage([&] {
+    const std::string message = runtimeErrorOf([&] {
         writeReplacing(path, [&](std::ofstream& out) {
             out << "CFDC and then the process was killed";
             throw std::runtime_error("killed");

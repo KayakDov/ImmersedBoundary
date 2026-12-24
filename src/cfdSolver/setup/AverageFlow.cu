@@ -21,13 +21,21 @@ namespace {
 template<typename Real>
 class Plane {
 public:
+    /// @brief Makes a plane of zeros with the indices 0 to `lastI` along i and 0 to `lastK` along k.
     Plane(int lastI, int lastK) : lastI_(lastI), lastK_(lastK), values_((size_t)(lastI + 1) * (size_t)(lastK + 1), Real(0)) {}
 
+
+    /// @return The value at (i, k), which can be changed.
     Real& operator()(int i, int k) { return values_[(size_t)i * (size_t)(lastK_ + 1) + (size_t)k]; }
+    /// @return The value at (i, k).
     Real operator()(int i, int k) const { return values_[(size_t)i * (size_t)(lastK_ + 1) + (size_t)k]; }
 
+
+    /// @return The last index along i.
     int lastI() const { return lastI_; }
+    /// @return The last index along k.
     int lastK() const { return lastK_; }
+    /// @return Every value, with k varying fastest.
     const std::vector<Real>& values() const { return values_; }
 
 private:
@@ -59,6 +67,7 @@ struct YAverage {
     }
 
 private:
+    /// @return The sum along y of the values that `read` gives at (i, k), each weighted by the width of its cell.
     template<typename Read>
     Real along(int i, int k, Read&& read) const {
         Real sum = Real(0);

@@ -17,6 +17,10 @@
 #include "setup/GridInterpolation.h"
 #include "setup/Mesh.h"
 #include "GoldenSupport.h"
+#include "common/TextChecks.h"
+#include "common/ThrownErrors.h"
+#include "setup/CheckpointTestData.h"
+#include "common/FileText.h"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -26,6 +30,12 @@
 #include <vector>
 
 namespace {
+
+using checkpoint_test::gridOf;
+using checkpoint_test::patternedData;
+using test_errors::runtimeErrorOf;
+using test_files::bytesOf;
+using test_text::contains;
 
 /// @return The temperature walls of the runs below: Dirichlet along x and Neumann along y and z, as the original's real run has them.
 WallBoundaries temperatureWalls() { return WallBoundaries(BoundaryKind::Dirichlet, BoundaryKind::Neumann, BoundaryKind::Neumann); }
@@ -38,36 +48,6 @@ SimulationConfig configFor(int nx, int ny, int nz, const std::string& file) {
     config.restartFile = file;
     return config;
 }
-
-/// @return The grid of nx by ny by nz intervals.
-StaggeredGrid gridOf(int nx, int ny, int nz) { return StaggeredGrid(XYZ<int>(nx, ny, nz)); }
-
-/// @return Data whose every value tells which array and which position it belongs to.
-template<typename Real>
-CheckpointData<Real> patternedData(const StaggeredGrid& grid) {
-    CheckpointData<Real> data = CheckpointData<Real>::zeros(grid);
-    Real tag = Real(1);
-    data.forEachArray([&](const char*, HostField<Real>& array) {
-        for (size_t i = 0; i < array.cells.size(); ++i) array.cells[i] = tag + Real(1e-3) * Real(i);
-        tag += Real(1);
-    });
-    data.elapsedTime = Real(123.456);
-    return data;
-}
-
-/// @return What a runtime_error thrown by `action` says, or an empty string if it throws nothing.
-template<typename Action>
-std::string errorMessage(Action action) {
-    try {
-        action();
-    } catch (const std::runtime_error& error) {
-        return error.what();
-    }
-    return "";
-}
-
-/// @return Whether `text` contains `part`.
-bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 
 /// @return All the notes in one string.
 template<typename Real>
@@ -82,20 +62,6 @@ template<typename Real>
 void expectSameFlow(const HostFlow<Real>& expected, const HostFlow<Real>& actual, const std::string& what) {
     EXPECT_TRUE(expected.temperature.cells == actual.temperature.cells) << what << " temperature";
     for (size_t axis = 0; axis < 3; ++axis) EXPECT_TRUE(expected.velocity[axis].cells == actual.velocity[axis].cells) << what << " velocity " << axis;
-}
-
-/// @return The numbers of a field converted to `To`.
-template<typename To, typename From>
-HostField<To> converted(const HostField<From>& field) {
-    HostField<To> result{std::vector<To>(field.cells.size()), field.extents};
-    std::transform(field.cells.begin(), field.cells.end(), result.cells.begin(), [](From value) { return (To)value; });
-    return result;
-}
-
-/// @return The flow converted to `To`.
-template<typename To, typename From>
-HostFlow<To> convertedFlow(const HostFlow<From>& flow) {
-    return {converted<To>(flow.temperature), {converted<To>(flow.velocity[0]), converted<To>(flow.velocity[1]), converted<To>(flow.velocity[2])}};
 }
 
 /// @return The directory every file of the calling test goes into.
@@ -145,13 +111,13 @@ TEST(RestartFileTest, FormatIsFoundFromTheFileAndAWrongNamedFormatIsRefused) {
     EXPECT_EQ(RestartFile::formatOf(checkpoint, RestartFormat::Cfdc), RestartFormat::Cfdc);
     EXPECT_EQ(RestartFile::formatOf(conv, RestartFormat::AlexConvDdd), RestartFormat::AlexConvDdd);
 
-    const std::string notCheckpoint = errorMessage([&] { RestartFile::formatOf(conv, RestartFormat::Cfdc); });
+    const std::string notCheckpoint = runtimeErrorOf([&] { RestartFile::formatOf(conv, RestartFormat::Cfdc); });
     EXPECT_TRUE(contains(notCheckpoint, "restart.restart_file_format")) << notCheckpoint;
     EXPECT_TRUE(contains(notCheckpoint, "original_fortran_conv_ddd")) << notCheckpoint;
-    const std::string notConv = errorMessage([&] { RestartFile::formatOf(checkpoint, RestartFormat::AlexConvDdd); });
+    const std::string notConv = runtimeErrorOf([&] { RestartFile::formatOf(checkpoint, RestartFormat::AlexConvDdd); });
     EXPECT_TRUE(contains(notConv, "restart.restart_file_format")) << notConv;
     EXPECT_TRUE(contains(notConv, "this_programs_checkpoint")) << notConv;
-    EXPECT_TRUE(contains(errorMessage([&] { RestartFile::formatOf((directory / "absent").string(), RestartFormat::DetectFromFile); }), "could not open"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { RestartFile::formatOf((directory / "absent").string(), RestartFormat::DetectFromFile); }), "could not open"));
 }
 
 TEST(RestartFileTest, ALoadWithoutAFileIsAProgrammingError) {
@@ -188,13 +154,13 @@ TEST(RestartFileTest, ACheckpointOfTheOtherPrecisionIsConvertedAndSaysSo) {
     CheckpointIO::writeData<float>(singlePath, grid, singles);
 
     const RestartData<float> floatRun = RestartFile::load<float>(configFor(3, 4, 3, doublePath));
-    expectSameFlow(convertedFlow<float>(doubles.current), floatRun.current, "double file, float run");
+    expectSameFlow(doubles.current.convertedTo<float>(), floatRun.current, "double file, float run");
     EXPECT_EQ(floatRun.elapsedTime, (float)doubles.elapsedTime);
     EXPECT_TRUE(contains(notesOf(floatRun), "double precision numbers")) << notesOf(floatRun);
 
     const RestartData<double> doubleRun = RestartFile::load<double>(configFor(3, 4, 3, singlePath));
-    expectSameFlow(convertedFlow<double>(singles.current), doubleRun.current, "float file, double run");
-    EXPECT_TRUE(doubleRun.pressure.cells == converted<double>(singles.pressure).cells);
+    expectSameFlow(singles.current.convertedTo<double>(), doubleRun.current, "float file, double run");
+    EXPECT_TRUE(doubleRun.pressure.cells == singles.pressure.convertedTo<double>().cells);
     EXPECT_TRUE(contains(notesOf(doubleRun), "single precision numbers")) << notesOf(doubleRun);
 }
 
@@ -214,7 +180,7 @@ TEST(RestartFileTest, AConvDddOnTheRunsGridHasItsWallLayersTakenOffAndKeepsItsOl
     EXPECT_TRUE(contains(notesOf(restart), "the original solver's Conv.ddd, with double precision numbers")) << notesOf(restart);
 
     const RestartData<float> floatRun = RestartFile::load<float>(configFor(4, 3, 5, path));
-    expectSameFlow(convertedFlow<float>(data.current), floatRun.current, "float run");
+    expectSameFlow(data.current.convertedTo<float>(), floatRun.current, "float run");
     EXPECT_EQ(floatRun.elapsedTime, (float)data.elapsedTime);
 }
 
@@ -225,9 +191,7 @@ TEST(RestartFileTest, AConvDddOfTheFlowAloneTakesTheOldLevelFromTheCurrentOneAnd
     const std::string path = (directory / "Conv.ddd").string();
     ConvDdd::write<double>(path, temperatureWalls(), data);
 
-    std::ifstream in(path, std::ios::binary);
-    std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    in.close();
+    std::vector<char> bytes = bytesOf(path);
     size_t at = 0;
     for (int record = 0; record < 5; ++record) {
         uint32_t length = 0;
@@ -272,7 +236,7 @@ TEST(RestartFileTest, AFileForAnotherGridIsRefusedWithAMessageThatNamesBothGrids
     CheckpointIO::writeData<double>(checkpoint, grid, patternedData<double>(grid));
     ConvDdd::write<double>(conv, temperatureWalls(), patternedData<double>(grid));
     for (const std::string& path : {checkpoint, conv}) {
-        const std::string message = errorMessage([&] { RestartFile::load<double>(configFor(5, 3, 5, path)); });
+        const std::string message = runtimeErrorOf([&] { RestartFile::load<double>(configFor(5, 3, 5, path)); });
         EXPECT_TRUE(contains(message, "4x3x5")) << message;
         EXPECT_TRUE(contains(message, "5x3x5")) << message;
         EXPECT_TRUE(contains(message, "restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs")) << message;
@@ -307,7 +271,7 @@ TEST(RestartFileTest, AFileForAnotherGridIsInterpolatedOntoTheRunsGridWhenTheCon
         EXPECT_TRUE(contains(notes, "the clock starts at 0")) << notes;
 
         const RestartData<float> floatRun = RestartFile::load<float>(config);
-        expectSameFlow(convertedFlow<float>(expected.first), floatRun.current, "float run");
+        expectSameFlow(expected.first.convertedTo<float>(), floatRun.current, "float run");
         EXPECT_EQ(floatRun.elapsedTime, 0.0f);
     }
 }
@@ -356,11 +320,11 @@ TEST(RestartFileTest, DamagedFilesAreReportedByTheReaderOfTheirKind) {
     ConvDdd::write<double>(conv, temperatureWalls(), patternedData<double>(grid));
     keepFirstBytes(checkpoint, std::filesystem::file_size(checkpoint) - 8);
     keepFirstBytes(conv, std::filesystem::file_size(conv) / 2);
-    EXPECT_TRUE(contains(errorMessage([&] { RestartFile::load<double>(configFor(3, 3, 3, checkpoint)); }), "file truncated or corrupt"));
-    EXPECT_TRUE(contains(errorMessage([&] { RestartFile::load<double>(configFor(3, 3, 3, conv)); }), "ends in the middle of record"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { RestartFile::load<double>(configFor(3, 3, 3, checkpoint)); }), "file truncated or corrupt"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { RestartFile::load<double>(configFor(3, 3, 3, conv)); }), "ends in the middle of record"));
 
     const std::string empty = (directory / "empty").string();
     { std::ofstream out(empty, std::ios::binary); }
-    EXPECT_TRUE(contains(errorMessage([&] { RestartFile::load<double>(configFor(3, 3, 3, empty)); }), "is empty"));
-    EXPECT_TRUE(contains(errorMessage([&] { RestartFile::load<double>(configFor(3, 3, 3, (directory / "absent").string())); }), "could not open"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { RestartFile::load<double>(configFor(3, 3, 3, empty)); }), "is empty"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { RestartFile::load<double>(configFor(3, 3, 3, (directory / "absent").string())); }), "could not open"));
 }

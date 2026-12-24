@@ -12,6 +12,9 @@
 #include "setup/CheckpointIO.h"
 #include "CfdTestHelpers.h"
 #include "GoldenSupport.h"
+#include "common/TextChecks.h"
+#include "common/ThrownErrors.h"
+#include "setup/CheckpointTestData.h"
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -19,61 +22,11 @@
 
 namespace {
 
-/// @return The grid of nx by ny by nz intervals.
-StaggeredGrid gridOf(int nx, int ny, int nz) {
-    SimulationConfig config;
-    config.gridIntervals = XYZ<int>(nx, ny, nz);
-    return StaggeredGrid(config);
-}
-
-/// @return Each array of `data` with its label, in the order the file holds them.
-template<typename Real>
-std::vector<std::pair<std::string, const HostField<Real>*>> labelledArrays(const CheckpointData<Real>& data) {
-    std::vector<std::pair<std::string, const HostField<Real>*>> arrays;
-    data.forEachArray([&](const char* label, const HostField<Real>& array) { arrays.emplace_back(label, &array); });
-    return arrays;
-}
-
-/**
- * @return Data whose every value tells which array and which position it belongs to, so a
- * swapped array, a wrong offset or a truncated read cannot pass by coincidence.
- */
-template<typename Real>
-CheckpointData<Real> patternedData(const StaggeredGrid& grid) {
-    CheckpointData<Real> data = CheckpointData<Real>::zeros(grid);
-    Real tag = Real(1);
-    data.forEachArray([&](const char*, HostField<Real>& array) {
-        for (size_t i = 0; i < array.cells.size(); ++i) array.cells[i] = tag + Real(1e-3) * Real(i);
-        tag += Real(1);
-    });
-    data.elapsedTime = Real(123.456);
-    return data;
-}
-
-/// @brief Fails unless every array and the time are equal, bit for bit.
-template<typename Real>
-void expectEqual(const CheckpointData<Real>& expected, const CheckpointData<Real>& actual) {
-    const auto expectedArrays = labelledArrays(expected);
-    const auto actualArrays = labelledArrays(actual);
-    ASSERT_EQ(expectedArrays.size(), actualArrays.size());
-    for (size_t array = 0; array < expectedArrays.size(); ++array)
-        EXPECT_TRUE(expectedArrays[array].second->cells == actualArrays[array].second->cells) << expectedArrays[array].first;
-    EXPECT_EQ(expected.elapsedTime, actual.elapsedTime);
-}
-
-/// @return What a runtime_error thrown by `action` says, or an empty string if it throws nothing.
-template<typename Action>
-std::string errorMessage(Action action) {
-    try {
-        action();
-    } catch (const std::runtime_error& error) {
-        return error.what();
-    }
-    return "";
-}
-
-/// @return Whether `text` contains `part`.
-bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+using checkpoint_test::gridOf;
+using checkpoint_test::expectEqual;
+using checkpoint_test::patternedData;
+using test_errors::runtimeErrorOf;
+using test_text::contains;
 
 /// @return The path of a new checkpoint holding patterned data for `grid`.
 std::string writePatterned(const std::filesystem::path& directory, const char* name, const StaggeredGrid& grid) {
@@ -142,7 +95,7 @@ TEST(CheckpointIOTest, FileHoldsTheHeaderTheArraysInTheDocumentedOrderAndTheTime
 TEST(CheckpointIOTest, ReadThrowsWhenGridExtentsDoNotMatch) {
     const auto directory = cfd_golden::uniqueRunDirectory("checkpoint_io");
     const std::string path = writePatterned(directory, "mismatched_extents.bin", gridOf(4, 5, 3));
-    const std::string message = errorMessage([&] { CheckpointIO::readData<double>(path, gridOf(5, 5, 3)); });
+    const std::string message = runtimeErrorOf([&] { CheckpointIO::readData<double>(path, gridOf(5, 5, 3)); });
     EXPECT_TRUE(contains(message, "4x5x3")) << message;
     EXPECT_TRUE(contains(message, "5x5x3")) << message;
 }
@@ -155,7 +108,7 @@ TEST(CheckpointIOTest, ReadThrowsWhenHeaderMagicIsInvalid) {
         const CheckpointHeader badHeader{0xDEADBEEFu, XYZ<int32_t>(4, 5, 3)};
         out.write(reinterpret_cast<const char*>(&badHeader), sizeof(badHeader));
     }
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::readData<double>(path, gridOf(4, 5, 3)); }), "not a valid checkpoint"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::readData<double>(path, gridOf(4, 5, 3)); }), "not a valid checkpoint"));
 }
 
 TEST(CheckpointIOTest, ReadNamesTheArrayWhereTheFileEnds) {
@@ -164,7 +117,7 @@ TEST(CheckpointIOTest, ReadNamesTheArrayWhereTheFileEnds) {
     const std::string path = writePatterned(directory, "truncated.bin", grid);
     const size_t temperatureBytes = (size_t)5 * 6 * 4 * sizeof(double);
     std::filesystem::resize_file(path, sizeof(CheckpointHeader) + temperatureBytes + 10);
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::readData<double>(path, grid); }), "'Vx (current)'"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::readData<double>(path, grid); }), "'Vx (current)'"));
 }
 
 TEST(CheckpointIOTest, ReadNamesTheElapsedTimeWhenOnlyItIsMissing) {
@@ -172,13 +125,13 @@ TEST(CheckpointIOTest, ReadNamesTheElapsedTimeWhenOnlyItIsMissing) {
     const StaggeredGrid grid = gridOf(4, 5, 3);
     const std::string path = writePatterned(directory, "no_time.bin", grid);
     std::filesystem::resize_file(path, std::filesystem::file_size(path) - 1);
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::readData<double>(path, grid); }), "'elapsed time'"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::readData<double>(path, grid); }), "'elapsed time'"));
 }
 
 TEST(CheckpointIOTest, ReadThrowsWhenFileDoesNotExist) {
     const auto directory = cfd_golden::uniqueRunDirectory("checkpoint_io");
     const std::string path = (directory / "does_not_exist.bin").string();
-    EXPECT_TRUE(contains(errorMessage([&] { CheckpointIO::readData<double>(path, gridOf(4, 5, 3)); }), "could not open"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { CheckpointIO::readData<double>(path, gridOf(4, 5, 3)); }), "could not open"));
 }
 
 TEST(CheckpointIOTest, WriteThrowsWhenDirectoryDoesNotExist) {

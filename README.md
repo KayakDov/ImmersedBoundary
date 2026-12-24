@@ -28,6 +28,17 @@ To build it, run it, read its results and look up every setting, start with [`do
 
 ---
 
+## Dimension and Lyapunov exponent of a recorded signal (`seriesAnalysis`)
+
+`seriesAnalysis` (code in `src/ODE/series`, document [`docs/SeriesAnalysisReadMe.md`](docs/SeriesAnalysisReadMe.md)) reads a time series that a program wrote, such as a column of `History.dat`, and estimates its correlation dimension and its largest Lyapunov exponent from the recording alone. It runs on the host and needs no GPU:
+
+```
+cmake --build cmake-build-debug --target seriesAnalysis
+cmake-build-debug/seriesAnalysis Tests/ODE/History.dat 13000
+```
+
+---
+
 ## 1. Building the Library
 First, compile the C++ source.
 

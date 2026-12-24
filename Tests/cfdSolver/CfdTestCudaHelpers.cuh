@@ -2,7 +2,10 @@
  * @file CfdTestCudaHelpers.cuh
  * @brief Shared CUDA-device helpers for the kernel-launch GoogleTest files
  * (physics/DiagnosticsNusseltKernelTest.cu, physics/ElectromagneticForceKernelLaunchTest.cu,
- * physics/RightHandSidesKernelLaunchTest.cu).
+ * physics/RightHandSidesKernelLaunchTest.cu) and for the tests that ask which GPU holds memory,
+ * how much of it is free, and that leave the thread on the GPU it was using
+ * (fields/RemoteCopiesTest.cu, physics/ResultBatchTest.cu, resources/ResourceEstimateRunsTest.cu,
+ * resources/SpeedMeasurementTest.cu, setup/DeviceMeshTest.cu).
  *
  * Kept separate from CfdTestHelpers.h, which every host-only .cpp test also
  * includes and which deliberately never pulls in <cuda_runtime.h> or needs
@@ -14,9 +17,46 @@
 
 #include <cuda_runtime.h>
 #include <gtest/gtest.h>
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace cfdtest {
+
+/// @return The bytes of free memory on GPU `device`.
+inline uint64_t freeBytesOf(int device) {
+    EXPECT_EQ(cudaSetDevice(device), cudaSuccess);
+    size_t free = 0, total = 0;
+    EXPECT_EQ(cudaMemGetInfo(&free, &total), cudaSuccess);
+    return free;
+}
+
+/// @return The GPU whose memory holds `devicePointer`.
+inline int gpuHolding(const void* devicePointer) {
+    cudaPointerAttributes attributes;
+    EXPECT_EQ(cudaSuccess, cudaPointerGetAttributes(&attributes, devicePointer));
+    return attributes.device;
+}
+
+/**
+ * @brief The fixture of every test that asks about GPUs or runs on them: each test finds the thread using the GPU it was using, and leaves it using that GPU.
+ *
+ * Asking a GPU for its memory, or running a simulation on several, moves the thread to another GPU. The tests that run after these expect the thread where it
+ * was, as they would find it if these had not run.
+ */
+class RestoresTheCurrentGpu : public testing::Test {
+protected:
+    /// @brief Remembers the GPU that is current when the test starts.
+    void SetUp() override { known_ = cudaGetDevice(&current_) == cudaSuccess; }
+    /// @brief Makes the remembered GPU current again.
+    void TearDown() override {
+        if (known_) cudaSetDevice(current_);
+    }
+
+private:
+    int current_ = 0;
+    bool known_ = false;
+};
 
 /// @brief Allocates device memory and copies `hostData` into it, or returns
 /// nullptr on failure.
@@ -42,6 +82,7 @@ inline std::vector<double> FromDevice(double* devicePtr, size_t count) {
 /// own KernelLaunchGeometry instead.
 struct LaunchGeometry {
     dim3 blocks, threads;
+    /// @return The blocks that cover nx by ny by nz cells with 8 by 8 by 8 threads each.
     static LaunchGeometry For(int nx, int ny, int nz) {
         dim3 threads(8, 8, 8);
         dim3 blocks((nx + 7) / 8, (ny + 7) / 8, (nz + 7) / 8);

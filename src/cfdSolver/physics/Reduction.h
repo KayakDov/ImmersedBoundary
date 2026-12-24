@@ -57,9 +57,6 @@ public:
     Real result();
 
 private:
-    /// @brief Zeroes the result for a new launch. @return The geometry for one thread per cell of `extents`.
-    KernelPrep begin(const XYZ<int>& extents);
-
     Handle& hand_;
     Singleton<Real> result_;
 };

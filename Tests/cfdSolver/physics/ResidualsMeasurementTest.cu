@@ -20,8 +20,9 @@
 #include <string>
 #include <vector>
 
+#include "BuiltRun.h"
 #include "CfdSimulation.h"
-#include "SimulationConfig.h"
+#include "config/SimulationConfig.h"
 #include "TimeStepper.h"
 #include "fields/StaggeredGrid.h"
 #include "physics/Coefficients.h"
@@ -29,46 +30,26 @@
 #include "setup/DeviceMesh.h"
 #include "setup/GpuSolverSetup.h"
 #include "setup/Mesh.h"
+#include "common/FileText.h"
+#include "common/ArrayComparison.h"
+#include "resources/MachineResources.h"
+#include "common/TemporaryFolder.h"
+#include "common/CapturedStreams.h"
+#include "ConfigInFolder.h"
 
 namespace {
 
+using cfd_configs::configInFolder;
+using resource_estimate::countGpus;
+using test_arrays::agree;
+using test_files::TemporaryFolder;
+using test_files::textOf;
+using test_streams::printedBy;
+
 constexpr double kSameRun = 1e-10; ///< How closely two runs that go through the same arithmetic must agree.
 
-/// @return The number of CUDA devices; 0 if the query fails.
-int deviceCount() {
-    int count = 0;
-    return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
-}
-
-/// @return Whether two numbers agree to `tolerance` of the larger magnitude; two zeros agree.
-bool agree(double a, double b, double tolerance) { return std::fabs(a - b) <= tolerance * std::max(std::fabs(a), std::fabs(b)); }
-
-/// @return The text of the file at `path`, or an empty string if there is no such file.
-std::string textOf(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-/// @brief A folder in the temporary directory that is emptied and removed when the object goes.
-class TemporaryFolder {
-public:
-    TemporaryFolder() : path_(std::filesystem::temp_directory_path() / ("cfd_residual_measurement_test_" + std::to_string(::getpid()))) {
-        std::filesystem::remove_all(path_);
-        std::filesystem::create_directories(path_);
-    }
-    ~TemporaryFolder() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
-    }
-    TemporaryFolder(const TemporaryFolder&) = delete;
-    TemporaryFolder& operator=(const TemporaryFolder&) = delete;
-
-    /// @return The path of the folder `name` inside this one, which the run will create.
-    std::filesystem::path inside(const std::string& name) const { return path_ / name; }
-
-private:
-    std::filesystem::path path_;
-};
+/// What the names of the folders that the tests of this file make start with.
+constexpr const char* kFolderName = "cfd_residual_measurement_test_";
 
 /// @return A small cavity with every field on GPU 0, a heated wall along x and walls that let no heat through along y and z.
 SimulationConfig smallCavity() {
@@ -86,25 +67,22 @@ SimulationConfig smallCavity() {
     return config;
 }
 
-/// @brief A run's mesh, fields and device meshes, built as CfdSimulation builds them, and started as a run from rest starts: every field at the small constant of the configuration.
+/// @brief Starts a run as a run from rest starts: every field at the small constant of the configuration.
 template<typename Real>
-struct Rig {
-    explicit Rig(SimulationConfig configuration)
-        : config(std::move(configuration)), coefficients(config), mesh(Mesh<Real>::generate(config)), meshes(mesh, config),
-          fields(GpuSolverBuilder::build<Real>(config, coefficients, mesh)) {
-        fields.temperature.fillLevels((Real)config.initialTemperature);
-        fields.velocity[0].fillLevels((Real)config.initialVelocityX);
-        fields.velocity[1].fillLevels((Real)config.initialVelocityY);
-        fields.velocity[2].fillLevels((Real)config.initialVelocityZ);
-        fields.pressure.fill((Real)config.initialPressure, fields.pressureCorrection.handle());
-        fields.synch();
-    }
+void startFromRest(cfdtest::BuiltRun<Real>& run) {
+    run.fields.temperature.fillLevels((Real)run.config.initialTemperature.number());
+    run.fields.velocity[0].fillLevels((Real)run.config.initialVelocity.x.number());
+    run.fields.velocity[1].fillLevels((Real)run.config.initialVelocity.y.number());
+    run.fields.velocity[2].fillLevels((Real)run.config.initialVelocity.z.number());
+    run.fields.pressure.fill((Real)run.config.initialPressure.number(), run.fields.pressureCorrection.handle());
+    run.fields.synch();
+}
 
-    SimulationConfig config;
-    Coefficients<Real> coefficients;
-    Mesh<Real> mesh;
-    DeviceMeshes<Real> meshes;
-    FlowFields<Real> fields;
+/// @brief A run built as CfdSimulation builds it, and started from rest.
+template<typename Real>
+struct StartedRun : cfdtest::BuiltRun<Real> {
+    /// @brief Builds the run and starts it from rest.
+    explicit StartedRun(SimulationConfig configuration) : cfdtest::BuiltRun<Real>(std::move(configuration)) { startFromRest(*this); }
 };
 
 /// @return How many cells of two arrays, counted together, differ by more than `tolerance`; arrays of different sizes count as differing.
@@ -164,16 +142,8 @@ struct FinishedRun {
  * @return The run of a file that stops below `stopBelow`, with what it printed to the terminal taken back from the capture.
  */
 FinishedRun runStoppingBelow(const TemporaryFolder& folders, const std::string& name, const std::string& stopBelow) {
-    SimulationConfig config = SimulationConfig::loadFromText(fileStoppingBelow(stopBelow), "the test");
-    config.outputDirectory = folders.inside(name).string();
-    testing::internal::CaptureStdout();
-    try {
-        runSimulation(config);
-    } catch (...) {
-        testing::internal::GetCapturedStdout();
-        throw;
-    }
-    testing::internal::GetCapturedStdout();
+    SimulationConfig config = configInFolder(folders.inside(name).string(), fileStoppingBelow(stopBelow));
+    printedBy([&] { runSimulation(config); });
     return FinishedRun{config, folders.inside(name)};
 }
 
@@ -209,8 +179,8 @@ size_t cellsThatDifferBetween(const FinishedRun& first, const FinishedRun& secon
  * every step and the other only at the last, so that a measurement that follows steps without one is also the measurement that follows steps with them.
  */
 TEST(ResidualMeasurementTest, AStepThatIsNotAskedForItsResidualsGivesNoneAndLeavesTheFlowAsAMeasuringStepLeavesIt) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    Rig<double> measuring(smallCavity()), leavingOut(smallCavity());
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    StartedRun<double> measuring(smallCavity()), leavingOut(smallCavity());
     TimeStepper<double> measuringStepper(measuring.config, measuring.coefficients, measuring.meshes, measuring.fields);
     TimeStepper<double> leavingOutStepper(leavingOut.config, leavingOut.coefficients, leavingOut.meshes, leavingOut.fields);
     constexpr int steps = 5;
@@ -230,8 +200,8 @@ TEST(ResidualMeasurementTest, AStepThatIsNotAskedForItsResidualsGivesNoneAndLeav
  * and ends with the same flow. The second run's threshold is so small that it measures every step and still never stops early in six steps.
  */
 TEST(ResidualMeasurementTest, ARunThatMeasuresResidualsOnlyWhereItPrintsThemPrintsAndLeavesWhatARunThatMeasuresThemAtEveryStepDoes) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun atReportsOnly = runStoppingBelow(folders, "at_reports_only", "0");
     const FinishedRun everyStep = runStoppingBelow(folders, "every_step", "1e-30");
     const std::vector<std::string> printed = progressLinesOf(textOf(atReportsOnly.folder / "Conv.out"));

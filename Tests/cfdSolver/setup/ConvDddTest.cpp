@@ -11,7 +11,12 @@
  */
 #include <gtest/gtest.h>
 #include "setup/ConvDdd.h"
+#include "config/PlainText.h"
 #include "GoldenSupport.h"
+#include "common/TextChecks.h"
+#include "common/ThrownErrors.h"
+#include "setup/CheckpointTestData.h"
+#include "common/FileText.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -26,8 +31,11 @@
 
 namespace {
 
-/// @return The grid of nx by ny by nz intervals.
-StaggeredGrid gridOf(int nx, int ny, int nz) { return StaggeredGrid(XYZ<int>(nx, ny, nz)); }
+using checkpoint_test::gridOf;
+using checkpoint_test::patternedData;
+using test_errors::runtimeErrorOf;
+using test_files::bytesOf;
+using test_text::contains;
 
 /// @return The cells of an array with these extents.
 size_t cellsOf(const XYZ<int>& extents) { return (size_t)extents.x * (size_t)extents.y * (size_t)extents.z; }
@@ -47,41 +55,11 @@ std::array<uint64_t, 5> originalsRecordBytes(int nx, int ny, int nz) {
             fortranExtent(1, nx1) * fortranExtent(1, ny1) * fortranExtent(1, nz1) * 8};
 }
 
-/**
- * @return Data whose every value tells which array and which position it belongs to, so a
- * swapped array, a wrong offset or a truncated read cannot pass by coincidence.
- */
-template<typename Real>
-CheckpointData<Real> patternedData(const StaggeredGrid& grid) {
-    CheckpointData<Real> data = CheckpointData<Real>::zeros(grid);
-    Real tag = Real(1);
-    data.forEachArray([&](const char*, HostField<Real>& array) {
-        for (size_t i = 0; i < array.cells.size(); ++i) array.cells[i] = tag + Real(1e-3) * Real(i);
-        tag += Real(1);
-    });
-    data.elapsedTime = Real(123.456);
-    return data;
-}
-
 /// @return The field's numbers as double.
 template<typename Real>
 std::vector<double> asDouble(const HostField<Real>& field) {
     return std::vector<double>(field.cells.begin(), field.cells.end());
 }
-
-/// @return What a runtime_error thrown by `action` says, or an empty string if it throws nothing.
-template<typename Action>
-std::string errorMessage(Action action) {
-    try {
-        action();
-    } catch (const std::runtime_error& error) {
-        return error.what();
-    }
-    return "";
-}
-
-/// @return Whether `text` contains `part`.
-bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 
 /// @brief One record of a Fortran unformatted file, as the bytes hold it.
 struct RawRecord {
@@ -106,12 +84,6 @@ std::vector<RawRecord> parseRecords(const std::string& path) {
     return records;
 }
 
-/// @return All the bytes of a file.
-std::vector<char> bytesOf(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::vector<char>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
-
 /// @brief Replaces the file at `path` with these bytes.
 void writeBytes(const std::string& path, const std::vector<char>& bytes) {
     std::ofstream out(path, std::ios::binary);
@@ -119,7 +91,7 @@ void writeBytes(const std::string& path, const std::vector<char>& bytes) {
 }
 
 /// @return A Fortran record holding `payload`: the length, the bytes, the length again, with the markers' bytes in the opposite order if `swapMarkers`.
-std::vector<char> fortranRecord(const std::vector<char>& payload, bool swapMarkers = false, int32_t closingDifference = 0) {
+std::vector<char> fortranRecord(const std::vector<char>& payload, bool swapMarkers, int32_t closingDifference) {
     const auto marker = [&](uint32_t length) {
         if (swapMarkers) length = (length >> 24) | ((length >> 8) & 0xFF00u) | ((length << 8) & 0xFF0000u) | (length << 24);
         std::vector<char> bytes(sizeof(length));
@@ -132,6 +104,15 @@ std::vector<char> fortranRecord(const std::vector<char>& payload, bool swapMarke
     record.insert(record.end(), closing.begin(), closing.end());
     return record;
 }
+
+/// @return A Fortran record holding `payload`, with the right markers.
+std::vector<char> wellFormedRecord(const std::vector<char>& payload) { return fortranRecord(payload, false, 0); }
+
+/// @return A Fortran record holding `payload`, with the markers' bytes in the opposite order.
+std::vector<char> byteSwappedRecord(const std::vector<char>& payload) { return fortranRecord(payload, true, 0); }
+
+/// @return A Fortran record holding `payload`, whose closing marker is `closingDifference` bytes more than its opening marker.
+std::vector<char> recordWithClosingDifference(const std::vector<char>& payload, int32_t closingDifference) { return fortranRecord(payload, false, closingDifference); }
 
 /// @return `count` numbers' bytes, each equal to `value`.
 std::vector<char> numbersOf(size_t count, double value) {
@@ -280,8 +261,7 @@ TEST(ConvDddTest, ReadsBackWhatWasWrittenInDoubleAndInSinglePrecisionAcrossGrids
     const auto directory = scratch();
     for (const StaggeredGrid& grid : {gridOf(1, 1, 1), gridOf(2, 3, 4), gridOf(5, 2, 3), gridOf(4, 4, 4), gridOf(7, 1, 2)}) {
         for (const WallBoundaries& boundaries : allBoundaryCombinations()) {
-            SCOPED_TRACE("grid " + std::to_string(grid.intervals.x) + "x" + std::to_string(grid.intervals.y) + "x" + std::to_string(grid.intervals.z) +
-                         ", temperature walls " + nameOf(boundaries));
+            SCOPED_TRACE("grid " + plain_text::gridName(grid.intervals) + ", temperature walls " + nameOf(boundaries));
             const CheckpointData<double> data = patternedData<double>(grid);
             const ConvDdd::Contents file = ConvDdd::read(writeConvDdd(directory, "round_trip.ddd", boundaries, data));
             EXPECT_EQ(file.intervals.x, grid.intervals.x);
@@ -404,7 +384,7 @@ TEST(ConvDddTest, AnArrayTooLongForOneFortranRecordIsRefusedBeforeAnythingIsWrit
     const int n = 643;
     const HostFlow<double> flow{fieldOf(n + 1, n + 1, n + 1), {fieldOf(n, n + 1, n + 1), fieldOf(n + 1, n, n + 1), fieldOf(n + 1, n + 1, n)}};
     const CheckpointData<double> huge{flow, fieldOf(n + 1, n + 1, n + 1), flow, 0.0};
-    const std::string message = errorMessage([&] { ConvDdd::write<double>(path, WallBoundaries::fill(BoundaryKind::Neumann), huge); });
+    const std::string message = runtimeErrorOf([&] { ConvDdd::write<double>(path, WallBoundaries::fill(BoundaryKind::Neumann), huge); });
     EXPECT_TRUE(contains(message, "temperature array is 2156689088 bytes")) << message;
     EXPECT_TRUE(contains(message, "checkpoint.cfdc")) << message;
     EXPECT_TRUE(bytesOf(path) == before) << "the file that was there must be untouched";
@@ -413,24 +393,24 @@ TEST(ConvDddTest, AnArrayTooLongForOneFortranRecordIsRefusedBeforeAnythingIsWrit
 
 TEST(ConvDddTest, ReadThrowsWhenTheFileDoesNotExistOrIsEmpty) {
     const auto directory = scratch();
-    EXPECT_TRUE(contains(errorMessage([&] { ConvDdd::read((directory / "absent.ddd").string()); }), "could not open"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { ConvDdd::read((directory / "absent.ddd").string()); }), "could not open"));
     const std::string empty = (directory / "empty.ddd").string();
     writeBytes(empty, {});
-    EXPECT_TRUE(contains(errorMessage([&] { ConvDdd::read(empty); }), "is empty"));
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { ConvDdd::read(empty); }), "is empty"));
 }
 
 TEST(ConvDddTest, ReadSaysWhenTheFileIsNotAFortranFile) {
     const auto directory = scratch();
     const std::string text = (directory / "text.ddd").string();
     writeBytes(text, std::vector<char>(200, 'A'));
-    const std::string message = errorMessage([&] { ConvDdd::read(text); });
+    const std::string message = runtimeErrorOf([&] { ConvDdd::read(text); });
     EXPECT_TRUE(contains(message, "is not a Fortran unformatted file")) << message;
 
     const std::string stray = (directory / "stray.ddd").string();
-    std::vector<char> bytes = fortranRecord(numbersOf(3, 1.0));
+    std::vector<char> bytes = wellFormedRecord(numbersOf(3, 1.0));
     bytes.insert(bytes.end(), {'a', 'b'});
     writeBytes(stray, bytes);
-    EXPECT_TRUE(contains(errorMessage([&] { ConvDdd::read(stray); }), "2 stray bytes")) << errorMessage([&] { ConvDdd::read(stray); });
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { ConvDdd::read(stray); }), "2 stray bytes")) << runtimeErrorOf([&] { ConvDdd::read(stray); });
 }
 
 TEST(ConvDddTest, ReadSaysWhenTheFileWasWrittenInTheOtherByteOrder) {
@@ -438,11 +418,11 @@ TEST(ConvDddTest, ReadSaysWhenTheFileWasWrittenInTheOtherByteOrder) {
     const std::string path = (directory / "swapped.ddd").string();
     std::vector<char> bytes;
     for (size_t record = 0; record < 3; ++record) {
-        const std::vector<char> one = fortranRecord(numbersOf(5, 2.0), true);
+        const std::vector<char> one = byteSwappedRecord(numbersOf(5, 2.0));
         bytes.insert(bytes.end(), one.begin(), one.end());
     }
     writeBytes(path, bytes);
-    const std::string message = errorMessage([&] { ConvDdd::read(path); });
+    const std::string message = runtimeErrorOf([&] { ConvDdd::read(path); });
     EXPECT_TRUE(contains(message, "opposite byte order")) << message;
 }
 
@@ -453,24 +433,24 @@ TEST(ConvDddTest, ReadSaysWhereAFileWasCutShort) {
     const std::string cut = (directory / "cut.ddd").string();
 
     writeBytes(cut, std::vector<char>(bytes.begin(), bytes.begin() + (std::ptrdiff_t)(bytes.size() / 2)));
-    const std::string middle = errorMessage([&] { ConvDdd::read(cut); });
+    const std::string middle = runtimeErrorOf([&] { ConvDdd::read(cut); });
     EXPECT_TRUE(contains(middle, "ends in the middle of record")) << middle;
     EXPECT_TRUE(contains(middle, "cut short")) << middle;
 
     writeBytes(cut, std::vector<char>(bytes.begin(), bytes.end() - 1));
-    EXPECT_TRUE(contains(errorMessage([&] { ConvDdd::read(cut); }), "ends in the middle of record 10")) << errorMessage([&] { ConvDdd::read(cut); });
+    EXPECT_TRUE(contains(runtimeErrorOf([&] { ConvDdd::read(cut); }), "ends in the middle of record 10")) << runtimeErrorOf([&] { ConvDdd::read(cut); });
 }
 
 TEST(ConvDddTest, ReadSaysWhenARecordsTwoMarkersDisagree) {
     const auto directory = scratch();
     const std::string path = (directory / "marker.ddd").string();
-    std::vector<char> bytes = fortranRecord(numbersOf(4, 1.0));
-    const std::vector<char> second = fortranRecord(numbersOf(4, 1.0), false, 8);
+    std::vector<char> bytes = wellFormedRecord(numbersOf(4, 1.0));
+    const std::vector<char> second = recordWithClosingDifference(numbersOf(4, 1.0), 8);
     bytes.insert(bytes.end(), second.begin(), second.end());
-    const std::vector<char> third = fortranRecord(numbersOf(4, 1.0));
+    const std::vector<char> third = wellFormedRecord(numbersOf(4, 1.0));
     bytes.insert(bytes.end(), third.begin(), third.end());
     writeBytes(path, bytes);
-    const std::string message = errorMessage([&] { ConvDdd::read(path); });
+    const std::string message = runtimeErrorOf([&] { ConvDdd::read(path); });
     EXPECT_TRUE(contains(message, "record 2")) << message;
     EXPECT_TRUE(contains(message, "opens with the length 32 and closes with 40")) << message;
 }
@@ -478,14 +458,14 @@ TEST(ConvDddTest, ReadSaysWhenARecordsTwoMarkersDisagree) {
 TEST(ConvDddTest, ReadRefusesARecordSplitIntoPiecesAsFortranDoesForARecordOverTwoGiB) {
     const auto directory = scratch();
     const std::string path = (directory / "split.ddd").string();
-    std::vector<char> bytes = fortranRecord(numbersOf(4, 1.0));
+    std::vector<char> bytes = wellFormedRecord(numbersOf(4, 1.0));
     const uint32_t splitMarker = 0x80000010u;
     std::vector<char> marker(sizeof(splitMarker));
     std::memcpy(marker.data(), &splitMarker, sizeof(splitMarker));
     bytes.insert(bytes.end(), marker.begin(), marker.end());
     bytes.insert(bytes.end(), 16, 'x');
     writeBytes(path, bytes);
-    const std::string message = errorMessage([&] { ConvDdd::read(path); });
+    const std::string message = runtimeErrorOf([&] { ConvDdd::read(path); });
     EXPECT_TRUE(contains(message, "split into pieces")) << message;
     EXPECT_TRUE(contains(message, "checkpoint.cfdc")) << message;
 }
@@ -498,7 +478,7 @@ TEST(ConvDddTest, ReadSaysSoWhenTheFirstRecordIsSplitIntoPiecesOrTheFileIsNotFor
     std::memcpy(bytes.data(), &splitMarker, sizeof(splitMarker));
     bytes.insert(bytes.end(), 64, 'x');
     writeBytes(path, bytes);
-    const std::string message = errorMessage([&] { ConvDdd::read(path); });
+    const std::string message = runtimeErrorOf([&] { ConvDdd::read(path); });
     EXPECT_TRUE(contains(message, "is not a Fortran unformatted file")) << message;
     EXPECT_TRUE(contains(message, "over 2 GiB")) << message;
     EXPECT_TRUE(contains(message, "checkpoint.cfdc")) << message;
@@ -511,7 +491,7 @@ TEST(ConvDddTest, ReadSaysHowManyRecordsAFileHoldsWhenThatIsNeitherFiveNorTen) {
     for (size_t count : {size_t(1), size_t(4), size_t(6), size_t(9)}) {
         const std::string path = (directory / ("records_" + std::to_string(count) + ".ddd")).string();
         writeBytes(path, firstRecordsOf(bytes, count));
-        const std::string message = errorMessage([&] { ConvDdd::read(path); });
+        const std::string message = runtimeErrorOf([&] { ConvDdd::read(path); });
         EXPECT_TRUE(contains(message, "holds " + std::to_string(count) + " records")) << count << ": " << message;
     }
 }
@@ -521,11 +501,11 @@ TEST(ConvDddTest, ReadSaysWhenTheFirstFiveRecordSizesFitNoGrid) {
     const std::string path = (directory / "no_grid.ddd").string();
     std::vector<char> bytes;
     for (size_t numbers : {size_t(1), size_t(2), size_t(3), size_t(4), size_t(5)}) {
-        const std::vector<char> record = fortranRecord(numbersOf(numbers, 0.5));
+        const std::vector<char> record = wellFormedRecord(numbersOf(numbers, 0.5));
         bytes.insert(bytes.end(), record.begin(), record.end());
     }
     writeBytes(path, bytes);
-    const std::string message = errorMessage([&] { ConvDdd::read(path); });
+    const std::string message = runtimeErrorOf([&] { ConvDdd::read(path); });
     EXPECT_TRUE(contains(message, "8, 16, 24, 32 and 40 bytes")) << message;
     EXPECT_TRUE(contains(message, "no grid")) << message;
 }
@@ -537,22 +517,22 @@ TEST(ConvDddTest, ReadSaysWhenTheOldLevelOrTheClockHasTheWrongSize) {
     const std::vector<RawRecord> records = parseRecords(whole);
 
     std::vector<char> badClock = firstRecordsOf(bytes, 9);
-    const std::vector<char> twoNumbers = fortranRecord(numbersOf(2, 1.0));
+    const std::vector<char> twoNumbers = wellFormedRecord(numbersOf(2, 1.0));
     badClock.insert(badClock.end(), twoNumbers.begin(), twoNumbers.end());
     const std::string clockPath = (directory / "bad_clock.ddd").string();
     writeBytes(clockPath, badClock);
-    const std::string clockMessage = errorMessage([&] { ConvDdd::read(clockPath); });
+    const std::string clockMessage = runtimeErrorOf([&] { ConvDdd::read(clockPath); });
     EXPECT_TRUE(contains(clockMessage, "record 10")) << clockMessage;
     EXPECT_TRUE(contains(clockMessage, "the clock")) << clockMessage;
 
     std::vector<char> badOld = firstRecordsOf(bytes, 5);
     for (size_t numbers : {records[0].numbers.size() - 1, records[1].numbers.size(), records[2].numbers.size(), records[3].numbers.size(), size_t(1)}) {
-        const std::vector<char> record = fortranRecord(numbersOf(numbers, 1.0));
+        const std::vector<char> record = wellFormedRecord(numbersOf(numbers, 1.0));
         badOld.insert(badOld.end(), record.begin(), record.end());
     }
     const std::string oldPath = (directory / "bad_old.ddd").string();
     writeBytes(oldPath, badOld);
-    const std::string oldMessage = errorMessage([&] { ConvDdd::read(oldPath); });
+    const std::string oldMessage = runtimeErrorOf([&] { ConvDdd::read(oldPath); });
     EXPECT_TRUE(contains(oldMessage, "record 6")) << oldMessage;
     EXPECT_TRUE(contains(oldMessage, "the old x velocity")) << oldMessage;
 }

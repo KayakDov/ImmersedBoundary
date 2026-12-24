@@ -1,0 +1,28 @@
+# Example of a file that gives the x velocity its own value everywhere.
+#
+# HOW TO USE A FILE LIKE THIS
+#   In the JSON file of the run, give the setting the name of the file, in quotes, in place of a number:
+#       "initial": { "velocity": { "x": "x_velocity_for_2x1x1.txt" } }
+#   The y and z velocities, the pressure and the temperature deviation can each have a file or a number of their own. The first
+#   example, temperature_deviation_for_2x1x1.txt, says more about how a file is used and what else it may hold.
+#
+# HOW MANY NUMBERS, AND WHERE THEY SIT
+#   A velocity component lives on the faces between the cells, so it has one value fewer than a cell field along its own axis.
+#   With Nx, Ny and Nz the grid_length.x, .y and .z of the run, the x velocity has Nx x (Ny+1) x (Nz+1) numbers, the y velocity
+#   (Nx+1) x Ny x (Nz+1) and the z velocity (Nx+1) x (Ny+1) x Nz.
+#   This example is for a grid of 2 x 1 x 1 intervals, so the x velocity has 2 x 2 x 2 = 8 numbers. Along x they are the faces
+#   numbered 1 and 2, counting the grid lines from 0 at the wall where x begins. The faces at the two walls, numbered 0 and 3, are
+#   not in the file: the velocity there is zero. Along y and z the numbers sit at the centres of the cells, as the
+#   temperature deviation does.
+#   x runs fastest, then y, then z, as in every file. A velocity need not be free of divergence: the pressure correction of every
+#   step makes it so.
+#
+# THE NUMBERS
+# y = 1, z = 1: the faces at x = 1, 2
+0.000 0.001
+# y = 2, z = 1
+0.002 0.003
+# y = 1, z = 2
+0.004 0.005
+# y = 2, z = 2
+0.006 0.007

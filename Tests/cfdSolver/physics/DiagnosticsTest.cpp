@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include "physics/Diagnostics.cuh"
 #include "CfdTestHelpers.h"
+#include "common/RandomNumbers.h"
 #include <cmath>
 #include <functional>
 #include <random>
@@ -15,9 +16,7 @@
 
 namespace {
 
-std::mt19937 rng(42);
-std::uniform_real_distribution<double> dist(-1.0, 1.0);
-double R() { return dist(rng); }
+test_random::UnitRange R(42);
 
 /// @brief Reads a velocity component, returning 0 for any index outside [1,nx]x[1,ny]x[1,nz] (velocity's always-Dirichlet-zero boundary).
 double VelocityAt(const std::vector<double>& d, int i, int j, int k, int nx, int ny, int nz) {
@@ -33,6 +32,7 @@ protected:
     int nx = nx1 - 1, ny = ny1 - 1, nz = nz1 - 1;
     std::vector<double> hx12, hy12, hz12, hpx, hpy, hpz;
 
+    /// @brief Fills the spacings with values that rise along each axis.
     void SetUp() override {
         hx12.resize(20); hy12.resize(20); hz12.resize(20);
         hpx.resize(20); hpy.resize(20); hpz.resize(20);
@@ -42,6 +42,7 @@ protected:
         }
     }
 
+    /// @return The spacing as the arrays hold it.
     Spacing<double> spacing() const {
         return Spacing<double>{{hx12.data(), hy12.data(), hz12.data()}, {hpx.data(), hpy.data(), hpz.data()}};
     }

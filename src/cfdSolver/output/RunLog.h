@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "../SimulationConfig.h"
+#include "../config/SimulationConfig.h"
 #include "Files.h"
 
 /**
@@ -80,6 +80,15 @@ public:
     void reportToFileOnly(const char* format, ...) const __attribute__((format(printf, 2, 3)));
 
 private:
+    /// @brief Opens Serie.dat, History.dat and the history file of each extra probe, for appending.
+    void openSerieAndHistory(const SimulationConfig& config);
+
+    /// @brief Opens Conv.out for writing and writes its first line, the grid and the numbers that define the run.
+    void openConvOut(const SimulationConfig& config);
+
+    /// @brief Opens, for appending, the files that the original makes and this program leaves empty.
+    void openLegacyFiles(const SimulationConfig& config);
+
     std::string directory_;
     FilePtr serie_, history_, convOut_, cpu_;
     std::vector<FilePtr> extraHistory_; ///< One file for each extra history probe, opened with History.dat; none if the series is not recorded.

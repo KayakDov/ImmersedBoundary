@@ -7,8 +7,10 @@
  * (plain 3-column tables, 3D Tecplot blocks, and the Conv.out/History.dat
  * iteration report) within numeric tolerance.
  */
-#include "SimulationConfig.h"
-#include "third_party/json.hpp"
+#include "common/ProjectFiles.h"
+#include "common/TextChecks.h"
+#include "config/SimulationConfig.h"
+#include "src/third_party/json.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -57,10 +59,7 @@ inline void writeText(const fs::path& path, const std::string& text) {
     if (!out) throw std::runtime_error("Cannot write " + path.string());
 }
 
-/// @return The folder that holds the whole project, found from the place of this header, which is two folders below it.
-inline fs::path projectRoot() {
-    return (fs::path(__FILE__).parent_path() / ".." / "..").lexically_normal();
-}
+using test_project::projectRoot;
 
 /// @return The folder of Alex's Fortran project, which is checked in beside the C++ code.
 inline fs::path fortranProjectFolder() {
@@ -97,7 +96,7 @@ inline std::string fortranReal(double x) {
     fixed.imbue(std::locale::classic());
     fixed << std::fixed << std::setprecision(17) << x;
     std::string s = fixed.str();
-    while (s.back() == '0') s.pop_back(); /* Retains the decimal point. */
+    while (s.back() == '0') s.pop_back();
     if (s.size() <= 15 && std::stod(s) == x) return s;
     for (int p = 16; p >= 1; --p) {
         std::ostringstream sci;
@@ -127,6 +126,96 @@ inline int boundary(const WallBoundaries& walls, size_t axis) {
     return walls.low[axis] == BoundaryKind::Dirichlet ? 0 : 1;
 }
 
+/// @brief The Conv.dat line of the Biot number: cfdSolver has no setting for it and nothing in the original uses it, so Conv.dat gets the 0 that its shipped file has.
+inline constexpr double kBiotNumber = 0.0;
+
+/// @brief The Conv.dat line of Eps, which cfdSolver has no setting for.
+inline constexpr double kEps = 1e-7;
+
+/// @brief The Conv.dat line of ItMax, which the original never uses and cfdSolver has no setting for, so Conv.dat gets the 9000 that its shipped file has.
+inline constexpr int kItMax = 9000;
+
+/// @brief The index in the baseline of the line of Ncpus, which is not a physical parameter.
+inline constexpr size_t kNcpusLine = 24;
+
+/// @brief The lines of a Conv.dat that is being written, in the order of its settings.
+class ConvDatLines {
+public:
+    /// @brief Adds a real, in Conv.dat's G15.8 input field.
+    void real(double x) { lines_.push_back(fortranReal(x)); }
+
+    /// @brief Adds an integer, in Conv.dat's I5 input field.
+    void integer(int x) { lines_.push_back(fortranInt(x)); }
+
+    /// @brief Adds a line as it is.
+    void copied(const std::string& line) { lines_.push_back(line); }
+
+    /// @return The lines, each ending in a newline.
+    std::string text() const {
+        std::string out;
+        for (const auto& line : lines_) out += line + '\n';
+        return out;
+    }
+
+private:
+    std::vector<std::string> lines_;
+};
+
+/// @return The lines of the Conv.dat of the Fortran project, which must have at least 27.
+inline std::vector<std::string> baselineLines(const fs::path& baseline) {
+    std::ifstream in(baseline);
+    if (!in) throw std::runtime_error("Cannot open baseline " + baseline.string());
+    std::vector<std::string> lines;
+    for (std::string s; std::getline(in, s);) lines.push_back(s);
+    if (lines.size() < 27) throw std::runtime_error("Baseline Conv.dat needs at least 27 lines");
+    return lines;
+}
+
+/// @brief Refuses a configuration that the original cannot be given, because Conv.dat has no way to say it.
+inline void requireWhatConvDatCanSay(const SimulationConfig& config) {
+    if (config.restartFile) throw std::runtime_error("Golden comparison requires fresh starts on both engines");
+    if (config.meshStretchingFactor != 10.0) throw std::runtime_error("Reference Fortran hardcodes a mesh tanh clustering strength of 10");
+    if (!config.writeSerieAndHistory) throw std::runtime_error("Golden comparison requires Serie.dat and History.dat");
+    if (config.printEvery < 1) throw std::runtime_error("print_every_n_steps must be positive (negative means restart in Fortran)");
+}
+
+/// @brief Adds the six physical parameters.
+inline void addPhysicsLines(ConvDatLines& conv, const SimulationConfig& config) {
+    conv.real(config.aspectRatio);
+    conv.real(config.widthRatio);
+    conv.real(config.grashof);
+    conv.real(kBiotNumber);
+    conv.real(config.prandtl);
+    conv.real(config.hartmann);
+}
+
+/// @brief Adds the grid, the convergence limits and the time stepping.
+inline void addGridAndTimeLines(ConvDatLines& conv, const SimulationConfig& config) {
+    for (size_t axis = 0; axis < 3; ++axis) conv.integer(config.gridIntervals[axis]);
+    conv.real(kEps);
+    conv.real(config.epsConvergence);
+    conv.integer(kItMax);
+    conv.real(config.timeStep);
+    conv.real(config.runDuration);
+    conv.integer(config.printEvery);
+}
+
+/// @brief Adds the switches for the checks and the stationary temperature, and the kind of every wall.
+inline void addSwitchAndWallLines(ConvDatLines& conv, const SimulationConfig& config) {
+    conv.integer(config.runConservationChecks ? 0 : 1);
+    conv.integer(0);
+    conv.integer(config.temperatureStationary ? 0 : 1);
+    for (const WallBoundaries* walls : {&config.temperatureBoundaries, &config.potentialBoundaries})
+        for (size_t axis = 0; axis < 3; ++axis) conv.integer(boundary(*walls, axis));
+}
+
+/// @brief Adds the switch for averaging over time and the frequencies of the Fourier amplitudes.
+inline void addAveragingLines(ConvDatLines& conv, const SimulationConfig& config) {
+    conv.integer(config.timeAveragingEnabled ? 0 : 1);
+    conv.integer(static_cast<int>(config.fourierFrequencies.size()));
+    for (double frequency : config.fourierFrequencies) conv.real(frequency);
+}
+
 /**
  * @brief Renders a scenario's configuration as a full Conv.dat input file.
  *
@@ -137,56 +226,29 @@ inline int boundary(const WallBoundaries& walls, size_t axis) {
  * @return The text of the Conv.dat.
  */
 inline std::string renderConvDat(const SimulationConfig& config, const fs::path& baseline) {
-    std::ifstream in(baseline);
-    if (!in) throw std::runtime_error("Cannot open baseline " + baseline.string());
-    std::vector<std::string> base;
-    for (std::string s; std::getline(in, s);) base.push_back(s);
-    if (base.size() < 27) throw std::runtime_error("Baseline Conv.dat needs at least 27 lines");
-    if (config.restartFile) throw std::runtime_error("Golden comparison requires fresh starts on both engines");
-    if (config.meshStretchingFactor != 10.0) throw std::runtime_error("Reference Fortran hardcodes a mesh tanh clustering strength of 10");
-    if (!config.writeSerieAndHistory) throw std::runtime_error("Golden comparison requires Serie.dat and History.dat");
-    if (config.printEvery < 1) throw std::runtime_error("print_every_n_steps must be positive (negative means restart in Fortran)");
-
-    std::vector<std::string> lines;
-    const auto real = [&](double x) { lines.push_back(fortranReal(x)); };
-    const auto integer = [&](int x) { lines.push_back(fortranInt(x)); };
-    /* cfdSolver has no setting for the Biot number, which nothing in the original uses, so Conv.dat gets the 0 that its shipped file has. */
-    real(config.aspectRatio);
-    real(config.widthRatio);
-    real(config.grashof);
-    real(0.0);
-    real(config.prandtl);
-    real(config.hartmann);
-    for (size_t axis = 0; axis < 3; ++axis) integer(config.gridIntervals[axis]);
-    real(1e-7); /* Eps, which cfdSolver has no setting for. */
-    real(config.epsConvergence);
-    integer(9000); /* ItMax, which the original never uses and cfdSolver has no setting for, so Conv.dat gets the 9000 that its shipped file has. */
-    real(config.timeStep);
-    real(config.runDuration);
-    integer(config.printEvery);
-    integer(config.runConservationChecks ? 0 : 1);
-    integer(0);
-    integer(config.temperatureStationary ? 0 : 1);
-    for (const WallBoundaries* walls : {&config.temperatureBoundaries, &config.potentialBoundaries})
-        for (size_t axis = 0; axis < 3; ++axis) integer(boundary(*walls, axis));
-    lines.push_back(base.at(24)); /* Ncpus, not a physical parameter. */
-    integer(config.timeAveragingEnabled ? 0 : 1);
-    integer(static_cast<int>(config.fourierFrequencies.size()));
-    for (double f : config.fourierFrequencies) real(f);
-    std::ostringstream out;
-    for (const auto& line : lines) out << line << '\n';
-    return out.str();
+    const auto base = baselineLines(baseline);
+    requireWhatConvDatCanSay(config);
+    ConvDatLines conv;
+    addPhysicsLines(conv, config);
+    addGridAndTimeLines(conv, config);
+    addSwitchAndWallLines(conv, config);
+    conv.copied(base.at(kNcpusLine));
+    addAveragingLines(conv, config);
+    return conv.text();
 }
 
-/// @brief Creates and returns a fresh, uniquely-named scratch directory for one run.
+/**
+ * @brief Creates and returns a fresh, uniquely-named scratch directory for one run.
+ *
+ * Atomic directory creation also protects against separate processes choosing the same timestamp.
+ * Never deletes another run's directory.
+ */
 inline fs::path uniqueRunDirectory(const std::string& scenario) {
     static std::atomic<unsigned long long> serial{0};
     const auto stamp = std::chrono::high_resolution_clock::now().time_since_epoch().count();
     for (unsigned i = 0; i < 1000; ++i) {
         auto p = fs::temp_directory_path() /
             ("cfd_golden_" + scenario + "_" + std::to_string(stamp) + "_" + std::to_string(serial++));
-        /* Atomic directory creation also protects against separate processes
-           choosing the same timestamp. Never delete another run's directory. */
         if (fs::create_directory(p)) return p;
     }
     throw std::runtime_error("Cannot allocate a unique golden-test directory");
@@ -203,10 +265,12 @@ inline std::string shellQuote(const fs::path& path) {
 struct Comparison {
     std::size_t mismatches = 0;
     std::vector<std::string> examples;
+    /// @brief Counts a mismatch, and keeps its message if fewer than 20 are kept.
     void fail(const std::string& message) {
         ++mismatches;
         if (examples.size() < 20) examples.push_back(message);
     }
+    /// @return The count of mismatches and the messages that were kept.
     std::string summary() const {
         std::ostringstream s;
         s << mismatches << " mismatch(es)";
@@ -229,10 +293,10 @@ inline bool number(std::string s, double& x) {
  * @brief Half a unit in the last PRINTED decimal position of token @p s.
  *
  * Used only for the low-precision Tecplot and Conv.out reports, never for
- * History/Serie.
+ * History/Serie. A zero has no radius: a zero printed in scientific format does not imply +/- 5e-6.
  */
 inline double roundingRadius(std::string s, double x) {
-    if (x == 0) return 0; /* Scientific-format zero does not imply +/- 5e-6. */
+    if (x == 0) return 0;
     const auto dot = s.find('.');
     if (dot == std::string::npos) return 0;
     const auto e = s.find_first_of("eEdD");
@@ -241,40 +305,58 @@ inline double roundingRadius(std::string s, double x) {
     return 0.5 * std::pow(10.0, exponent - static_cast<int>(end - dot - 1));
 }
 
-/// @brief Compares two numeric tokens within a relative/absolute/rounding tolerance, recording any mismatch.
-inline void compareNumber(Comparison& result, const std::string& where,
-                          const std::string& a, const std::string& b, bool printed,
-                          double rtol = 1e-6, double atol = 1e-12, int significantDigits = 0) {
+/// @brief How far apart two numbers may be: within `relative` of the larger one, or within `absolute`, and, for printed numbers, also within what the printing rounded away.
+struct Tolerance {
+    double relative;
+    double absolute;
+    bool printed;
+    int significantDigits;
+};
+
+/// @brief The tolerance of most comparisons of numbers that were written in full.
+inline constexpr Tolerance kUsualTolerance{1e-6, 1e-12, false, 0};
+
+/// @brief The tolerance of most comparisons of numbers that a report printed, with the digits that each token shows.
+inline constexpr Tolerance kUsualPrintedTolerance{1e-6, 1e-12, true, 0};
+
+/// @brief The tolerance for the inputs that Fortran echoes with G15.8, which are eight significant digits.
+inline constexpr Tolerance kFortranEchoTolerance{1e-7, 1e-12, false, 0};
+
+/**
+ * @brief Half a unit in the last digit of a printed number.
+ *
+ * printf %g strips trailing zeros: "0.1" in a %.8g report still has eight
+ * significant digits, not a +/- 0.05 uncertainty.
+ * @param significantDigits The digits that the report printed, or 0 for the digits that the token shows.
+ */
+inline double printedRadius(const std::string& token, double value, int significantDigits) {
+    if (significantDigits == 0) return roundingRadius(token, value);
+    return value == 0 ? 0.0 : 0.5 * std::pow(10.0, std::floor(std::log10(std::abs(value))) - significantDigits + 1);
+}
+
+/// @return How far apart x, written as a, and y, written as b, may be.
+inline double allowedDifference(const std::string& a, double x, const std::string& b, double y, const Tolerance& tolerance) {
+    const double allowed = tolerance.absolute + tolerance.relative * std::max(std::abs(x), std::abs(y));
+    if (!tolerance.printed) return allowed;
+    return allowed + (printedRadius(a, x, tolerance.significantDigits) + printedRadius(b, y, tolerance.significantDigits));
+}
+
+/// @return The report of two numbers that are further apart than allowed.
+inline std::string mismatchText(const std::string& where, const std::string& a, const std::string& b, double difference, double allowed) {
+    std::ostringstream s;
+    s << where << ": Fortran=" << a << " C++=" << b << " absDiff=" << difference << " allowed=" << allowed;
+    return s.str();
+}
+
+/// @brief Compares two numeric tokens within a tolerance, recording any mismatch.
+inline void compareNumber(Comparison& result, const std::string& where, const std::string& a, const std::string& b, const Tolerance& tolerance) {
     double x = 0, y = 0;
     if (!number(a, x) || !number(b, y)) {
         result.fail(where + ": invalid/non-finite numeric token; Fortran=" + a + " C++=" + b);
         return;
     }
-    double tolerance = atol + rtol * std::max(std::abs(x), std::abs(y));
-    if (printed) {
-        /* printf %g strips trailing zeros: "0.1" in a %.8g report still
-           has eight significant digits, not a +/- 0.05 uncertainty. */
-        const auto radius = [&](const std::string& token, double value) {
-            if (significantDigits == 0) return roundingRadius(token, value);
-            return value == 0 ? 0.0 : 0.5 * std::pow(10.0,
-                std::floor(std::log10(std::abs(value))) - significantDigits + 1);
-        };
-        tolerance += radius(a, x) + radius(b, y);
-    }
-    if (std::abs(x - y) > tolerance) {
-        std::ostringstream s;
-        s << where << ": Fortran=" << a << " C++=" << b
-          << " absDiff=" << std::abs(x - y) << " allowed=" << tolerance;
-        result.fail(s.str());
-    }
-}
-
-/// @brief Splits a line on whitespace.
-inline std::vector<std::string> tokens(const std::string& line) {
-    std::istringstream in(line);
-    std::vector<std::string> v;
-    for (std::string t; in >> t;) v.push_back(t);
-    return v;
+    const double allowed = allowedDifference(a, x, b, y, tolerance);
+    if (std::abs(x - y) > allowed) result.fail(mismatchText(where, a, b, std::abs(x - y), allowed));
 }
 
 /// @brief A parsed 2D Tecplot table (or plain 3-column data): variable labels, I/J extents, and rows.
@@ -283,6 +365,9 @@ struct Table {
     std::size_t ni = 0, nj = 0;
     std::vector<std::vector<std::string>> rows;
 };
+
+/// @brief What to pass as `tecplot` to readTable and compareTables for a file that starts with a 2D Tecplot VARIABLES/ZONE header.
+inline constexpr bool kTecplotFile = true;
 
 /// @brief Reads a 3-column data file, optionally parsing a 2D Tecplot VARIABLES/ZONE header first.
 inline Table readTable(const fs::path& path, bool tecplot) {
@@ -303,7 +388,7 @@ inline Table readTable(const fs::path& path, bool tecplot) {
         t.nj = std::stoull(m[2].str());
     }
     while (std::getline(in, line)) {
-        auto row = tokens(line);
+        auto row = test_text::wordsOf(line);
         if (row.empty()) continue;
         if (row.size() != 3) throw std::runtime_error("Expected 3 columns in " + path.string() + " at data row " + std::to_string(t.rows.size() + 1));
         for (const auto& s : row) {
@@ -319,17 +404,22 @@ inline Table readTable(const fs::path& path, bool tecplot) {
     return t;
 }
 
+/// @brief Compares the first `columns` columns of the rows that two tables share, and records that their row counts differ.
+inline void compareRows(Comparison& result, const std::vector<std::vector<std::string>>& x, const std::vector<std::vector<std::string>>& y,
+                        std::size_t columns, const Tolerance& tolerance) {
+    if (x.size() != y.size()) result.fail("Data row counts differ: Fortran=" + std::to_string(x.size()) + " C++=" + std::to_string(y.size()));
+    for (std::size_t i = 0; i < std::min(x.size(), y.size()); ++i)
+        for (std::size_t c = 0; c < columns; ++c)
+            compareNumber(result, "data row " + std::to_string(i + 1) + " column " + std::to_string(c + 1), x[i][c], y[i][c], tolerance);
+}
+
 /// @brief Compares two 3-column (optionally 2D Tecplot) data files cell-by-cell.
 inline Comparison compareTables(const fs::path& a, const fs::path& b, bool tecplot) {
     Comparison result;
     const auto x = readTable(a, tecplot), y = readTable(b, tecplot);
     if (x.labels != y.labels) result.fail("Tecplot variable names differ");
     if (x.ni != y.ni || x.nj != y.nj) result.fail("Tecplot grid dimensions differ");
-    if (x.rows.size() != y.rows.size()) result.fail("Data row counts differ: Fortran=" + std::to_string(x.rows.size()) + " C++=" + std::to_string(y.rows.size()));
-    for (std::size_t i = 0; i < std::min(x.rows.size(), y.rows.size()); ++i)
-        for (std::size_t c = 0; c < 3; ++c)
-            compareNumber(result, "data row " + std::to_string(i + 1) + " column " + std::to_string(c + 1),
-                          x.rows[i][c], y.rows[i][c], tecplot);
+    compareRows(result, x.rows, y.rows, 3, tecplot ? kUsualPrintedTolerance : kUsualTolerance);
     return result;
 }
 
@@ -405,11 +495,7 @@ inline Comparison compareTables3D(const fs::path& a, const fs::path& b) {
     const auto x = readTable3D(a), y = readTable3D(b);
     if (x.labels != y.labels) result.fail("Tecplot variable names differ");
     if (x.ni != y.ni || x.nj != y.nj || x.nk != y.nk) result.fail("Tecplot grid dimensions differ");
-    if (x.rows.size() != y.rows.size()) result.fail("Data row counts differ: Fortran=" + std::to_string(x.rows.size()) + " C++=" + std::to_string(y.rows.size()));
-    for (std::size_t i = 0; i < std::min(x.rows.size(), y.rows.size()); ++i)
-        for (std::size_t c = 0; c < 4; ++c)
-            compareNumber(result, "data row " + std::to_string(i + 1) + " column " + std::to_string(c + 1),
-                          x.rows[i][c], y.rows[i][c], /*printed=*/true);
+    compareRows(result, x.rows, y.rows, 4, kUsualPrintedTolerance);
     return result;
 }
 
@@ -463,6 +549,11 @@ inline Report readReport(const fs::path& path) {
     return r;
 }
 
+/// @return The tolerance for field `column` of an iteration report: the iteration number, which is the first, is exact, columns 2 and 3 print eight digits, and the others four.
+inline Tolerance iterationReportTolerance(size_t column) {
+    return Tolerance{column == 0 ? 0 : 1e-6, column == 0 ? 0 : 1e-12, column != 0, column == 2 || column == 3 ? 8 : 4};
+}
+
 /**
  * @brief Compares two reports' scalar fields and per-iteration rows within tolerance.
  * @param skipLabels finalLabels() entries to leave uncompared, for a scenario
@@ -483,14 +574,13 @@ inline Comparison compareReports(const fs::path& a, const fs::path& b, const std
     const auto x = readReport(a), y = readReport(b);
     for (const auto& key : finalLabels()) {
         if (std::find(skipLabels.begin(), skipLabels.end(), key) != skipLabels.end()) continue;
-        compareNumber(result, key, x.scalars.at(key), y.scalars.at(key), false);
+        compareNumber(result, key, x.scalars.at(key), y.scalars.at(key), kUsualTolerance);
     }
     if (x.iterations.size() != y.iterations.size()) result.fail("Iteration report counts differ");
     for (std::size_t i = 0; i < std::min(x.iterations.size(), y.iterations.size()); ++i)
         for (std::size_t c = 0; c < 9; ++c)
             compareNumber(result, "iteration report " + std::to_string(i + 1) + " field " + std::to_string(c + 1),
-                          x.iterations[i][c], y.iterations[i][c], c != 0, c == 0 ? 0 : 1e-6, c == 0 ? 0 : 1e-12,
-                          c == 2 || c == 3 ? 8 : 4);
+                          x.iterations[i][c], y.iterations[i][c], iterationReportTolerance(c));
     return result;
 }
 
@@ -509,8 +599,7 @@ inline Comparison verifyFortranEcho(const fs::path& report, const SimulationConf
             std::ostringstream exact;
             exact.imbue(std::locale::classic());
             exact << std::scientific << std::setprecision(17) << expected;
-            /* Fortran echoes these with G15.8 (eight significant digits). */
-            compareNumber(result, std::string("Fortran input echo: ") + label, it->second, exact.str(), false, 1e-7);
+            compareNumber(result, std::string("Fortran input echo: ") + label, it->second, exact.str(), kFortranEchoTolerance);
         }
     };
     const std::vector<std::pair<const char*, double>> physics = {

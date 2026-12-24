@@ -67,8 +67,14 @@ std::vector<GoldenScenario> discoverGoldenScenarios() {
     return scenarios;
 }
 
+/// @return The exit status of `command`, which is run in the folder `cwd`.
 int runCommand(const std::string& command, const fs::path& cwd) {
     return std::system(("cd " + shellQuote(cwd) + " && " + command).c_str());
+}
+
+/// @return The folder of the first run that cfdSolver makes when it is started in `startFolder`.
+fs::path firstRunFolder(const fs::path& startFolder) {
+    return startFolder / "output_1";
 }
 
 class GoldenValueTest : public ::testing::TestWithParam<GoldenScenario> {};
@@ -81,7 +87,7 @@ TEST_P(GoldenValueTest, MatchesFortranReference) {
     ASSERT_TRUE(fs::is_regular_file(fortranBaseConvDat())) << "The Fortran project's Conv.dat is missing at " << fortranBaseConvDat();
     const auto root = uniqueRunDirectory(scenario.name);
     const auto cppDir = root / "cpp", fortranDir = root / "fortran";
-    const auto cppRun = cppDir / "output_1"; // cfdSolver is started in cppDir, and the first run it makes there is output_1.
+    const auto cppRun = firstRunFolder(cppDir);
     fs::create_directory(cppDir);
     fs::create_directory(fortranDir);
     SCOPED_TRACE("Scenario " + scenario.name + "; retained inputs, outputs and logs: " + root.string());

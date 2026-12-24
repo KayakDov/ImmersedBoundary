@@ -56,3 +56,14 @@ perf_singlegpu.data
 .idea/
 build/
 output_*/
+# Python's compiled copies of scripts; they are rebuilt whenever a script runs
+__pycache__/
+*.pyc
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Large series written by runs, over the GitHub size limit
+Tests/ODE/History.dat
+Tests/ODE/Serie.dat

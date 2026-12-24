@@ -8,6 +8,7 @@
 #define CFDSOLVER_BOUNDARYCONDITIONS_CUH
 
 #include <cstddef>
+#include <cstdint>
 #include "math/XYZ.cuh"
 
 /// @brief How a field continues past a wall.
@@ -54,6 +55,25 @@ struct WallBoundaries {
 };
 
 /**
+ * @ingroup cfd_solver
+ * @tparam Count The type that counts along each axis.
+ * @param extents Cell counts along (x, y, z) of a field, or point counts of a block of points.
+ * @return The cells of a field with these extents.
+ */
+template<typename Count>
+__host__ __device__ __forceinline__ uint64_t cellCount(const XYZ<Count>& extents) {
+    return (uint64_t)extents.x * (uint64_t)extents.y * (uint64_t)extents.z;
+}
+
+/**
+ * @ingroup cfd_solver
+ * @param a Cell counts along (x, y, z).
+ * @param b Cell counts along (x, y, z).
+ * @return Whether `a` and `b` are the same along every axis.
+ */
+inline bool sameExtents(const XYZ<int>& a, const XYZ<int>& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
+/**
  * @param cell A cell index (x, y, z).
  * @param dx Offset along x.
  * @param dy Offset along y.
@@ -87,9 +107,7 @@ public:
     __host__ __device__ __forceinline__ XYZ<int> extents() const { return extents_; }
 
     /// @return Total cell count.
-    __host__ __device__ __forceinline__ size_t size() const {
-        return (size_t)extents_.x * (size_t)extents_.y * (size_t)extents_.z;
-    }
+    __host__ __device__ __forceinline__ size_t size() const { return (size_t)cellCount(extents_); }
 
     /// @return Whether the 1-based cell index (x, y, z) lies inside the field.
     __host__ __device__ __forceinline__ bool contains(const XYZ<int>& cell) const {
@@ -97,20 +115,21 @@ public:
             && cell.z >= 1 && cell.z <= extents_.z;
     }
 
+    /// @return Where `cell`, numbered from 1 along each axis, is in the field's memory, counted in cells from the first; x varies fastest.
+    __host__ __device__ __forceinline__ size_t offsetOf(const XYZ<int>& cell) const {
+        return (size_t)(cell.x - 1) + (size_t)extents_.x * ((size_t)(cell.y - 1) + (size_t)extents_.y * (size_t)(cell.z - 1));
+    }
+
     /// @return The cell at the 1-based index (x, y, z), which must lie inside the field.
-    __host__ __device__ __forceinline__ Real& at(const XYZ<int>& cell) { return data_[index(cell)]; }
+    __host__ __device__ __forceinline__ Real& at(const XYZ<int>& cell) { return data_[offsetOf(cell)]; }
 
     /// @copydoc at(const XYZ<int>&)
-    __host__ __device__ __forceinline__ Real at(const XYZ<int>& cell) const { return data_[index(cell)]; }
+    __host__ __device__ __forceinline__ Real at(const XYZ<int>& cell) const { return data_[offsetOf(cell)]; }
 
     /// @return First cell.
     __host__ __device__ __forceinline__ Real* data() const { return data_; }
 
 private:
-    __host__ __device__ __forceinline__ size_t index(const XYZ<int>& cell) const {
-        return (size_t)(cell.x - 1) + (size_t)extents_.x * ((size_t)(cell.y - 1) + (size_t)extents_.y * (size_t)(cell.z - 1));
-    }
-
     Real* data_;
     XYZ<int> extents_;
 };

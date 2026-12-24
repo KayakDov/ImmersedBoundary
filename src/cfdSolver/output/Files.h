@@ -14,6 +14,7 @@
 
 /// @brief Closes a C file stream.
 struct FileCloser {
+    /// @brief Closes `file`.
     void operator()(std::FILE* file) const { std::fclose(file); }
 };
 

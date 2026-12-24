@@ -7,7 +7,6 @@
 #ifndef CFDSOLVER_TIMEAVERAGE_H
 #define CFDSOLVER_TIMEAVERAGE_H
 
-#include <array>
 #include <cmath>
 #include <vector>
 
@@ -70,13 +69,18 @@ public:
     void finalize(const FieldFiles<Real>& files);
 
 private:
+    /// @brief Turns the sums into averages: divides them by the configured run duration, as the original does, and the Fourier amplitudes by half of it.
     void scaleAccumulators();
+
+    /// @return The cells of each of `modes`, copied to the host.
     std::vector<HostField<Real>> downloadModes(const std::vector<RunningTotal<Real>>& modes) const;
+
+    /// @brief Overwrites the current level of the velocity and the temperature, and the pressure, with their averages. The old time levels stay as they are.
     void replaceFlowWithAverages();
 
     const SimulationConfig& config_;
     FlowFields<Real>& fields_;
-    std::array<RunningTotal<Real>, 3> velocity_;
+    XYZ<RunningTotal<Real>> velocity_;
     RunningTotal<Real> temperature_, pressure_;
     std::vector<RunningTotal<Real>> cosines_, sines_;
 };

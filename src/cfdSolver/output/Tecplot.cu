@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "../fields/BoundaryConditions.cuh"
 #include "Files.h"
 
 namespace {
@@ -64,6 +65,21 @@ uint64_t textLength(const char* format, Arguments... arguments) {
     return (uint64_t)std::snprintf(nullptr, 0, format, arguments...);
 }
 
+/// @brief The amplitudes of the Fourier modes at every point of the grid, and the mean.
+template<typename Real>
+struct AmplitudeColumns {
+    const std::vector<Real>& mean;                    ///< The time average at each point.
+    const std::vector<std::vector<Real>>& cosines;    ///< The cosine amplitude of each mode, from the first to the highest.
+    const std::vector<std::vector<Real>>& sines;      ///< The sine amplitude of each mode, from the first to the highest.
+
+    /// @brief Appends to `record` the amplitudes at `point`: the sines from the highest mode to the first, the mean, then the cosines from the first mode to the highest.
+    void appendTo(std::vector<Real>& record, size_t point) const {
+        for (size_t mode = sines.size(); mode-- > 0;) record.push_back(sines[mode][point]);
+        record.push_back(mean[point]);
+        for (const std::vector<Real>& cosine : cosines) record.push_back(cosine[point]);
+    }
+};
+
 } // namespace
 
 template<typename Real>
@@ -86,13 +102,11 @@ void Tecplot::writeAmplitudes(const std::string& path, const GridAxes<Real>& axe
     writeZone(out.get(), axes);
     size_t point = 0;
     std::vector<Real> record;
+    const AmplitudeColumns<Real> amplitudes{mean, cosines, sines};
     forEachPoint(axes, [&](size_t i, size_t j, size_t k) {
         record.assign({axes.x[i], axes.y[j], axes.z[k]});
-        for (size_t mode = sines.size(); mode-- > 0;) record.push_back(sines[mode][point]);
-        record.push_back(mean[point]);
-        for (const std::vector<Real>& cosine : cosines) record.push_back(cosine[point]);
+        amplitudes.appendTo(record, point++);
         writeWrapped(out.get(), record, 12);
-        ++point;
     });
     checkWritten(out.get(), path);
 }
@@ -101,7 +115,7 @@ uint64_t Tecplot::scalarFileBytes(const XYZ<size_t>& pointsPerAxis, const char* 
     const uint64_t header = textLength(" VARIABLES = \"X\",\"Y\",\"Z\",\"%-10s\"\n", label);
     const uint64_t zone = textLength("ZONE F=POINT, I=%4d, J=%4d, K=%4d\n", (int)pointsPerAxis.x, (int)pointsPerAxis.y, (int)pointsPerAxis.z);
     const uint64_t onePoint = textLength("%12.5E %12.5E %12.5E \n%12.5E \n", 1.0, 1.0, 1.0, 1.0);
-    return header + zone + onePoint * pointsPerAxis.x * pointsPerAxis.y * pointsPerAxis.z;
+    return header + zone + onePoint * cellCount(pointsPerAxis);
 }
 
 uint64_t Tecplot::amplitudesFileBytes(const XYZ<size_t>& pointsPerAxis, int frequencies) {
@@ -110,7 +124,7 @@ uint64_t Tecplot::amplitudesFileBytes(const XYZ<size_t>& pointsPerAxis, int freq
     const uint64_t valuesOfAPoint = 4 + 2 * (uint64_t)frequencies;
     const uint64_t linesOfAPoint = (valuesOfAPoint + 11) / 12;
     const uint64_t onePoint = valuesOfAPoint * textLength("%12.5E ", 1.0) + linesOfAPoint;
-    return names + zone + onePoint * pointsPerAxis.x * pointsPerAxis.y * pointsPerAxis.z;
+    return names + zone + onePoint * cellCount(pointsPerAxis);
 }
 
 uint64_t Tecplot::fortranRecordBytes(uint64_t numbers, uint64_t bytesPerNumber) { return 2 * sizeof(uint32_t) + numbers * bytesPerNumber; }

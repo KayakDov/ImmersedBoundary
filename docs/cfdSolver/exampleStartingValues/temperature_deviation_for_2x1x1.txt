@@ -1,0 +1,48 @@
+# Example of a file that gives the temperature deviation its own value in every cell.
+#
+# HOW TO USE A FILE LIKE THIS
+#   In the JSON file of the run, give the setting the name of the file, in quotes, in place of a number:
+#       "initial": { "temperature_deviation": "temperature_deviation_for_2x1x1.txt" }
+#   A relative name is relative to the folder you run the program from. Only a run that starts fresh uses the file; a run that
+#   resumes from a restart file takes every field from that file and cannot also name one here. Running with
+#   program.what_to_do_with_this_file set to "check" reads the file and says what is wrong with it before any GPU is touched.
+#
+# WHAT THE NUMBERS ARE
+#   The temperature deviation is the temperature minus the conduction profile 1 - x/aspect_ratio, with x the position of the
+#   cell centre. To start from a temperature T, write T - (1 - x/aspect_ratio) in each cell. The pressure and the three
+#   velocity components have files of their own, and each setting that you do not give a file starts from a number.
+#
+# HOW MANY NUMBERS, AND IN WHAT ORDER
+#   The grid of the run has Nx, Ny and Nz intervals (grid_length.x, .y and .z). The temperature deviation has one value for
+#   the centre of each of (Nx+1) x (Ny+1) x (Nz+1) cells, which are the cells inside the walls.
+#   This example is for a grid of 2 x 1 x 1 intervals: 3 x 2 x 2 = 12 numbers. That grid is smaller than the program accepts and
+#   is used only to keep the example short. A file for another grid needs another count, and the program refuses it and says
+#   how many numbers it needs.
+#   The first number is the cell next to the origin. x runs fastest, then y, then z: after the 3 cells along x come the 3 cells
+#   of the next y, and after the 2 values of y come the 2 of the next z. The line breaks below are only for you to read; a space,
+#   a tab, a comma or a line end separates two numbers.
+#
+# WHAT ELSE A FILE MAY HOLD
+#   A # begins a comment that runs to the end of the line, as in this whole page. A number may be written with a Fortran
+#   exponent, as 1.0D-03. Words are not allowed, except that a file of several fields has a word before each field's numbers:
+#   see every_field_for_2x1x1.txt. A number that is not finite is refused, and so, in single precision, is one larger than
+#   about 3.4e38.
+#
+# WRITING A FILE FOR A REAL GRID
+#   A real grid has far too many cells to type, so write the file with a program. This Python writes the numbers of this file,
+#   which are 0.001 times the number of the cell, counted from 1 in the order above:
+#       for k in range(2):
+#           for j in range(2):
+#               print(*["%.3f" % (0.001 * (1 + i + 3 * j + 6 * k)) for i in range(3)])
+#   For your grid, give range the numbers Nz+1, Ny+1 and Nx+1, in that order from the outside in, put the deviation you want
+#   at cell i, j, k in place of the formula, and count i, j and k from 0.
+#
+# THE NUMBERS
+# y = 1, z = 1: the cells at x = 1, 2, 3
+0.001 0.002 0.003
+# y = 2, z = 1
+0.004 0.005 0.006
+# y = 1, z = 2
+0.007 0.008 0.009
+# y = 2, z = 2
+0.010 0.011 0.012

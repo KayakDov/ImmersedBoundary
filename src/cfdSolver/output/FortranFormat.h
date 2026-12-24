@@ -45,6 +45,39 @@ inline std::string fixed(double value, int width, int digits) {
     return rightJustified(text, width);
 }
 
+/// @return `value` as C writes it with "%e" and `digits` significant digits, such as "1.2346e+05".
+inline std::string scientificText(double value, int digits) {
+    char buffer[512];
+    std::snprintf(buffer, sizeof buffer, "%.*e", digits - 1, value);
+    return buffer;
+}
+
+/// @return The digits of the mantissa of a number that "%e" wrote, without its sign and its point.
+inline std::string mantissaDigits(const std::string& scientific) {
+    std::string digits;
+    for (size_t i = 0; i < scientific.find('e'); ++i)
+        if (scientific[i] >= '0' && scientific[i] <= '9') digits += scientific[i];
+    return digits;
+}
+
+/// @return The exponent as Fortran's E format writes it: a sign, then at least two digits.
+inline std::string signedExponent(int exponent) {
+    return (exponent < 0 ? "-" : "+") + std::string(std::abs(exponent) < 10 ? "0" : "") + std::to_string(std::abs(exponent));
+}
+
+/**
+ * @brief `value` as Fortran's Ew.d edit descriptor writes it: 0.dddd followed by E and a signed exponent, with the E left out where the exponent has three digits.
+ * @param value The number.
+ * @param scientific The number as scientificText gave it.
+ * @param exponent The exponent of the number written as 0.dddd times a power of ten.
+ * @param width Field width w.
+ * @return The field, `width` characters.
+ */
+inline std::string withExponent(double value, const std::string& scientific, int exponent, int width) {
+    const std::string sign = value < 0 ? "-" : "";
+    return rightJustified(sign + "0." + mantissaDigits(scientific) + (std::abs(exponent) > 99 ? "" : "E") + signedExponent(exponent), width);
+}
+
 /**
  * @brief `value` as Fortran's Gw.d edit descriptor writes it, in gfortran's convention.
  *
@@ -61,19 +94,10 @@ inline std::string general(double value, int width, int digits) {
     if (std::isnan(value)) return rightJustified("NaN", width);
     if (std::isinf(value)) return rightJustified(value < 0 ? "-Infinity" : "Infinity", width);
     if (value == 0.0) return fixed(0.0, width - 4, digits - 1) + blanks(4);
-    char buffer[512];
-    std::snprintf(buffer, sizeof buffer, "%.*e", digits - 1, value);
-    const std::string scientific = buffer;
-    const size_t exponentMark = scientific.find('e');
-    const int exponent = std::stoi(scientific.substr(exponentMark + 1)) + 1;
+    const std::string scientific = scientificText(value, digits);
+    const int exponent = std::stoi(scientific.substr(scientific.find('e') + 1)) + 1;
     if (exponent >= 0 && exponent <= digits) return fixed(value, width - 4, digits - exponent) + blanks(4);
-    std::string mantissa;
-    for (size_t i = 0; i < exponentMark; ++i)
-        if (scientific[i] >= '0' && scientific[i] <= '9') mantissa += scientific[i];
-    const std::string sign = value < 0 ? "-" : "";
-    const std::string exponentText = (exponent < 0 ? "-" : "+") + std::string(std::abs(exponent) < 10 ? "0" : "") + std::to_string(std::abs(exponent));
-    std::string text = sign + "0." + mantissa + (std::abs(exponent) > 99 ? "" : "E") + exponentText;
-    return rightJustified(text, width);
+    return withExponent(value, scientific, exponent, width);
 }
 
 } // namespace fortran_format

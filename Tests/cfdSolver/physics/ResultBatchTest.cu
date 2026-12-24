@@ -14,27 +14,19 @@
 #include <vector>
 
 #include "physics/ResultBatch.h"
+#include "resources/MachineResources.h"
+#include "CfdTestCudaHelpers.cuh"
 
 namespace {
+
+using cfdtest::gpuHolding;
+using resource_estimate::countGpus;
 
 /// Clock ticks a late writer busy-waits; far longer than the host needs to reach read().
 constexpr long long lateTicks = 200000000;
 
 /// Value every slot holds before its writer's real store.
 constexpr double placeholder = -1.0;
-
-/// @return The number of CUDA devices; 0 if the query fails.
-int deviceCount() {
-    int count = 0;
-    return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
-}
-
-/// @return The GPU whose memory holds `devicePointer`.
-int gpuHolding(const void* devicePointer) {
-    cudaPointerAttributes attributes;
-    EXPECT_EQ(cudaSuccess, cudaPointerGetAttributes(&attributes, devicePointer));
-    return attributes.device;
-}
 
 /// @brief Busy-waits `ticks` clock ticks, then stores `value` in `*target`.
 template<typename Real>
@@ -70,7 +62,7 @@ std::vector<Real> expectedValues(size_t count) {
 } // namespace
 
 TEST(ResultBatchTest, ReadReturnsEachWritersValueInSlotOrder) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     Handle first{GpuIndex(0)}, second{GpuIndex(0)}, third{GpuIndex(0)};
     const std::vector<Handle*> writers{&first, &second, &third};
     ResultBatch<double> batch(writers);
@@ -80,7 +72,7 @@ TEST(ResultBatchTest, ReadReturnsEachWritersValueInSlotOrder) {
 }
 
 TEST(ResultBatchTest, ReadWorksInSinglePrecisionToo) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     Handle first{GpuIndex(0)}, second{GpuIndex(0)};
     const std::vector<Handle*> writers{&first, &second};
     ResultBatch<float> batch(writers);
@@ -90,7 +82,7 @@ TEST(ResultBatchTest, ReadWorksInSinglePrecisionToo) {
 }
 
 TEST(ResultBatchTest, ReadWaitsForAWriterThatFinishesLate) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     for (size_t lateWriter = 0; lateWriter < 5; ++lateWriter) {
         Handle a{GpuIndex(0)}, b{GpuIndex(0)}, c{GpuIndex(0)}, d{GpuIndex(0)}, e{GpuIndex(0)};
         const std::vector<Handle*> writers{&a, &b, &c, &d, &e};
@@ -104,7 +96,7 @@ TEST(ResultBatchTest, ReadWaitsForAWriterThatFinishesLate) {
 }
 
 TEST(ResultBatchTest, ReadWaitsForTwoLateWritersThatShareAStream) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     Handle a{GpuIndex(0)}, b{GpuIndex(0)};
     const std::vector<Handle*> writers{&a, &b, &b, &a};
     ResultBatch<double> batch(writers);
@@ -116,7 +108,7 @@ TEST(ResultBatchTest, ReadWaitsForTwoLateWritersThatShareAStream) {
 }
 
 TEST(ResultBatchTest, ASecondReadSeesTheNewValues) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     Handle first{GpuIndex(0)}, second{GpuIndex(0)};
     const std::vector<Handle*> writers{&first, &second};
     ResultBatch<double> batch(writers);
@@ -127,7 +119,7 @@ TEST(ResultBatchTest, ASecondReadSeesTheNewValues) {
 }
 
 TEST(ResultBatchTest, EverySlotIsItsOwnSpotInMemory) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     Handle first{GpuIndex(0)}, second{GpuIndex(0)}, third{GpuIndex(0)}, fourth{GpuIndex(0)};
     const std::vector<Handle*> writers{&first, &second, &third, &fourth};
     ResultBatch<double> batch(writers);
@@ -137,7 +129,7 @@ TEST(ResultBatchTest, EverySlotIsItsOwnSpotInMemory) {
 }
 
 TEST(ResultBatchTest, ASlotLivesOnItsWritersGpuAndReadGathersFromEveryGpu) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     Handle a{GpuIndex(0)}, b{GpuIndex(1)}, c{GpuIndex(0)}, d{GpuIndex(1)};
     const std::vector<Handle*> writers{&a, &b, &c, &d};
     ResultBatch<double> batch(writers);
@@ -151,7 +143,7 @@ TEST(ResultBatchTest, ASlotLivesOnItsWritersGpuAndReadGathersFromEveryGpu) {
 }
 
 TEST(ResultBatchTest, ReadWaitsForALateWriterOnEachOfTwoGpus) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     Handle a{GpuIndex(1)}, b{GpuIndex(0)}, c{GpuIndex(1)}, d{GpuIndex(0)}, e{GpuIndex(0)};
     const std::vector<Handle*> writers{&a, &b, &c, &d, &e};
     ResultBatch<double> batch(writers);

@@ -7,7 +7,7 @@
 #ifndef CFDSOLVER_AVERAGEFLOW_H
 #define CFDSOLVER_AVERAGEFLOW_H
 
-#include "../SimulationConfig.h"
+#include "../config/SimulationConfig.h"
 #include "../fields/HostField.h"
 #include "../output/RunLog.h"
 #include "Mesh.h"

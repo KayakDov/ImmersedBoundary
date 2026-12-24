@@ -35,12 +35,32 @@
 #include <vector>
 
 #include "CfdSimulation.h"
-#include "SimulationConfig.h"
-#include "SimulationConfigSchema.h"
+#include "config/SimulationConfig.h"
+#include "config/SimulationConfigSchema.h"
 #include "output/RunLog.h"
 #include "setup/CheckpointIO.h"
+#include "common/TextChecks.h"
+#include "common/FileText.h"
+#include "common/ArrayComparison.h"
+#include "resources/MachineResources.h"
+#include "common/TemporaryFolder.h"
+#include "FinishedRun.h"
+#include "common/ThrownErrors.h"
+#include "ConfigInFolder.h"
 
 namespace {
+
+using cfd_configs::configInFolder;
+using cfd_runs::FinishedRun;
+using cfd_runs::capturedRun;
+using resource_estimate::countGpus;
+using test_arrays::agree;
+using test_errors::runtimeErrorOf;
+using test_files::TemporaryFolder;
+using test_files::lineCountOf;
+using test_files::textOf;
+using test_text::contains;
+using test_text::exactText;
 
 constexpr std::array<int, 3> kIntervals = {4, 5, 6}; ///< Intervals along x, y and z of the tests' grid, all different so that the three axes cannot be mixed up.
 
@@ -50,44 +70,8 @@ constexpr double kTwoSteps = 1.5e-4; ///< numerics.total_time of a run of two st
 constexpr double kSameNumber = 1e-13; ///< How closely a number printed with 15 significant digits agrees with the number it was printed from.
 constexpr double kSameRun = 1e-10;    ///< How closely two runs that go through the same arithmetic must agree.
 
-/// @return The number of CUDA devices; 0 if the query fails.
-int deviceCount() {
-    int count = 0;
-    return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
-}
-
-/// @return Whether `text` contains `part`.
-bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
-
-/// @return The text of the file at `path`, or an empty string if there is no such file.
-std::string textOf(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-/// @return Whether two numbers agree to `tolerance` of the larger magnitude; two zeros agree.
-bool agree(double a, double b, double tolerance) { return std::fabs(a - b) <= tolerance * std::max(std::fabs(a), std::fabs(b)); }
-
-/// @brief A folder in the temporary directory that is emptied and removed when the object goes.
-class TemporaryFolder {
-public:
-    TemporaryFolder() : path_(std::filesystem::temp_directory_path() / ("cfd_history_probes_test_" + std::to_string(::getpid()))) {
-        std::filesystem::remove_all(path_);
-        std::filesystem::create_directories(path_);
-    }
-    ~TemporaryFolder() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
-    }
-    TemporaryFolder(const TemporaryFolder&) = delete;
-    TemporaryFolder& operator=(const TemporaryFolder&) = delete;
-
-    /// @return The path of the folder or file `name` inside this one.
-    std::filesystem::path inside(const std::string& name) const { return path_ / name; }
-
-private:
-    std::filesystem::path path_;
-};
+/// What the names of the folders that the tests of this file make start with.
+constexpr const char* kFolderName = "cfd_history_probes_test_";
 
 /// @brief The three lists of extra probe positions, each as JSON text between its brackets.
 struct ProbeLists {
@@ -104,13 +88,6 @@ struct RunSettings {
     double simulatedTime;       ///< numerics.total_time, the time the run adds to its clock.
     int gpuOfVelocityZ;         ///< The GPU that holds the z velocity; every other field is on GPU 0.
 };
-
-/// @return A number as text with the 17 significant digits that give the same double back.
-std::string exactText(double value) {
-    char text[40];
-    std::snprintf(text, sizeof text, "%.17g", value);
-    return text;
-}
 
 /// @return `values` as a JSON list.
 std::string listText(const std::vector<double>& values) {
@@ -162,30 +139,13 @@ std::string configText(const RunSettings& settings) {
  * @return The configuration that `settings` describes, loaded the way main loads a file, with its output folder set.
  */
 SimulationConfig configOf(const std::string& folder, const RunSettings& settings) {
-    SimulationConfig config = SimulationConfig::loadFromText(configText(settings), "the test");
-    config.outputDirectory = folder;
-    return config;
+    return configInFolder(folder, configText(settings));
 }
 
 /// @return What loading the file that `settings` describes says is wrong with it, or an empty string if it loads.
 std::string problemsOf(const RunSettings& settings) {
-    try {
-        configOf("unused", settings);
-    } catch (const std::runtime_error& error) {
-        return error.what();
-    }
-    return "";
+    return runtimeErrorOf([&] { configOf("unused", settings); });
 }
-
-/// @brief What a finished run printed and left.
-struct FinishedRun {
-    std::string terminal;         ///< Everything the run printed to the terminal.
-    std::filesystem::path folder; ///< The folder the run's files are in.
-    std::string convOut;          ///< The text of Conv.out.
-
-    /// @return The checkpoint the run wrote.
-    std::filesystem::path checkpoint() const { return folder / "checkpoint.cfdc"; }
-};
 
 /**
  * @param folders Where the test's runs may leave their files.
@@ -195,18 +155,7 @@ struct FinishedRun {
  * @throws whatever the run throws, after the terminal's text has been taken back from the capture.
  */
 FinishedRun runConfig(const TemporaryFolder& folders, const std::string& name, const SimulationConfig& config) {
-    FinishedRun run;
-    run.folder = folders.inside(name);
-    testing::internal::CaptureStdout();
-    try {
-        runSimulation(config);
-    } catch (...) {
-        run.terminal = testing::internal::GetCapturedStdout();
-        throw;
-    }
-    run.terminal = testing::internal::GetCapturedStdout();
-    run.convOut = textOf(run.folder / "Conv.out");
-    return run;
+    return capturedRun(folders.inside(name), [&] { runSimulation(config); });
 }
 
 /// @return What the run `settings` asks for printed and left, in the folder called `name`.
@@ -228,13 +177,6 @@ std::vector<HistoryRow> historyRowsOf(const std::filesystem::path& path) {
     HistoryRow row;
     while (in >> row.time >> row.velocityZ >> row.temperature) rows.push_back(row);
     return rows;
-}
-
-/// @return The number of lines of the file at `path`; 0 if there is no such file.
-size_t linesOf(const std::filesystem::path& path) {
-    size_t lines = 0;
-    for (const char c : textOf(path)) lines += c == '\n';
-    return lines;
 }
 
 /// @return Every number in the file at `path`, in order.
@@ -508,19 +450,19 @@ TEST(HistoryProbesSettingTest, TheDocumentationGivesTheFileNamesTheRuleForAnEmpt
 
 /// A run that is given no extra probe is the run it was: no History file but History.dat, and nothing said about probes.
 TEST(HistoryProbesRunTest, ARunWithNoExtraProbeWritesNoExtraFileAndSaysNothingAboutProbes) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun run = runOf(folders, "run", unitCavity(kSixSteps));
     EXPECT_EQ(filesBeginning(run.folder, "History"), (std::vector<std::string>{"History.dat"}));
-    EXPECT_EQ(linesOf(run.folder / "History.dat"), 6u);
+    EXPECT_EQ(lineCountOf(run.folder / "History.dat"), 6u);
     EXPECT_FALSE(contains(run.convOut, "History probes")) << run.convOut;
     EXPECT_FALSE(contains(run.terminal, "History probes")) << run.terminal;
 }
 
 /// Each extra probe has a file of its own, numbered from 1 by its place in the lists, with a line for each step and no file beyond them.
 TEST(HistoryProbesRunTest, EachExtraProbeWritesAFileOfItsOwnWithALineForEachStep) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun run = runOf(folders, "run", withExtraProbes({{0.3, 0.0, 1.0}, {0.7, 0.0, 1.0}, {0.4, 0.0, 1.0}}, kSixSteps));
     EXPECT_EQ(filesBeginning(run.folder, "History"),
               (std::vector<std::string>{"History.dat", "History_extra_1.dat", "History_extra_2.dat", "History_extra_3.dat"}));
@@ -530,7 +472,7 @@ TEST(HistoryProbesRunTest, EachExtraProbeWritesAFileOfItsOwnWithALineForEachStep
         SCOPED_TRACE(file);
         const std::vector<HistoryRow> rows = historyRowsOf(run.folder / file);
         ASSERT_EQ(rows.size(), 6u);
-        EXPECT_EQ(linesOf(run.folder / file), 6u) << "one line to a step, and nothing else in the file";
+        EXPECT_EQ(lineCountOf(run.folder / file), 6u) << "one line to a step, and nothing else in the file";
         for (size_t step = 0; step < rows.size(); ++step) {
             EXPECT_EQ(rows[step].time, main[step].time) << "step " << step + 1 << ": a line begins with the clock, as in History.dat";
             EXPECT_TRUE(std::isfinite(rows[step].velocityZ) && std::isfinite(rows[step].temperature));
@@ -544,8 +486,8 @@ TEST(HistoryProbesRunTest, EachExtraProbeWritesAFileOfItsOwnWithALineForEachStep
  * along z and has no z velocity face above it. Each file's last line is what the checkpoint of the end of the run holds at that cell.
  */
 TEST(HistoryProbesRunTest, EachExtraProbeReadsTheCellNearestItsPositionAsTheCheckpointOfTheEndHoldsIt) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun run = runOf(folders, "run", withExtraProbes({{0.3, 0.0, 1.0}, {0.7, 0.0, 1.0}, {0.4, 0.0, 1.0}}, kSixSteps));
     const std::vector<XYZ<int>> cells = {XYZ<int>(2, 5, 3), XYZ<int>(1, 1, 1), XYZ<int>(5, 6, 7)};
     for (size_t probe = 0; probe < cells.size(); ++probe)
@@ -565,8 +507,8 @@ TEST(HistoryProbesRunTest, EachExtraProbeReadsTheCellNearestItsPositionAsTheChec
  * And x left empty with z given puts them in the middle cell along x, which is 3.
  */
 TEST(HistoryProbesRunTest, AnEmptyListPutsEveryExtraProbeAtTheMiddleCellAlongItsAxis) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun yEmpty = runOf(folders, "y_empty", withExtraProbes({{0.5, 0.9}, {}, {0.2, 0.8}}, kSixSteps));
     expectFileToHoldTheCell<double>(yEmpty, "History_extra_1.dat", XYZ<int>(3, 3, 2), kSameNumber);
     expectFileToHoldTheCell<double>(yEmpty, "History_extra_2.dat", XYZ<int>(5, 3, 6), kSameNumber);
@@ -580,8 +522,8 @@ TEST(HistoryProbesRunTest, AnEmptyListPutsEveryExtraProbeAtTheMiddleCellAlongIts
  * same cell, and its file is the same text.
  */
 TEST(HistoryProbesRunTest, AnExtraProbeAtThePlaceOfTheMainProbeWritesTheTextOfHistoryDat) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun run = runOf(folders, "run", withExtraProbes({{0.05}, {}, {}}, kSixSteps));
     const std::string main = textOf(run.folder / "History.dat");
     ASSERT_FALSE(main.empty());
@@ -591,8 +533,8 @@ TEST(HistoryProbesRunTest, AnExtraProbeAtThePlaceOfTheMainProbeWritesTheTextOfHi
 
 /// The probe of History.dat and the series are what they were without extra probes, and so is the flow: reading a cell changes nothing.
 TEST(HistoryProbesRunTest, ExtraProbesLeaveHistoryDatSerieDatAndTheFlowAsTheyAre) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun without = runOf(folders, "without", unitCavity(kSixSteps));
     const FinishedRun with = runOf(folders, "with", withExtraProbes({{0.3, 0.0, 1.0}, {0.7, 0.0, 1.0}, {0.4, 0.0, 1.0}}, kSixSteps));
     expectSameNumbers(without.folder / "History.dat", with.folder / "History.dat", kSameRun);
@@ -606,8 +548,8 @@ TEST(HistoryProbesRunTest, ExtraProbesLeaveHistoryDatSerieDatAndTheFlowAsTheyAre
  * one. Here the probe is at z = 1, in the top cell 7 of the 7, and the z velocity is stored on 6 faces.
  */
 TEST(HistoryProbesRunTest, TheProbeOfHistoryDatInTheTopCellReadsTheHighestFaceAndNothingBeyondTheArray) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     RunSettings settings = unitCavity(kSixSteps);
     settings.historyProbe = R"(, "history_probe_position": { "z": 1.0 })";
     const FinishedRun run = runOf(folders, "run", settings);
@@ -616,8 +558,8 @@ TEST(HistoryProbesRunTest, TheProbeOfHistoryDatInTheTopCellReadsTheHighestFaceAn
 
 /// The first lines of a run say which cell each probe reads, and where its centre is; the cells are those of the hand count, the centres are of the even grid.
 TEST(HistoryProbesRunTest, TheRunSaysWhichCellEachProbeReadsAndWhereItsCentreIs) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun run = runOf(folders, "run", withExtraProbes({{0.3, 1.0}, {0.7, 1.0}, {0.4, 1.0}}, kSixSteps));
     struct Expected {
         std::string file;
@@ -650,17 +592,17 @@ TEST(HistoryProbesRunTest, TheRunSaysWhichCellEachProbeReadsAndWhereItsCentreIs)
 /// A run that is handed a folder that already holds the files of a run adds its lines to the end of each file, as it does to History.dat, and leaves the lines
 /// that were there. The program gives every run a folder of its own, so only code that names a folder twice does this.
 TEST(HistoryProbesRunTest, ASecondRunAddsItsLinesToTheEndOfEachFile) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const RunSettings settings = withExtraProbes({{0.3, 0.9}, {}, {0.4, 0.2}}, kSixSteps);
     runOf(folders, "run", settings);
     const std::string firstOfHistory = textOf(folders.inside("run") / "History.dat");
     const std::string firstOfExtra = textOf(folders.inside("run") / "History_extra_2.dat");
-    ASSERT_EQ(linesOf(folders.inside("run") / "History_extra_2.dat"), 6u);
+    ASSERT_EQ(lineCountOf(folders.inside("run") / "History_extra_2.dat"), 6u);
     const FinishedRun second = runOf(folders, "run", settings);
     for (const std::string& file : {std::string("History.dat"), std::string("History_extra_1.dat"), std::string("History_extra_2.dat")}) {
         SCOPED_TRACE(file);
-        EXPECT_EQ(linesOf(second.folder / file), 12u);
+        EXPECT_EQ(lineCountOf(second.folder / file), 12u);
     }
     EXPECT_EQ(textOf(second.folder / "History.dat").substr(0, firstOfHistory.size()), firstOfHistory);
     EXPECT_EQ(textOf(second.folder / "History_extra_2.dat").substr(0, firstOfExtra.size()), firstOfExtra);
@@ -668,14 +610,14 @@ TEST(HistoryProbesRunTest, ASecondRunAddsItsLinesToTheEndOfEachFile) {
 
 /// The extra files are written when History.dat is: every this-many-th step when the setting for it says so.
 TEST(HistoryProbesRunTest, ThinningHistoryDatThinsTheExtraFilesTheSame) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     RunSettings settings = withExtraProbes({{0.3, 0.9}, {}, {}}, kSixSteps);
     settings.outputEntries = R"(, "write_serie_dat_and_history_dat_every_this_many_time_steps": 2)";
     const FinishedRun run = runOf(folders, "run", settings);
-    EXPECT_EQ(linesOf(run.folder / "History.dat"), 3u);
-    EXPECT_EQ(linesOf(run.folder / "History_extra_1.dat"), 3u);
-    EXPECT_EQ(linesOf(run.folder / "History_extra_2.dat"), 3u);
+    EXPECT_EQ(lineCountOf(run.folder / "History.dat"), 3u);
+    EXPECT_EQ(lineCountOf(run.folder / "History_extra_1.dat"), 3u);
+    EXPECT_EQ(lineCountOf(run.folder / "History_extra_2.dat"), 3u);
     const std::vector<HistoryRow> main = historyRowsOf(run.folder / "History.dat");
     const std::vector<HistoryRow> extra = historyRowsOf(run.folder / "History_extra_2.dat");
     ASSERT_EQ(main.size(), extra.size());
@@ -685,15 +627,15 @@ TEST(HistoryProbesRunTest, ThinningHistoryDatThinsTheExtraFilesTheSame) {
 
 /// The most that the program allows, a hundred extra probes, are all written, to files that are all open at once, and no file past the hundredth is made.
 TEST(HistoryProbesRunTest, AHundredExtraProbesAreAllWritten) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     std::vector<double> xPositions;
     for (size_t probe = 0; probe < kMaxExtraHistoryProbes; ++probe) xPositions.push_back((probe + 0.5) / kMaxExtraHistoryProbes);
     const FinishedRun run = runOf(folders, "run", withExtraProbes({xPositions, {}, {}}, kTwoSteps));
     EXPECT_EQ(filesBeginning(run.folder, "History_extra_").size(), kMaxExtraHistoryProbes);
     for (size_t probe = 0; probe < kMaxExtraHistoryProbes; ++probe) {
         const std::string file = RunLog::extraHistoryFileName(probe);
-        ASSERT_EQ(linesOf(run.folder / file), 2u) << file;
+        ASSERT_EQ(lineCountOf(run.folder / file), 2u) << file;
     }
     EXPECT_FALSE(std::filesystem::exists(run.folder / RunLog::extraHistoryFileName(kMaxExtraHistoryProbes)));
     expectFileToHoldTheCell<double>(run, "History_extra_1.dat", XYZ<int>(1, 3, 4), kSameNumber);
@@ -702,8 +644,8 @@ TEST(HistoryProbesRunTest, AHundredExtraProbesAreAllWritten) {
 
 /// A single precision run reads the same cells and writes the same files, with the numbers of the single precision flow.
 TEST(HistoryProbesRunTest, ASinglePrecisionRunWritesTheExtraFilesToo) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     RunSettings settings = withExtraProbes({{0.3, 1.0}, {0.7, 1.0}, {0.4, 1.0}}, kSixSteps);
     settings.precision = "single";
     const FinishedRun run = runOf(folders, "run", settings);
@@ -718,8 +660,8 @@ TEST(HistoryProbesRunTest, ASinglePrecisionRunWritesTheExtraFilesToo) {
  * that hold them, and the files are those of a run that has every field on GPU 0.
  */
 TEST(HistoryProbesRunTest, ExtraProbesReadTheSameCellsWhenTheZVelocityIsOnAnotherGpu) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two CUDA devices";
-    const TemporaryFolder folders;
+    if (countGpus() < 2) GTEST_SKIP() << "needs two CUDA devices";
+    const TemporaryFolder folders(kFolderName);
     const ProbeLists lists = {{0.3, 0.0, 1.0}, {0.7, 0.0, 1.0}, {0.4, 0.0, 1.0}};
     const FinishedRun together = runOf(folders, "together", withExtraProbes(lists, kSixSteps));
     RunSettings apart = withExtraProbes(lists, kSixSteps);
@@ -735,8 +677,8 @@ TEST(HistoryProbesRunTest, ExtraProbesReadTheSameCellsWhenTheZVelocityIsOnAnothe
 
 /// A configuration made in code, which the loader has not seen, may still ask for probes without a History file to write them to: the run writes none and does not fail.
 TEST(HistoryProbesRunTest, ExtraProbesInAConfigurationWithoutHistoryFilesWriteNoFileAndSayNothing) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     SimulationConfig config = configOf(folders.inside("run").string(), unitCavity(kTwoSteps));
     config.writeSerieAndHistory = false;
     config.extraHistoryProbePositions = XYZ<std::vector<double>>({0.3}, {}, {});
@@ -747,8 +689,8 @@ TEST(HistoryProbesRunTest, ExtraProbesInAConfigurationWithoutHistoryFilesWriteNo
 
 /// A configuration made in code whose lists differ in length is refused by the run, with a message that names the list, before it writes a file.
 TEST(HistoryProbesRunTest, ListsOfDifferentLengthsMadeInCodeAreRefusedByTheRunBeforeItWritesAnything) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     SimulationConfig config = configOf(folders.inside("run").string(), unitCavity(kTwoSteps));
     config.extraHistoryProbePositions = XYZ<std::vector<double>>({0.3, 0.6}, {}, {0.5});
     try {

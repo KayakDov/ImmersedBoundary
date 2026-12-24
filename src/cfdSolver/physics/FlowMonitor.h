@@ -97,6 +97,12 @@ public:
     SerieSample<Real> measureSerie();
 
 private:
+    /// @brief Starts the copies of the velocity and the temperature at each probe, two for each probe, into the slots of the batch of the series.
+    void copyProbeCellsToTheBatch();
+
+    /// @return The sample that the numbers of the batch make: the values of the series, and what the extra probes read.
+    SerieSample<Real> sampleFrom(const std::vector<Real>& values) const;
+
     /**
      * @param cell A cell of the grid.
      * @return The cell at which the z velocity is read for a probe in `cell`: the one above it, which is the same cell number, except that the top cell

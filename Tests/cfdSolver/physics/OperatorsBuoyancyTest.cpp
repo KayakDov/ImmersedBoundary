@@ -9,13 +9,12 @@
 #include <gtest/gtest.h>
 #include "physics/Operators.cuh"
 #include "CfdTestHelpers.h"
+#include "common/RandomNumbers.h"
 #include <random>
 #include <vector>
 
 namespace {
-std::mt19937 rng(123);
-std::uniform_real_distribution<double> dist(-1.0, 1.0);
-double R() { return dist(rng); }
+test_random::UnitRange R(123);
 } // namespace
 
 TEST(BuoyancyForceZTest, MatchesUnsimplifiedFortranFormula) {

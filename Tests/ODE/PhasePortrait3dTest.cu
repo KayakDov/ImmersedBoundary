@@ -34,6 +34,27 @@ static void showCurves(const std::vector<std::vector<double>>& curves, const XYZ
     portrait.show();
 }
 
+#if defined(__unix__)
+/**
+ * @brief Runs in the viewer process that the test forks: shows the curves, makes no CUDA call, which that process must not, and ends the process.
+ * @param curves The curves to draw.
+ * @param colors One colour for each curve.
+ * @param closeAfterSeconds As for showCurves.
+ */
+[[noreturn]] static void showCurvesInViewerProcess(const std::vector<std::vector<double>>& curves, const XYZ<double>* colors, double closeAfterSeconds) {
+    setsid();
+    const int null = open("/dev/null", O_RDWR);
+    dup2(null, 0);
+    dup2(null, 1);
+    dup2(null, 2);
+    try {
+        showCurves(curves, colors, closeAfterSeconds);
+    } catch (...) {
+    }
+    _exit(0);
+}
+#endif
+
 /**
  * @brief Checks trajectory creation and optionally opens its VTK window.
  *
@@ -95,19 +116,7 @@ TEST(ODETrajectory, CreatesLorenzCurve) {
         std::fflush(nullptr);
         const pid_t viewer = fork();
         ASSERT_NE(viewer, -1) << "could not start the viewer process";
-        if (viewer == 0) {
-            // Viewer process: no CUDA call may be made from here on.
-            setsid();
-            const int null = open("/dev/null", O_RDWR);
-            dup2(null, 0);
-            dup2(null, 1);
-            dup2(null, 2);
-            try {
-                showCurves(curves, colors, closeAfterSeconds);
-            } catch (...) {
-            }
-            _exit(0);
-        }
+        if (viewer == 0) showCurvesInViewerProcess(curves, colors, closeAfterSeconds);
 #else
         showCurves(curves, colors, closeAfterSeconds);
 #endif

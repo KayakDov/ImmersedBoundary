@@ -22,7 +22,9 @@
 #include <cuda_runtime.h>
 #include "physics/ElectromagneticForce.cuh"
 #include "CfdTestHelpers.h"
+#include "CfdTestPhysicsHelpers.h"
 #include "CfdTestCudaHelpers.cuh"
+#include "common/RandomNumbers.h"
 #include <random>
 #include <vector>
 
@@ -30,28 +32,16 @@
 
 namespace {
 
-std::mt19937 rng(20261108);
-std::uniform_real_distribution<double> dist(-1.0, 1.0);
-double R() { return dist(rng); }
+test_random::UnitRange R(20261108);
 
-/// @brief Random, positive mesh spacing, matching ElectromagneticForceTest.cpp's
-/// Sp helper -- a fresh host array plus its device upload.
-struct Spacings {
-    std::vector<double> hx12, hy12, hz12, hpx, hpy, hpz;
+/// @brief The mesh spacing of cfdtest::Sp, host arrays and their device upload.
+struct Spacings : cfdtest::Sp {
     double *hx12D = nullptr, *hy12D = nullptr, *hz12D = nullptr, *hpxD = nullptr, *hpyD = nullptr, *hpzD = nullptr;
 
-    explicit Spacings(int n) : hx12(n + 2), hy12(n + 2), hz12(n + 2), hpx(n + 2), hpy(n + 2), hpz(n + 2) {
-        for (int i = 0; i < n + 2; ++i) {
-            hx12[i] = 0.5 + 0.3 * std::sin(0.37 * i + 1.0);
-            hy12[i] = 0.5 + 0.3 * std::sin(0.41 * i + 2.0);
-            hz12[i] = 0.5 + 0.3 * std::sin(0.29 * i + 3.0);
-            hpx[i] = 0.5 + 0.3 * std::sin(0.53 * i + 4.0);
-            hpy[i] = 0.5 + 0.3 * std::sin(0.61 * i + 5.0);
-            hpz[i] = 0.5 + 0.3 * std::sin(0.71 * i + 6.0);
-        }
-    }
+    /// @brief Makes the host spacings of n + 2 cells along each axis; the device arrays stay empty until they are uploaded.
+    explicit Spacings(int n) : cfdtest::Sp(n) {}
 
-    Spacing<double> host() const { return Spacing<double>{{hx12.data(), hy12.data(), hz12.data()}, {hpx.data(), hpy.data(), hpz.data()}}; }
+    /// @return The spacing as the device arrays hold it, once they have been uploaded.
     Spacing<double> device() const { return Spacing<double>{{hx12D, hy12D, hz12D}, {hpxD, hpyD, hpzD}}; }
 };
 
@@ -66,18 +56,21 @@ protected:
     int nx = 5, ny1 = 6, nz = 7; /* Nx, Ny1, Nz: this project's own grid-size convention. */
     std::vector<double*> devicePointers_;
 
+    /// @return `count` random values.
     std::vector<double> RandomField(size_t count) {
         std::vector<double> v(count);
         for (auto& x : v) x = R();
         return v;
     }
 
+    /// @return A device copy of `hostData`, which TearDown frees.
     double* Upload(const std::vector<double>& hostData) {
         double* devicePtr = cfdtest::ToDevice(hostData);
         if (devicePtr) devicePointers_.push_back(devicePtr);
         return devicePtr;
     }
 
+    /// @brief Frees every device array that Upload made.
     void TearDown() override {
         for (double* ptr : devicePointers_) cudaFree(ptr);
     }
@@ -101,7 +94,7 @@ TEST_F(ElectromagneticForceKernelLaunchTest, PotentialRightHandSide) {
     FieldView<double> vzRefView(const_cast<double*>(vzHost.data()), XYZ<int>(nx1, ny1, nz));
     FieldView<double> rhsRefView(rhsRef.data(), XYZ<int>(nx, ny1, nz));
     for (int i = 1; i <= nx; ++i) for (int j = 1; j <= ny1; ++j) for (int k = 1; k <= nz; ++k)
-        rhsRefView.at(XYZ<int>(i, j, k)) = ElectromagneticForce::potentialRightHandSide(XYZ<int>(i, j, k), vxRefView, vzRefView, sp.host());
+        rhsRefView.at(XYZ<int>(i, j, k)) = ElectromagneticForce::potentialRightHandSide(XYZ<int>(i, j, k), vxRefView, vzRefView, sp.view());
 
     double* vxDevice = Upload(vxHost);
     double* vzDevice = Upload(vzHost);

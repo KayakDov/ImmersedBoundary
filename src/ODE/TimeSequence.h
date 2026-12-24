@@ -9,6 +9,9 @@
 #include "deviceArrays/headers/Mat.h"
 #include "deviceArrays/headers/Vec.h"
 
+#include <cstddef>
+#include <vector>
+
 template<typename Real> class LyapunovExponent;
 
 /**
@@ -79,6 +82,7 @@ public:
         Mat<Real> scratch_;
     };
 
+    /// @brief Lets a time sequence be deleted through the base class.
     virtual ~TimeSequence() = default;
 
     /**
@@ -117,6 +121,22 @@ public:
      */
     Iterator iterator(Vec<Real> startingPoint, Handle& hand, Mat<Real> scratch) const {
         return Iterator(*this, startingPoint, hand, scratch);
+    }
+
+    /**
+     * @brief Advances several paths, each by the same number of steps.
+     *
+     * The default advances them one after the other, each on its own handle, and does not wait: a sequence that holds no state lets its paths
+     * overlap on the GPU through their streams. A sequence whose steps are taken elsewhere, such as by solvers on other GPUs, overrides this
+     * to share the paths out among them. An override may block the host. When this returns, every path holds its state after `steps` steps
+     * and may be used on its own handle.
+     *
+     * @param paths The paths to advance, in place; each has a point, a handle and scratch of its own.
+     * @param steps How many steps each path takes.
+     */
+    virtual void advanceTogether(std::vector<Iterator>& paths, size_t steps) const {
+        for (Iterator& path : paths)
+            path.advance(steps);
     }
 
     /**

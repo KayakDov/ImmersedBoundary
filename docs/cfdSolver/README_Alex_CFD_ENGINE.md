@@ -49,6 +49,9 @@ Set `program.what_to_do_with_this_file`, the first setting in the file, to each 
   is set.
 - `"find_largest_grid"` says the largest grid that the free memory of the GPUs holds, as a number of elements and as a grid.
 
+A file that gives the settings `lyapunov_exponents.*`, which are described below, measures the Lyapunov exponents in place of a run. For such a
+file `"check"` says what the measurement will need, and `"measure_speed"` how long it will take, in place of what a run needs and takes.
+
 ### While it runs
 
 The screen shows, every `numerics.print_every_n_steps` steps:
@@ -83,6 +86,249 @@ Other files may appear and be empty, as in the original. A checkpoint is written
 `restart.write_checkpoint_every_this_many_time_steps` steps and at the end. Ctrl-C writes none, so continue from the last one written, as
 `restart.resume_from_this_restart_file` describes. The resumed run's `Serie.dat`, `History.dat` and `Conv.out` start again.
 
+### Choosing the starting values
+
+A run that starts fresh gives each of its five fields, the temperature deviation, the pressure and the three velocity components, a value from the `initial` section. Each setting is a number, which every cell takes, or the name of a text file in quotes, which gives every cell its own value:
+
+```json
+"initial": {
+  "temperature_deviation": "my_temperature.txt",
+  "pressure": 1e-06,
+  "velocity": { "x": 1e-05, "y": 1e-06, "z": "my_z_velocity.txt" }
+}
+```
+
+A file holds the values of its field, one for each cell inside the walls, with x running fastest, then y, then z, and `#` starting a comment. The section `initial` in section 5 says how many values each field needs and where they sit, and `"check"` (see "Before a long run") reads each file and reports a wrong count at once. Three examples, written for a tiny grid of 2 x 1 x 1 intervals and explained line by line, are in `docs/cfdSolver/exampleStartingValues`:
+
+- `docs/cfdSolver/exampleStartingValues/temperature_deviation_for_2x1x1.txt` gives the temperature deviation, and holds a short script that writes such a file for a grid of any size.
+- `docs/cfdSolver/exampleStartingValues/x_velocity_for_2x1x1.txt` gives the x velocity, which has one value fewer along x than the temperature has.
+- `docs/cfdSolver/exampleStartingValues/every_field_for_2x1x1.txt` holds all five fields in sections, so that every setting can name the one file.
+
+A field can also be drawn at random, by a text in quotes: `"uniform(low, high)"` gives every cell a value of its own from that range, each value as likely as any other, and `"gaussian(mean, standard_deviation)"` gives every cell a value of its own from the bell curve around the mean. A run that draws any field must give `initial.random_seed`, a whole number of at least 0: the same seed gives the same start in every run of the same build, however the fields are placed on the GPUs, and another seed gives another start, which is how one flow is started from several different starts. A number, a file and a random start can be mixed, field by field, and Conv.out says which fields were drawn and with which seed. To start one flow from several seeds in one go, see "Several runs from different starts".
+
+```json
+"initial": {
+  "temperature_deviation": "gaussian(0, 1e-05)",
+  "pressure": "uniform(-1e-06, 1e-06)",
+  "velocity": { "x": 1e-05, "y": 1e-06, "z": 1e-06 },
+  "random_seed": 12345
+}
+```
+
+Files written for earlier versions of the program, which kept the starting values in two sections called initial_conditions and initial_velocity_everywhere, and named a file of sections in the setting read_initial_fields_from_this_file, still load and mean what they always meant: the program renames those settings before it reads the file. A file that gives a field both the old way and the new way is refused, and the message names both settings.
+
+### Measuring the Lyapunov exponents and the attractor dimension
+
+To find the largest Lyapunov exponents of the flow, and the Kaplan-Yorke dimension that they imply, give the five settings `lyapunov_exponents.*`,
+which are `null` until you do. A file that gives all five measures the exponents, in place of a run, and a file that gives none of them is a run, as
+before. A file that gives some and not all of them is refused, and the message names the ones that are missing. A first try, too short to read but long
+enough to show that the file works:
+
+```json
+"lyapunov_exponents": {
+  "number_of_exponents_to_find": 1,
+  "number_of_intervals": 5,
+  "time_steps_per_interval": 50,
+  "perturbation_length": 1e-6,
+  "warm_up_time_steps_before_measuring": 0
+}
+```
+
+The program starts from the flow that a run of the file would start from, which is the restart file if
+`restart.resume_from_this_restart_file` names one. It steps that flow together with one perturbed copy of it for each exponent, and at the
+end of every interval makes the perturbations orthonormal again. An exponent is the average growth rate of its perturbation, per unit of
+simulated time. The solver of the measurement has every field on one GPU, as in the one-GPU file of section 3; to use several GPUs, give
+`lyapunov_exponents.gpu_of_each_engine`, as the next section describes. Nothing is written, and nothing is printed until the measurement is done.
+
+With `"run"` the program makes the measurement. Before a long measurement set `program.what_to_do_with_this_file` to `"check"` to see what it will
+need, and to `"measure_speed"` to see how long it will take, and then back to `"run"`. A file written for an earlier version, which said
+`"measure_lyapunov_exponents"`, still works: the program reads that value as `"run"`.
+
+- **Time.** The solver takes `lyapunov_exponents.warm_up_time_steps_before_measuring` steps, and then `lyapunov_exponents.number_of_exponents_to_find`
+  plus one, times `lyapunov_exponents.number_of_intervals`, times `lyapunov_exponents.time_steps_per_interval`. The program says how many in
+  its first line, and "check" says it before anything is run. "measure_speed" times a few steps of the measurement and says how long all of it takes.
+- **Memory.** A state is the nine arrays of a checkpoint: about 31 million numbers on a 150 x 150 x 150 grid, 247 MB in double precision. The
+  measurement keeps two states, and two more for each exponent, on the GPU beside the solver's own memory: 1.5 GB for two exponents on that grid.
+  "check" counts them with the rest of what the GPU holds.
+- **The warm-up** brings the flow to the part of the attractor that the exponents are wanted for. A flow that does not start there needs a
+  long one, or a restart file from the end of an earlier run.
+- **The intervals** should be many: the first carries a one-time transient, and the exponents of a run of a few are not to be read. An
+  interval should be short enough that the perturbations are still small when it ends.
+- **The perturbation length** is about 1e-6 in double precision, and single precision is too coarse for the measurement.
+
+It prints the run, one line for each exponent with their sum, and the dimension:
+
+```text
+Lyapunov exponents of the flow in my_run.json
+  State: ... numbers per point, in double precision, on a grid of ... x ... x ... intervals
+  Run: ... intervals of ... steps of ... = ... time units, after ... warm-up steps; perturbations of length ...
+  lambda 1 = ...
+  lambda 2 = ...
+  Sum of the exponents = ...
+  Kaplan-Yorke dimension = ...
+```
+
+The exponents come largest first once the run is long enough, and the report says when they have not settled: use more intervals. A negative
+largest exponent means that perturbations die out, as they do when the flow settles to a steady state; a short run, or one that starts off the
+attractor, shows this too. The dimension is k + (lambda 1 + ... + lambda k) / |lambda k+1|, where k is the largest number of exponents, taken
+largest first, whose sum is not negative. If the sum of all the exponents found is still not negative, the exponent to divide by was not found:
+the dimension is then only a lower bound, printed with `>=`, and the report says to ask for more of them.
+
+### Measuring on several GPUs
+
+A measurement follows `lyapunov_exponents.number_of_exponents_to_find` plus one paths: the flow, and a perturbed copy of it for each exponent. To use
+every GPU of a computer, list them in `lyapunov_exponents.gpu_of_each_engine`. Each GPU in the list holds an engine, which is a complete solver with
+every field on that GPU, so the measurement does not use the `gpu.*` settings that place fields. The engines take the paths in turn and step them at
+the same time. At the end of every interval the paths are gathered on the first GPU of the list, made orthonormal again and sent back, which takes
+little beside the steps of an interval.
+
+```json
+"lyapunov_exponents": {
+  "number_of_exponents_to_find": 5,
+  "number_of_intervals": 200,
+  "time_steps_per_interval": 500,
+  "perturbation_length": 1e-6,
+  "warm_up_time_steps_before_measuring": 20000,
+  "gpu_of_each_engine": [0, 1]
+}
+```
+
+- **The list.** `[0, 1]` is for a computer with two GPUs, and a longer list for more. A file that leaves the setting out, or gives `null`, measures with one
+  solver on the GPU that the `gpu.*` settings name, as before. The list is of use only with the five settings that ask for a measurement, and a file that gives it without them is refused.
+- **Even sharing.** The measurement is quickest when the paths divide evenly between the engines: 5 exponents are 6 paths, 3 for each of two engines. With 4
+  exponents there are 5 paths, and one engine waits for the other during the last of them. "check" says so. A list with more engines than paths is refused.
+- **The warm-up** is one path, so the first engine takes it alone while the others wait.
+- **Memory.** Every engine holds a whole solver, so the grid must fit on one GPU. The first GPU of the list also holds the states of the measurement, and each
+  other engine one state to step a path in. "check" counts both beside the solver's memory, GPU by GPU, and says what to change when one does not fit.
+- **The result** is the one that a single solver gives, to rounding: the engines step the same paths with the same solver, only on other GPUs. The report says how many engines there were and where.
+- **Time.** "measure_speed" times steps of the first engine and takes the other engines to be as fast. It does not time the copies of the paths between the GPUs, which are two for each path of another engine at every interval.
+- **Trying it on one GPU.** `[0, 0]` puts two engines on GPU 0. It shows that the option works on a computer with one GPU, and it is slower than leaving the setting out, because the two solvers share the GPU.
+- **Several runs.** To give each GPU a measurement of its own, which is quicker when there are as many runs as GPUs, see "Making the runs at the same time on several GPUs".
+
+### Several runs from different starts
+
+To start one flow from several different starts, set `program.number_of_runs`. The runs are made one after the other, or at the same time on several GPUs (see below), and run n draws its random starting values with the seed `initial.random_seed` plus n - 1: ten runs with the seed 100 use the seeds 100 to 109. The first run draws as a file of one run with that seed does, and a file that leaves the setting out makes one run, as before.
+
+```json
+"program": { "number_of_runs": 10 },
+"initial": {
+  "temperature_deviation": "gaussian(0, 1e-05)",
+  "random_seed": 100
+}
+```
+
+- `"run"` makes every run in a new folder of its own, `output_5`, `output_6` and so on, each with a copy of the file. Conv.out says which run it is and which seed it drew with, and the program lists the runs, their seeds and their folders when the last one is done.
+- A file that gives the settings `lyapunov_exponents.*` measures once for each run, instead of making the runs: it prints the report of each, and then one table of them all with the mean and the deviation of every column. The deviation divides by the number of runs. Nothing is written.
+- `"check"` and `"measure_speed"` count the runs: the steps and the time, and the disk space of every run's folder.
+- The seed is needed only when some starting value is random. When none is, every run starts from the same state, `initial.random_seed` may be left out, and the program says so.
+- The last seed, `initial.random_seed` plus `program.number_of_runs` minus 1, must not exceed 2147483647. A file whose last seed does is refused.
+
+The table of the Lyapunov runs has one row for each run, and a column for the dimension and one for each exponent:
+
+```text
+Lyapunov exponents of the flow in my_run.json, from 3 runs, per unit of simulated time
+  The file asks for 3 runs, one after the other (program.number_of_runs): ...
+
+  run           dimension    lambda 1    lambda 2    lambda 3
+  1                   ...         ...         ...         ...
+  2                   ...         ...         ...         ...
+  3                   ...         ...         ...         ...
+  mean                ...         ...         ...         ...
+  deviation           ...         ...         ...         ...
+```
+
+The spread between the runs is the effect of the starts and of the finite length of each run together. The program does not yet estimate the second. Longer runs (`lyapunov_exponents.number_of_intervals`) shrink it and leave the first, so a spread that stays when the runs are made longer is due to the starts.
+
+### Running at many values of the constants
+
+`physics.grashof`, `physics.prandtl` and `physics.hartmann` may each be given as a range in place of a number. A range is a recipe for a list of numbers, written as text, in quotes, as `"range(start, stop, step)"`:
+
+```json
+"physics": {
+  "aspect_ratio": 1.0,
+  "width_ratio": 1.0,
+  "grashof": "range(1000000, 4000000, 1000000)",
+  "prandtl": 0.054,
+  "hartmann": "range(100, 301, 100)"
+}
+```
+
+The list begins at the **start**, adds the **step** to get each next number, and ends before the next number would reach the **stop**. The stop itself is never in the list. All three numbers are needed.
+
+| Written | The numbers | Why |
+|---|---|---|
+| `range(1, 10, 2)` | 1, 3, 5, 7, 9 | It starts at 1 and adds 2. The next number, 11, is past the stop, 10. |
+| `range(0.5, 2, 0.5)` | 0.5, 1, 1.5 | The stop, 2, is not one of the numbers. |
+| `range(5, 0, -2)` | 5, 3, 1 | A negative step counts down, and the stop is then below the start. |
+| `range(100, 401, 100)` | 100, 200, 300, 400 | To end at 400, give a stop a little above it. |
+| `range(1, 10)` | refused | The step is needed. `range(1, 10, 1)` counts by one. |
+
+The program makes its runs at every number of a range. A constant that is one number keeps that number everywhere. When several constants are ranges, the runs are made at every combination of their numbers, which is a loop inside a loop. With all three as ranges it is a triple loop: `physics.grashof` is the outermost loop and changes the slowest, and `physics.hartmann` is the innermost and changes at every point.
+
+```text
+for each grashof in its range
+    for each prandtl in its range
+        for each hartmann in its range
+            make the runs at this point
+```
+
+The number of points is the product of the three counts. With grashof `"range(1, 10, 2)"` (5 numbers), prandtl `"range(0.01, 0.04, 0.01)"` (3 numbers: 0.01, 0.02 and 0.03) and hartmann `"range(100, 400, 100)"` (3 numbers: 100, 200 and 300) there are 5 x 3 x 3 = 45 points. The first four and the last are:
+
+| Point | grashof | prandtl | hartmann |
+|---|---|---|---|
+| 1 | 1 | 0.01 | 100 |
+| 2 | 1 | 0.01 | 200 |
+| 3 | 1 | 0.01 | 300 |
+| 4 | 1 | 0.02 | 100 |
+| ... | | | |
+| 45 | 9 | 0.03 | 300 |
+
+- **Runs at each point.** `program.number_of_runs` is the number of runs at each point, each from a start of its own as in the section above, and every point draws the same starts, so points differ only in their constants. The runs are numbered point by point. With the file above and `"number_of_runs": 4` there are 9 points and 36 runs, and run 7 is the third start at point 2. Conv.out and the terminal say so: "Run 7 of 36 (point 2 of 9, start 3 of 4)".
+- **Folders.** `"run"` makes a folder for every run, as for several runs, and the list that ends the output gives the constants of each.
+- **Measuring.** A file that gives the settings `lyapunov_exponents.*` measures at every point. Its table has a column for each constant that is a range, the runs of each point, and under them the mean and the deviation over those runs, the deviation dividing by their number. A file that makes one run at each point has no mean or deviation.
+- **Counting.** `"check"` and `"measure_speed"` count every run of every point, in steps, time and disk space.
+- **What is allowed.** Every number of a range must be one that the setting allows: `physics.grashof` must be above 0, for example. A range that has no number, such as `range(5, 1, 2)`, is refused, and so are ranges that make more than 2147483647 runs together. The shape of the cavity, `physics.aspect_ratio` and `physics.width_ratio`, is always one number, because the mesh and the history probes depend on it.
+
+With two points of grashof, two of hartmann and two runs at each, the table of a measurement is:
+
+```text
+Lyapunov exponents of the flow in my_run.json, from 8 runs, per unit of simulated time
+  The file asks for 8 runs, 2 at each of the 4 points of the ranges, one after the other
+  (program.number_of_runs), over physics.grashof (2 values: 1000, 2000) and physics.hartmann (2
+  values: 100, 200): at each point, start n draws its random starting values with the seed
+  initial.random_seed + n - 1, which is 100 for the first start and 101 for the last.
+
+  run             grashof    hartmann   dimension    lambda 1    lambda 2    lambda 3
+  1                  1000         100         ...         ...         ...         ...
+  2                  1000         100         ...         ...         ...         ...
+  mean               1000         100         ...         ...         ...         ...
+  deviation          1000         100         ...         ...         ...         ...
+  3                  1000         200         ...         ...         ...         ...
+  ...
+  The columns before the dimension give the constants of the point. The mean and the deviation under
+  the runs of a point are over those runs, and the deviation divides by the number of them.
+```
+
+### Making the runs at the same time on several GPUs
+
+The runs are independent of each other, so the quickest way to use several GPUs is one run on each. List the GPUs in `program.gpu_of_each_run_at_the_same_time`:
+
+```json
+"program": {
+  "number_of_runs": 4,
+  "gpu_of_each_run_at_the_same_time": [0, 1]
+}
+```
+
+Each GPU in the list makes one run at a time, a complete solver with every field on that GPU, so the `gpu.*` settings that place fields are not used. When a GPU has finished a run it takes the next run that has not begun, so no GPU waits while runs are left. A file that leaves the setting out, or gives `null`, makes the runs one after the other, as before. It works for plain runs and for measurements of the Lyapunov exponents, and for the points of ranges as well as for the starts at one point.
+
+- **The same results.** A run is the run that it would be one after the other, with the same constants and the same seed, wherever it is made, so the results do not depend on how many GPUs there are.
+- **Runs or engines.** `lyapunov_exponents.gpu_of_each_engine` shares one measurement between GPUs. This setting gives each GPU a measurement of its own, which is quicker when there are at least as many runs as GPUs, because the GPUs never wait for each other. A file gives one of the two, not both.
+- **What is printed.** The report of a measurement is printed when its run ends, so reports come in the order in which the runs finish, each naming its run. The table at the end is in the order of the runs. With `"run"`, the lines that the runs print as they go are mixed, the Conv.out of each run is its own, the folders follow the numbers of the runs (run 7 is in `output_7` in a folder that had none before, whichever run began first), and the list that ends the output says which run is in which.
+- **Memory.** Every run holds a whole solver on its GPU, and for a measurement its states, so the grid must fit on one GPU, and a GPU that is listed twice holds two. `"check"` counts GPU by GPU, and counts the computer's memory for as many runs as the list has.
+- **Trying it on one GPU.** `[0, 0]` makes two runs at the same time on GPU 0. It shows that the option works on a computer with one GPU, and it is no quicker than one run at a time unless the grid is too small to keep the GPU busy.
+- **A failure.** The runs that have begun finish, no new run begins, and the message names the first run, in the order of the runs, that failed.
+
 ### If something goes wrong
 
 `Config error:` means the file has a mistake and the run did not start; the message lists all of them, as `"check"` does.
@@ -91,6 +337,19 @@ Other files may appear and be empty, as in the original. A checkpoint is written
 | What you see | What to do |
 |---|---|
 | `The configuration puts fields on GPU 1 (...), and this computer has 1 GPU, numbered 0.` | Run a file for one GPU, such as `default_config_one_gpu_machine.json`, or set `gpu_index_that_holds_and_solves_this_field` of each field the message names to a GPU the machine has, such as 0. `nvidia-smi -L` lists the GPUs. |
+| `The file gives ... of the lyapunov_exponents settings but null for ...` | A measurement needs all five `lyapunov_exponents.*` settings. Give each of them a number, or set the ones you gave back to `null`, which makes the file a run. |
+| `... measures the Lyapunov exponents, which needs every field on one GPU ...` | Put every field on the same GPU, as the one-GPU file of section 3 does, or give `lyapunov_exponents.gpu_of_each_engine` the GPUs to measure on, a complete solver on each, or set the five `lyapunov_exponents.*` settings to `null` to run the flow on several GPUs. |
+| `The file gives lyapunov_exponents.gpu_of_each_engine, which only a measurement ... uses, but null for ...` | The list of engines does nothing without a measurement. Give the five `lyapunov_exponents.*` settings that the message names, or set `lyapunov_exponents.gpu_of_each_engine` to `null`. |
+| `lyapunov_exponents.gpu_of_each_engine lists 4 engines, but a measurement of 2 exponents has 3 paths ...` | An engine that has no path does nothing and holds a solver's memory. List at most as many GPUs as the message says, or ask for more exponents. |
+| `The configuration puts engines on GPU 3 (engine 2), and this computer has 2 GPUs, numbered 0 to 1. ...` | Set `lyapunov_exponents.gpu_of_each_engine` to GPUs that this computer has. `nvidia-smi -L` lists them. |
+| `... "measure_lyapunov_exponents", which needs ...` | The file says the value of earlier versions and gives none of the settings `lyapunov_exponents.*`. Give each of the five a number, or set `program.what_to_do_with_this_file` to `"run"`. |
+| `physics.grashof: range(start, stop, step) takes three numbers, but "range(1, 10)" gives 2.` | A range needs a start, a stop and a step. Write `range(1, 10, 1)` to count by one. |
+| `... range(10, 1, 2) has no values: it counts up from 10 and 1 is below it; ...` | The step leads away from the stop, so there is no number. Give a negative step to count down, or put the start below the stop. |
+| `physics.grashof, the first number of range(0, 3, 1), must be greater than 0 ...` | Every number of a range must be one that the setting allows. Move the start or the stop. |
+| `The ranges ... make more runs than the program can count ...` | The points of the ranges, with the runs at each, are more than 2147483647. Give the ranges fewer numbers, or `program.number_of_runs` a smaller number. |
+| `The file gives both program.gpu_of_each_run_at_the_same_time and lyapunov_exponents.gpu_of_each_engine ...` | They are two ways to use several GPUs for a measurement. Give one of them, and `null` for the other. |
+| `The configuration puts runs on GPU 3 (run worker 2), and this computer has 2 GPUs, numbered 0 to 1. ...` | Set `program.gpu_of_each_run_at_the_same_time` to GPUs that this computer has. `nvidia-smi -L` lists them. |
+| `... run 3 of 10 failed: ...` | The run that the message names stopped the program. The runs before it are done and keep their folders, and the runs after it were not made. What follows the colon is what went wrong with that run, as it would for a file of one run. |
 | `Simulation error: ...` with the word memory | The grid does not fit the GPU. Use the two-GPU file of section 3, `numerics.floating_point_precision` "single", or a smaller grid; "check" says beforehand how much each GPU needs, and "find_largest_grid" what fits. |
 | `restart: ... was written for a 8x8x8 grid, but this run's grid is ...` | Use the grid of the file, or set `restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs` to true. |
 | A run ends after very few steps | The residuals fell below the stopping value, as usual when resuming from a settled flow. Set `numerics.stop_early_when_largest_residual_is_below` to 0. |
@@ -192,8 +451,8 @@ with no text of its own is explained by its name and its Fortran line.
 - [Grid](#section-grid_length) (`grid_length`)
 - [Physical problem](#section-physics) (`physics`)
 - [Time stepping and stopping](#section-numerics) (`numerics`)
-- [Values of a fresh start](#section-initial_conditions) (`initial_conditions`)
-- [Velocity of a fresh start](#section-initial_velocity_everywhere) (`initial_velocity_everywhere`)
+- [Values of a fresh start](#section-initial) (`initial`)
+- [Velocity of a fresh start](#section-initial.velocity) (`initial.velocity`)
 - [Temperature equation](#section-temperature) (`temperature`)
 - [Temperature at the walls](#section-temperature_boundary) (`temperature_boundary`)
 - [Electric potential at the walls](#section-electric_potential_boundary) (`electric_potential_boundary`)
@@ -215,6 +474,7 @@ with no text of its own is explained by its name and its Fortran line.
 - [GPU: z velocity](#section-gpu.velocity.z) (`gpu.velocity.z`)
 - [GPU: pressure](#section-gpu.pressure) (`gpu.pressure`)
 - [GPU: electric potential](#section-gpu.electric_potential) (`gpu.electric_potential`)
+- [Lyapunov exponents and the attractor dimension](#section-lyapunov_exponents) (`lyapunov_exponents`)
 
 <a id="section-program"></a>
 ### What the program does with this file (`program`)
@@ -224,12 +484,47 @@ with no text of its own is explained by its name and its Fortran line.
 - Type: one of "run", "check", "measure_speed", "find_largest_grid"
 - Default: `"run"`
 - Fortran: None.
-- Cost: "check" takes no time to speak of. "measure_speed" takes as long as a few steps and the setting up that every run does.
+- Cost: "check" takes no time to speak of. "measure_speed" takes as long as a few steps and the setting up that every run does. A file that gives the settings of lyapunov_exponents takes, for "run", lyapunov_exponents.warm_up_time_steps_before_measuring steps of the solver, and then lyapunov_exponents.number_of_exponents_to_find + 1 times lyapunov_exponents.number_of_intervals times lyapunov_exponents.time_steps_per_interval more, and prints nothing until they are done; "measure_speed" says how long that takes.
 - Choices:
-  - "run": Runs the simulation that the file describes.
-  - "check": Lists every setting's value and every mistake in the file at once, and says what the run will need (memory on each GPU and of the computer, disk space, time steps) beside what this computer has. Runs nothing.
-  - "measure_speed": Times a few steps on this computer and says how long the whole run will take. Needs the GPUs that the file names. Writes nothing.
+  - "run": Runs the simulation that the file describes. A file that gives the settings of lyapunov_exponents measures the Lyapunov exponents of that flow instead and writes no file.
+  - "check": Lists every setting's value and every mistake in the file at once, and says what the run, or the measurement of the Lyapunov exponents, will need (memory on each GPU and of the computer, disk space, time steps) beside what this computer has. Runs nothing.
+  - "measure_speed": Times a few steps on this computer and says how long the whole run, or the measurement of the Lyapunov exponents, will take. Needs the GPUs that the file names. Writes nothing.
   - "find_largest_grid": Says the largest grid that this computer's GPUs hold with this file's settings, in the proportions of grid_length.x, .y and .z and leaving a tenth of each GPU's memory free. Writes nothing.
+
+#### `program.number_of_runs`
+
+**How many runs to make, each drawing its random starting values with a seed of its own; with ranges in the physics section, this many at every point of them.**
+
+- Type: whole number, at least 1
+- Default: `1`
+- Fortran: None. The original makes one run.
+- Cost: The time of one run, once for every run and every point of the sweep, one after the other unless program.gpu_of_each_run_at_the_same_time lists GPUs. With "run", each run's folder takes the disk space of one run.
+
+With "run", the program makes this many runs at each point of the sweep over the constants of the physics (a file whose physics settings are all numbers has one point, and so this many runs in all), each in a folder of its own, output_<i>, with a copy of this file. They go one after the other, or at the same time on several GPUs (program.gpu_of_each_run_at_the_same_time). If the file gives the settings of lyapunov_exponents, "run" measures the Lyapunov exponents this many times at each point instead, prints the exponents and the dimension of each run, and then their mean and deviation over the runs of each point, the deviation dividing by the number of runs. The other values of program.what_to_do_with_this_file do not make the runs, but "check" and "measure_speed" count them in what they report.
+
+The runs differ in the values that the starting values of the initial section draw at random: run n at a point draws with the seed initial.random_seed + n - 1, so the first run draws with the seed itself, every point draws the same starts, and a file that makes one run does what it always did. The seed of the last run, initial.random_seed + program.number_of_runs - 1, must not exceed 2147483647. Conv.out of each run says which run it is and which seed it drew with, and giving that seed as initial.random_seed, with this setting left out, repeats that run alone.
+
+If no starting value is random, every run starts from the same state, and the program says so. initial.random_seed may then be left out, as it may when only one run is made; it is needed only when a starting value is random.
+
+Example, which makes ten runs from ten different random starts of the temperature deviation, with the seeds 100 to 109:
+
+    "program": { "number_of_runs": 10 },
+    "initial": { "temperature_deviation": "gaussian(0, 1e-05)", "random_seed": 100 }
+
+#### `program.gpu_of_each_run_at_the_same_time`
+
+**The GPU of each run that is made at the same time as the others; null makes the runs one after the other.**
+
+- Type: list of whole numbers, each at least 0, or null for "not set"
+- Default: `null (not set)`
+- Fortran: None.
+- Cost: Every run that goes at the same time holds a whole solver on its GPU, as a run on one GPU does, and for a measurement the states of the measurement (see lyapunov_exponents.number_of_exponents_to_find), so a GPU that is listed twice holds two. The runs take the time of the runs of the busiest GPU, which has as many as the runs divided between the GPUs, and which takes longer for each run if it is listed more than once.
+
+Null makes the runs one after the other, each with the fields where the gpu settings put them. A list such as [0, 1] makes two runs at the same time, one on each GPU that it names, each a complete solver with every field on its GPU, so that the gpu settings that place fields are not used. When a GPU has finished its run it takes the next run that has not begun, so the GPUs are all busy until the runs run out; the runs begin in the order of their numbers. Each run is the run that it would be one after the other, with the same constants and the same seed, so the results do not depend on how many GPUs there are.
+
+The terminal prints the report of a measurement of the Lyapunov exponents when its run ends, so the reports are not in the order of the runs, and each says which run it is; the table after the last run is in the order of the runs. With "run", the lines that the runs print while they go are mixed, and the Conv.out of each run holds its own; the folders output_<i> follow the numbers of the runs, so run 7 is in the folder numbered 7 more than the largest that was there before, whichever run began first, and the list that ends the output says which run is in which.
+
+A GPU may be listed twice, which makes two runs at the same time on it. That is for trying this setting on a computer with one GPU, and it is no quicker than one run at a time unless the grid is too small to keep the GPU busy. More GPUs than runs are listed for nothing: a GPU without a run does nothing. This setting and lyapunov_exponents.gpu_of_each_engine are two ways to use several GPUs for a measurement: the engines share one measurement between the GPUs, and this setting gives each GPU a measurement of its own, which is quicker when there are at least as many runs as GPUs, because the GPUs never wait for each other. Give one of them, not both.
 
 <a id="section-grid_length"></a>
 ### Grid (`grid_length`)
@@ -257,6 +552,12 @@ Each is the number of grid intervals along its axis. Nz = 1, the original's quas
 <a id="section-physics"></a>
 ### Physical problem (`physics`)
 
+Grashof, Prandtl and Hartmann each take one number, or a range of numbers to run at. A range is written "range(start, stop, step)", in quotes. It begins at the start, adds the step to get the next number, and goes on adding the step until the next number would reach the stop; the stop itself is never used. So "range(1, 10, 2)" is 1, 3, 5, 7 and 9 (the next, 11, is past 10), "range(0.5, 2, 0.5)" is 0.5, 1 and 1.5, and "range(5, 0, -2)" is 5, 3 and 1, because a negative step counts down. All three numbers are needed, so write "range(1, 10, 1)" to count by one. Because the stop is never used, to end at 400 give a stop a little above it: "range(100, 401, 100)" is 100, 200, 300 and 400.
+
+A constant that is a range is looped over: the program makes its runs at each of its values. When more than one is a range, it makes them at every combination of the values, as nested loops. The first constant listed here, grashof, is the outermost loop and changes the slowest; the last, hartmann, is the innermost and changes at every point. With all three given as ranges it is a triple loop, and the number of points is the product of the three counts. For example, grashof "range(1, 10, 2)" (5 values), prandtl "range(0.01, 0.04, 0.01)" (3 values: 0.01, 0.02 and 0.03) and hartmann "range(100, 400, 100)" (3 values: 100, 200 and 300) make 5 x 3 x 3 = 45 points. They come in this order: grashof 1 with prandtl 0.01 and hartmann 100, then 200, then 300; then grashof 1 with prandtl 0.02 and hartmann 100, 200, 300; then prandtl 0.03; then grashof 3 with the same nine; and so on to grashof 9. A constant that is one number has that number at every point. At each point the program makes program.number_of_runs runs from different random starts, so a file makes that many times 45 runs in all, and the report of a measurement of the Lyapunov exponents gives the mean and the deviation over the runs at each point.
+
+The cavity's shape, aspect_ratio and width_ratio, is always one number, because the mesh, the history probes and the files of grid lines depend on it. Every number of a range must be one that the setting allows, and a range that has no number, such as "range(5, 1, 2)", is refused.
+
 #### `physics.aspect_ratio`
 
 - Type: number, greater than 0
@@ -271,23 +572,35 @@ Each is the number of grid intervals along its axis. Nz = 1, the original's quas
 
 #### `physics.grashof`
 
-- Type: number, greater than 0
+**A number, or a range written "range(start, stop, step)" in quotes to run at many values.**
+
+- Type: number, or a range written "range(start, stop, step)" in quotes, every number greater than 0
 - Default: none, required
 - Fortran: Gr, Conv.dat
 
+This constant may be a range, written "range(start, stop, step)" in quotes, in place of a number: the program then makes the runs at every value of the range, and at every combination of its values with those of the other constants that are ranges. The section on the physical problem explains the notation, with the loops that several ranges make. For example, "grashof": "range(10000000, 30000000, 10000000)" runs at the values 10000000, 20000000, and not at the stop, 30000000.
+
 #### `physics.prandtl`
 
-- Type: number, at least 0
+**A number, or a range written "range(start, stop, step)" in quotes to run at many values.**
+
+- Type: number, or a range written "range(start, stop, step)" in quotes, every number at least 0
 - Default: none, required
 - Fortran: Prandtl, Conv.dat
 
 When it is exactly 0 the temperature solver's Helmholtz shift uses 1 in its place, as the original's EVD_laptmpr_3D.f90 does.
 
+This constant may be a range, written "range(start, stop, step)" in quotes, in place of a number: the program then makes the runs at every value of the range, and at every combination of its values with those of the other constants that are ranges. The section on the physical problem explains the notation, with the loops that several ranges make. For example, "prandtl": "range(0.01, 0.04, 0.01)" runs at the values 0.01, 0.02, 0.03, and not at the stop, 0.04.
+
 #### `physics.hartmann`
 
-- Type: number, at least 0
+**A number, or a range written "range(start, stop, step)" in quotes to run at many values.**
+
+- Type: number, or a range written "range(start, stop, step)" in quotes, every number at least 0
 - Default: none, required
 - Fortran: Hartmann, Conv.dat
+
+This constant may be a range, written "range(start, stop, step)" in quotes, in place of a number: the program then makes the runs at every value of the range, and at every combination of its values with those of the other constants that are ranges. The section on the physical problem explains the notation, with the loops that several ranges make. For example, "hartmann": "range(100, 400, 100)" runs at the values 100, 200, 300, and not at the stop, 400.
 
 #### `physics.divide_gravitational_scale_by_hartmann_number`
 
@@ -358,73 +671,117 @@ The mesh, the clock and the Fourier angles are computed in double precision what
 
 checkpoint.cfdc is written in the run's precision, and a run of either precision can resume from a checkpoint of the other: the numbers are converted when the file is read. A single precision checkpoint holds its clock in 32 bits too, so a run resumed from it starts its clock right to about 7 digits.
 
-<a id="section-initial_conditions"></a>
-### Values of a fresh start (`initial_conditions`)
+<a id="section-initial"></a>
+### Values of a fresh start (`initial`)
 
-These constants and those of initial_velocity_everywhere are used only by a run that starts fresh, and for a field only if read_initial_fields_from_this_file does not set it. A run that resumes takes every field from its restart file, so it ignores them and cannot also name a file here.
+Each of the five fields that a run starts from, the temperature deviation, the pressure and the three velocity components, is given as a number, which every cell takes; as the name of a text file in quotes, which gives every cell its own value; or as "uniform(low, high)" or "gaussian(mean, standard_deviation)" in quotes, which draws every cell's value at random. They are used only by a run that starts fresh. A run that resumes takes every field from its restart file, so it ignores them and cannot also name a file or draw values here. Both time levels that the second-order scheme keeps start from the same values, and the clock starts at 0. The form of a file is described under initial.temperature_deviation, and the files in `docs/cfdSolver/exampleStartingValues` are examples, explained line by line. Random starts and their seed are described under initial.random_seed.
 
-#### `initial_conditions.initial_temperature_deviation_everywhere`
+#### `initial.temperature_deviation`
 
-- Type: number
+**The temperature's deviation from the conduction profile: a number that every cell takes, the name of a text file that gives every cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which give every cell a value of its own, drawn at random with initial.random_seed.**
+
+- Type: number, the name of a text file in quotes, or "uniform(low, high)" or "gaussian(mean, standard_deviation)" in quotes
 - Default: `1e-06`
 - Fortran: `Tmpr = 1.D-06` in init_3D.f90
+- Cost: A number costs nothing. A file is read twice, to check it when the configuration is loaded and at the start of the run; a file that several settings name is read once for each. Random values are drawn once, at the start of the run, on one core of the host. Host memory for a file or random values: the field's values, in the run's precision, until they are copied to the GPU.
 
-#### `initial_conditions.initial_pressure_everywhere`
+The temperature is the deviation from the conduction profile 1 - x/aspect_ratio, with x the position of the cell centre, as the original's Tmpr is: to start from a temperature T, give T - (1 - x/aspect_ratio) at each cell.
 
-- Type: number
-- Default: `1e-06`
-- Fortran: `Prs = 1.D-06` in init_3D.f90
+A file for the temperature deviation holds that field's values and nothing else: one value for each cell inside the walls, separated by spaces, tabs, commas or line ends. The first value is the cell next to the origin, and x runs fastest, then y, then z, as the original's arrays do. A # begins a comment that runs to the end of the line, and a number may be written with a Fortran exponent, as in 1.0D-06. The files of the other fields have the same form.
 
-#### `initial_conditions.read_initial_fields_from_this_file`
+With Nx, Ny and Nz the grid_length.x, grid_length.y and grid_length.z of this run, the temperature deviation and the pressure have a value at the centre of each of (Nx+1) x (Ny+1) x (Nz+1) cells. A velocity component has one value fewer along its own axis, because it lives on the faces between the cells: the x velocity has Nx x (Ny+1) x (Nz+1) values, the y velocity (Nx+1) x Ny x (Nz+1), and the z velocity (Nx+1) x (Ny+1) x Nz. Number the grid lines along an axis from 0 at the wall where the axis begins, as the file of mesh.read_grid_line_positions_from_this_file does: then the k-th value along an axis, counting from 1, lies at the centre of the cell between grid lines k-1 and k, except for a velocity component along its own axis, whose k-th value lies on grid line k. The mesh tables that Conv.out holds (output.print_mesh_tables_to_conv_out) give the positions. The wall layers of the original's arrays are not in the file; the velocity on the faces at the walls is zero.
 
-**A text file that gives some or all of the fields cell by cell; null starts every field from the constants.**
+A file may also hold several fields, each in a section that begins with the field's name: temperature_deviation, x_velocity, y_velocity, z_velocity or pressure, in any case of letters. The original's variable names are accepted too (tmpr, vmx, vmy, vmz and prs), and so are velocity.x, velocity.y and velocity.z. A setting that names such a file takes its own field's section, so one file can serve several settings; a setting whose field has no section in it is an error. The sections come in any order, each at most once.
 
-- Type: text in quotes, or null for "not set"
-- Default: `null (not set)`
-- Fortran: None.
-- Cost: The file is read twice, to check it when the configuration is loaded and at the start of the run: about a second for the five fields of a 100 x 100 x 100 grid. Host memory: the fields that the file sets, in the run's precision, until they are copied to the GPUs.
+The program reads each file when it loads the configuration, so "check" (program.what_to_do_with_this_file) reports a word that is neither a number nor a field's name, a value that is not a finite number, a field that is given twice, and a field with too many or too few values, naming the number that the grid needs and the line the trouble is on. In single precision (numerics.floating_point_precision) the values are rounded to 32 bits as they are read, and a number too large for 32 bits is refused.
 
-Each field that the file sets replaces the constant of that field; a field that the file leaves out starts from its constant. The file cannot be combined with restart.resume_from_this_restart_file, which already holds every field, and the program refuses the combination.
-
-The file has a section for each field it sets: the field's name, then one value for each cell inside the walls, on the same line or the lines after it, separated by spaces, tabs, commas or line ends. The names are temperature_deviation, x_velocity, y_velocity, z_velocity and pressure, in any case of letters; the original's variable names are accepted too (tmpr, vmx, vmy, vmz and prs), and so are velocity.x, velocity.y and velocity.z. The sections come in any order, each at most once. A # begins a comment that runs to the end of the line, and a number may be written with a Fortran exponent, as in 1.0D-06.
-
-The values run with x fastest, then y, then z, as the original's arrays do. With Nx, Ny and Nz the grid_length.x, grid_length.y and grid_length.z of this run, the temperature deviation and the pressure have a value at the centre of each of (Nx+1) x (Ny+1) x (Nz+1) cells. A velocity component has one value fewer along its own axis, because it lives on the faces between the cells: the x velocity has Nx x (Ny+1) x (Nz+1) values, the y velocity (Nx+1) x Ny x (Nz+1), and the z velocity (Nx+1) x (Ny+1) x Nz. Number the grid lines along an axis from 0 at the wall where the axis begins, as the file of mesh.read_grid_line_positions_from_this_file does: then the k-th value along an axis, counting from 1, lies at the centre of the cell between grid lines k-1 and k, except for a velocity component along its own axis, whose k-th value lies on grid line k. The mesh tables that Conv.out holds (output.print_mesh_tables_to_conv_out) give the positions. The wall layers of the original's arrays are not in the file; the velocity on the faces at the walls is zero.
-
-The temperature is the deviation from the conduction profile 1 - x/aspect_ratio, with x the position of the cell centre, as the original's Tmpr is: to start from a temperature T, give T - (1 - x/aspect_ratio) at each cell. The pressure enters the first step through its gradient, so give a pressure that goes with the velocity you give, or leave it out. Both time levels that the second-order scheme keeps start from the file's values. The velocity need not be free of divergence: the pressure correction of every step makes it so, as with the original's constants.
-
-The program reads the file when it loads the configuration, so "check" (program.what_to_do_with_this_file) reports a word that is neither a number nor a field's name, a value that is not a finite number, a field that is given twice, and a field with too many or too few values, naming the number that the grid needs and the line the trouble is on. In single precision (numerics.floating_point_precision) the values are rounded to 32 bits as they are read, and a number too large for 32 bits is refused.
-
-Example, on a grid of 2 x 1 x 1 intervals, which is smaller than the program accepts and used only to keep the example short. The temperature deviation has 3 x 2 x 2 = 12 values and the x velocity has 2 x 2 x 2 = 8:
+Example of a file, on a grid of 2 x 1 x 1 intervals, which is smaller than the program accepts and used only to keep the example short. The file for the temperature deviation has 3 x 2 x 2 = 12 values:
 
     # the temperature deviation, with x running fastest
-    temperature_deviation
-      0.001 0.002 0.003   # y = 1, z = 1
-      0.004 0.005 0.006   # y = 2, z = 1
-      0.007 0.008 0.009   # y = 1, z = 2
-      0.010 0.011 0.012   # y = 2, z = 2
-    x_velocity
-      0 0 0 0 0 0 0 0
+    0.001 0.002 0.003   # y = 1, z = 1
+    0.004 0.005 0.006   # y = 2, z = 1
+    0.007 0.008 0.009   # y = 1, z = 2
+    0.010 0.011 0.012   # y = 2, z = 2
 
-<a id="section-initial_velocity_everywhere"></a>
-### Velocity of a fresh start (`initial_velocity_everywhere`)
+The file is named in the configuration, in place of a number:
 
-#### `initial_velocity_everywhere.x`
+    "initial": {
+        "temperature_deviation": "start_temperature.txt",
+        "pressure": 1e-06,
+        "velocity": { "x": 1e-05, "y": 1e-06, "z": 1e-06 }
+    }
 
-- Type: number
+More examples, each explained line by line, are in `docs/cfdSolver/exampleStartingValues`.
+
+#### `initial.pressure`
+
+**The pressure: a number that every cell takes, the name of a text file that gives every cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which give every cell a value of its own, drawn at random with initial.random_seed.**
+
+- Type: number, the name of a text file in quotes, or "uniform(low, high)" or "gaussian(mean, standard_deviation)" in quotes
+- Default: `1e-06`
+- Fortran: `Prs = 1.D-06` in init_3D.f90
+- Cost: A number costs nothing. A file is read twice, to check it when the configuration is loaded and at the start of the run; a file that several settings name is read once for each. Random values are drawn once, at the start of the run, on one core of the host. Host memory for a file or random values: the field's values, in the run's precision, until they are copied to the GPU.
+
+The pressure enters the first step through its gradient, so give a pressure that goes with the velocity you give, or a number. A file gives (Nx+1) x (Ny+1) x (Nz+1) values, one for the centre of each cell. The form of a file is described under initial.temperature_deviation.
+
+#### `initial.random_seed`
+
+**The seed of the starting values that are drawn at random; needed only when one of them is.**
+
+- Type: whole number, at least 0, or null for "not set"
+- Default: `null (not set)`
+- Fortran: None.
+
+A starting value written "uniform(low, high)" or "gaussian(mean, standard_deviation)" gives every cell a value of its own, drawn at random and independently of the other cells. A uniform value is as likely to be anywhere from low to high as anywhere else, and low may equal high. A gaussian value follows the bell curve around the mean, about two thirds of the values lying within one standard_deviation of it, and standard_deviation may be 0. The numbers may be written as they are in a file of values, such as 1.0D-06, and neither spaces nor the case of the letters matter. A file whose name begins with uniform( or gaussian( cannot be named by a starting value.
+
+The values are drawn so that a run can be repeated, which is why this setting has no default: it must be a whole number whenever a starting value is random, and is ignored when none is. The same seed, grid and settings give the same values in every run of the same build of the program, however the fields are placed on the GPUs, and another seed gives other values, which is how to start one flow from several different starts: program.number_of_runs does it in one go, run n drawing with this seed plus n - 1. Each field draws from a stream of its own, so two fields given the same distribution do not get the same values. The values are drawn on the host before any of them goes to a GPU, in the precision of the run, and a different compiler or math library can change their last digits.
+
+Example, which starts the temperature deviation from a bell curve around 0 and the pressure from values anywhere between -1e-06 and 1e-06, each cell with its own value, and every cell of each velocity component from the number given for it:
+
+    "initial": {
+        "temperature_deviation": "gaussian(0, 1e-05)",
+        "pressure": "uniform(-1e-06, 1e-06)",
+        "velocity": { "x": 1e-05, "y": 1e-06, "z": 1e-06 },
+        "random_seed": 12345
+    }
+
+A run that resumes from a restart file takes every field from it, so it cannot have a random start either.
+
+<a id="section-initial.velocity"></a>
+### Velocity of a fresh start (`initial.velocity`)
+
+#### `initial.velocity.x`
+
+**The x velocity: a number that every cell takes, the name of a text file that gives every cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which give every cell a value of its own, drawn at random with initial.random_seed.**
+
+- Type: number, the name of a text file in quotes, or "uniform(low, high)" or "gaussian(mean, standard_deviation)" in quotes
 - Default: `1e-05`
 - Fortran: `VMx = 10.D-06` in init_3D.f90
+- Cost: A number costs nothing. A file is read twice, to check it when the configuration is loaded and at the start of the run; a file that several settings name is read once for each. Random values are drawn once, at the start of the run, on one core of the host. Host memory for a file or random values: the field's values, in the run's precision, until they are copied to the GPU.
 
-#### `initial_velocity_everywhere.y`
+A file gives Nx x (Ny+1) x (Nz+1) values, which sit along x on the faces between the cells, and along y and z at the centres of the cells. The velocity need not be free of divergence: the pressure correction of every step makes it so, as with the original's constants. The form of a file is described under initial.temperature_deviation.
 
-- Type: number
+#### `initial.velocity.y`
+
+**The y velocity: a number that every cell takes, the name of a text file that gives every cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which give every cell a value of its own, drawn at random with initial.random_seed.**
+
+- Type: number, the name of a text file in quotes, or "uniform(low, high)" or "gaussian(mean, standard_deviation)" in quotes
 - Default: `1e-06`
 - Fortran: `VMy = 1.D-06` in init_3D.f90
+- Cost: A number costs nothing. A file is read twice, to check it when the configuration is loaded and at the start of the run; a file that several settings name is read once for each. Random values are drawn once, at the start of the run, on one core of the host. Host memory for a file or random values: the field's values, in the run's precision, until they are copied to the GPU.
 
-#### `initial_velocity_everywhere.z`
+A file gives (Nx+1) x Ny x (Nz+1) values, which sit along y on the faces between the cells, and along x and z at the centres of the cells. The velocity need not be free of divergence: the pressure correction of every step makes it so, as with the original's constants. The form of a file is described under initial.temperature_deviation.
 
-- Type: number
+#### `initial.velocity.z`
+
+**The z velocity: a number that every cell takes, the name of a text file that gives every cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which give every cell a value of its own, drawn at random with initial.random_seed.**
+
+- Type: number, the name of a text file in quotes, or "uniform(low, high)" or "gaussian(mean, standard_deviation)" in quotes
 - Default: `1e-06`
 - Fortran: `VMz = 1.D-06` in init_3D.f90
+- Cost: A number costs nothing. A file is read twice, to check it when the configuration is loaded and at the start of the run; a file that several settings name is read once for each. Random values are drawn once, at the start of the run, on one core of the host. Host memory for a file or random values: the field's values, in the run's precision, until they are copied to the GPU.
+
+A file gives (Nx+1) x (Ny+1) x Nz values, which sit along z on the faces between the cells, and along x and y at the centres of the cells. The velocity need not be free of divergence: the pressure correction of every step makes it so, as with the original's constants. The form of a file is described under initial.temperature_deviation.
 
 <a id="section-temperature"></a>
 ### Temperature equation (`temperature`)
@@ -1081,3 +1438,72 @@ Faster than the eigendecomposition, and the same to rounding error. The original
 - Fortran: The `EVDmethod (Potential ...` call in Get_Potential of EM_forcing.f90, with the `EVD_Thomas (Potential ...` call beside it commented out
 
 Faster than the eigendecomposition, and the same to rounding error. The original's Thomas routine solves along x; here it solves along y. The two ways choose different constants, so the electric potential written with the other setting differs by a uniform offset.
+
+<a id="section-lyapunov_exponents"></a>
+### Lyapunov exponents and the attractor dimension (`lyapunov_exponents`)
+
+A file that gives number_of_exponents_to_find, number_of_intervals, time_steps_per_interval, perturbation_length and warm_up_time_steps_before_measuring, and not null, measures the Lyapunov exponents of the flow that the rest of the file describes: "run" makes the measurement in place of a run and writes no file, and "check" and "measure_speed" say what the measurement needs and how long it takes. A file that leaves those five null, as they are, does not measure anything, and one that gives some and not all of them is refused. gpu_of_each_engine says where to measure and may stay null. A solver of the measurement needs every field on one GPU: the gpu settings put them there, or gpu_of_each_engine puts a complete solver on each of several GPUs. The program steps the flow, from its restart file if restart.resume_from_this_restart_file names one, together with one perturbed copy of it for each exponent. After every interval the perturbations are made orthonormal again, and an exponent is the average growth rate of its perturbation, per unit of simulated time. The Kaplan-Yorke dimension is found from the exponents in decreasing order; if their sum is not negative it is only a lower bound, printed with >=, and more exponents are needed. A measurement takes (number_of_exponents_to_find + 1) * number_of_intervals * time_steps_per_interval steps of the solver, and the warm-up steps, and prints nothing until it is done. Each setting is null until the file gives it, because how long a measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows.
+
+#### `lyapunov_exponents.number_of_exponents_to_find`
+
+**How many of the largest exponents to find.**
+
+- Type: whole number, at least 1, or null for "not set"
+- Default: `null (not set)`
+- Fortran: None.
+- Cost: A state is the nine arrays of a checkpoint (the current level of the temperature and the three velocities, the pressure, and the old level of the four): about 31 million numbers on a 150 x 150 x 150 grid, 247 MB in double precision. A measurement keeps two states, and two more for each exponent, on the GPU beside the solver's own memory: 1.5 GB for two exponents on that grid.
+
+Each exponent needs a perturbed copy of the flow beside the flow itself. The Kaplan-Yorke dimension is found only if the exponents add up to a negative number; with too few of them the report gives a lower bound, and says to ask for more.
+
+#### `lyapunov_exponents.number_of_intervals`
+
+**The intervals the run is cut into; each ends by making the perturbations orthonormal again.**
+
+- Type: whole number, at least 1, or null for "not set"
+- Default: `null (not set)`
+- Fortran: None.
+
+An exponent is the average, over the intervals, of the growth rate of its perturbation. Use many intervals: the exponents of a run of a few, such as a first check that the program runs, are not to be read. The first interval carries a one-time transient, because the part of the random perturbation that is not divergence free is projected away by the first step. Exponents that come out of decreasing order have not settled, and the report says so.
+
+#### `lyapunov_exponents.time_steps_per_interval`
+
+**Time steps of numerics.time_step_size in one interval.**
+
+- Type: whole number, at least 1, or null for "not set"
+- Default: `null (not set)`
+- Fortran: None.
+
+The time that the exponents are averaged over is number_of_intervals * time_steps_per_interval * numerics.time_step_size, and the exponents are per unit of simulated time. The perturbations are made orthonormal again at the end of each interval, so an interval should be short enough that they are still small when it ends.
+
+#### `lyapunov_exponents.perturbation_length`
+
+**The length of each perturbation in the Euclidean norm over every number of the state.**
+
+- Type: number, greater than 0, or null for "not set"
+- Default: `null (not set)`
+- Fortran: None.
+
+About 1e-6 in double precision. A perturbation much smaller is lost in the rounding of the state, and one much larger is no longer small beside the variation of the flow, so that what grows is not what the linearised flow grows. Single precision (numerics.floating_point_precision) is too coarse for it.
+
+#### `lyapunov_exponents.warm_up_time_steps_before_measuring`
+
+**Steps that the unperturbed flow takes first, which are not measured.**
+
+- Type: whole number, at least 0, or null for "not set"
+- Default: `null (not set)`
+- Fortran: None.
+
+The exponents are those of the part of the flow that the measurement reaches, so a flow that does not start on its attractor needs a long warm-up, or a restart file from the end of an earlier run (restart.resume_from_this_restart_file). 0 is allowed, for a flow that starts where the exponents are wanted.
+
+#### `lyapunov_exponents.gpu_of_each_engine`
+
+**The GPU of each engine, where an engine is a complete solver; the engines take the paths of the measurement between them.**
+
+- Type: list of whole numbers, each at least 0, or null for "not set"
+- Default: `null (not set)`
+- Fortran: None.
+- Cost: Every engine holds a whole solver, as a run on one GPU does, so a grid that one GPU cannot hold cannot be measured this way. The first GPU of the list also holds the states of the measurement (see number_of_exponents_to_find), and each other engine one state to step a path in.
+
+Null measures with one solver, on the GPU that the gpu settings name. A list such as [0, 1] puts a complete solver on each GPU it names, with every field on that GPU, and then the gpu settings that place fields are not used. A measurement follows number_of_exponents_to_find + 1 paths: the flow, and a perturbed copy of it for each exponent. The engines take them in turn, so that none has more than one path more than another, and step them at the same time, each on a thread of its own. At the end of every interval the paths are gathered on the first GPU of the list, made orthonormal again, and sent back; that takes little beside the steps of an interval. The warm-up is one path, and the first engine takes it alone.
+
+The measurement is quickest when number_of_exponents_to_find + 1 is a multiple of the number of engines: with two engines, an odd number of exponents. A GPU may be listed twice, which puts two solvers on it; that is slower than one, and is for trying the engines on a computer with one GPU. A list with more engines than paths is refused, because an engine without a path does nothing and holds a solver's memory.

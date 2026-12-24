@@ -1,7 +1,7 @@
 /**
  * @file FileActions.h
  * @ingroup cfd_solver
- * @brief What the program does with the configuration file it is given: runs the simulation, checks the file, times a few steps, or says the largest grid that fits.
+ * @brief What the program does with the configuration file it is given: runs the simulation, checks the file, times a few steps, or says the largest grid that fits; and for a file that gives the settings of lyapunov_exponents, measures the Lyapunov exponents in place of running.
  */
 
 #ifndef CFDSOLVER_FILEACTIONS_H
@@ -9,7 +9,11 @@
 
 #include <string>
 
-#include "SpeedMeasurement.h"
+#include "resources/SpeedMeasurement.h"
+
+namespace config_schema {
+struct LoadedConfig;
+}
 
 /**
  * @ingroup cfd_solver
@@ -20,15 +24,17 @@ resource_estimate::SpeedPlan speedTrialPlan();
 
 /**
  * @ingroup cfd_solver
- * @brief Reads a configuration file and does what its program.what_to_do_with_this_file says. "run" runs the simulation, in a new folder of its own, output_<i>, which holds a copy of the
- * file; "check" prints every setting and what the run will need, and runs nothing; "measure_speed" takes a few steps, times them and says how long the run will take, and creates no folder and
- * writes no file; "find_largest_grid" says the largest grid that the GPUs hold, and runs and writes nothing. A file that does not give the setting runs.
+ * @brief Reads a configuration file and does what its program.what_to_do_with_this_file says: "run", which is the default, "check", "measure_speed" or "find_largest_grid".
  *
- * A run that fails before it has written anything leaves no folder, so the numbers are not used up by runs that never began. Errors go to stderr, a configuration error as
- * "Config error: ..." and a failure of the run or the rehearsal as "Simulation error: ...".
+ * "run" makes the simulation in a new folder, output_<i>, that holds a copy of the file. A file that gives the settings of lyapunov_exponents has "run" measure the
+ * Lyapunov exponents and the Kaplan-Yorke dimension in place of a run, and write no file. The other three say what a run or a measurement needs, how long it takes,
+ * or what grid it holds, and write nothing. A file that asks for several runs, with program.number_of_runs or a range(start, stop, step), makes them one after the other,
+ * or at the same time on the GPUs that program.gpu_of_each_run_at_the_same_time lists, each in a folder numbered after the largest number already in the folder that the
+ * program is run from. Errors go to stderr as "Config error: ..." or, for a run, a rehearsal or a measurement that fails, as "Simulation error: ...", which names the run when
+ * there are several, and the runs after it do not start.
  * @param path The configuration file.
  * @param whereTheRunFolderGoes The folder that a run's folder is made in, and whose disk a check measures; the program is given the folder it is started from.
- * @return 0 on success, 1 if the file cannot be read or has a mistake, 2 if the run or the rehearsal fails. The return value is what main returns.
+ * @return 0 on success, 1 if the file cannot be read or has a mistake, 2 if the run, the rehearsal or the measurement fails. The return value is what main returns.
  */
 int carryOutWhatTheFileSays(const std::string& path, const std::string& whereTheRunFolderGoes);
 

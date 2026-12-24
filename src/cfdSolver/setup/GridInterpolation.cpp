@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "GhostLayers.h"
+#include "../config/PlainText.h"
 
 namespace grid_interpolation {
 
@@ -32,6 +33,20 @@ struct AxisPlan {
     std::vector<double> towardsLow; ///< For each new cell, the distance from the old cell's upper bound to the new position: the original's xx1 - xx.
     std::vector<double> fromLow;    ///< The distance from the old cell's lower bound to the new position: xx - xx0.
     std::vector<double> width;      ///< The old cell's width: xx1 - xx0.
+
+    /**
+     * @brief Adds the plan of one new cell.
+     * @param oldLow Offset within the old array of the lower corner of the old cell that holds the new cell.
+     * @param lowerBound Position of the lower end of that old cell.
+     * @param upperBound Position of its upper end.
+     * @param position The position of the new cell.
+     */
+    void add(size_t oldLow, double lowerBound, double upperBound, double position) {
+        low.push_back(oldLow);
+        towardsLow.push_back(upperBound - position);
+        fromLow.push_back(position - lowerBound);
+        width.push_back(upperBound - lowerBound);
+    }
 };
 
 /**
@@ -74,11 +89,7 @@ AxisPlan planAxis(const std::vector<double>& oldPositions, const std::vector<dou
     for (int n = firstNew; n <= lastNew; ++n) {
         const double x = newPositions[(size_t)n];
         const int low = n >= fixedFrom ? fixedLow : findOldCell(oldPositions, x, searchFrom, lastLow);
-        const double x0 = oldPositions[(size_t)low], x1 = oldPositions[(size_t)low + 1];
-        plan.low.push_back((size_t)(low - arrayStart));
-        plan.towardsLow.push_back(x1 - x);
-        plan.fromLow.push_back(x - x0);
-        plan.width.push_back(x1 - x0);
+        plan.add((size_t)(low - arrayStart), oldPositions[(size_t)low], oldPositions[(size_t)low + 1], x);
     }
     return plan;
 }
@@ -90,6 +101,60 @@ AxisPlan planFor(Quantity quantity, size_t axis, int intervalsOld, int intervals
     if (isStaggeredAlong(quantity, axis))
         return planAxis(oldMesh.nodes()[axis], newMesh.nodes()[axis], 0, 0, intervalsOld, 1, intervalsNew, intervalsNew + 1, intervalsOld);
     return planAxis(oldMesh.centres()[axis], newMesh.centres()[axis], 0, 0, intervalsOld + 1, 1, intervalsNew + 1, intervalsNew + 2, intervalsOld + 1);
+}
+
+/// @brief The plans of the three axes of a field.
+struct Plans {
+    AxisPlan x; ///< The plan along x.
+    AxisPlan y; ///< The plan along y.
+    AxisPlan z; ///< The plan along z.
+};
+
+/// @return The plans of the three axes of `quantity`, from the old grid and mesh to the new.
+Plans plansOf(Quantity quantity, const StaggeredGrid& oldGrid, const Mesh<double>& oldMesh, const StaggeredGrid& newGrid, const Mesh<double>& newMesh) {
+    return {planFor(quantity, 0, oldGrid.intervals.x, newGrid.intervals.x, oldMesh, newMesh),
+            planFor(quantity, 1, oldGrid.intervals.y, newGrid.intervals.y, oldMesh, newMesh),
+            planFor(quantity, 2, oldGrid.intervals.z, newGrid.intervals.z, oldMesh, newMesh)};
+}
+
+/// @brief The values of an old field at the eight corners of one old cell; the digits of the name are the corner's offset along x, y and z.
+struct Corners {
+    double f000, f100, f010, f110, f001, f101, f011, f111;
+};
+
+/// @return The eight values of `from` around the old cell whose lower corner has the offset `corner`.
+Corners cornersOf(const HostField<double>& from, size_t corner) {
+    const size_t row = (size_t)from.extents.x;
+    const size_t plane = row * (size_t)from.extents.y;
+    const std::vector<double>& v = from.cells;
+    return {v[corner], v[corner + 1], v[corner + row], v[corner + row + 1], v[corner + plane], v[corner + plane + 1], v[corner + plane + row], v[corner + plane + row + 1]};
+}
+
+/// @return The eight corner values, each times its three distances, added in the order of the original's Mesh_Intrp.f90, for the new cell at (i, j, k).
+double weightedSum(const Corners& f, const Plans& p, size_t i, size_t j, size_t k) {
+    return f.f000 * p.x.towardsLow[i] * p.y.towardsLow[j] * p.z.towardsLow[k] + f.f010 * p.x.towardsLow[i] * p.y.fromLow[j] * p.z.towardsLow[k] +
+           f.f100 * p.x.fromLow[i] * p.y.towardsLow[j] * p.z.towardsLow[k] + f.f110 * p.x.fromLow[i] * p.y.fromLow[j] * p.z.towardsLow[k] +
+           f.f001 * p.x.towardsLow[i] * p.y.towardsLow[j] * p.z.fromLow[k] + f.f011 * p.x.towardsLow[i] * p.y.fromLow[j] * p.z.fromLow[k] +
+           f.f101 * p.x.fromLow[i] * p.y.towardsLow[j] * p.z.fromLow[k] + f.f111 * p.x.fromLow[i] * p.y.fromLow[j] * p.z.fromLow[k];
+}
+
+/// @return The value of the new cell at (i, j, k): the weighted sum of the eight old values around it, over the volume of the old cell that holds it.
+double blendedAt(const HostField<double>& from, const Plans& plans, size_t i, size_t j, size_t k) {
+    const size_t row = (size_t)from.extents.x;
+    const size_t corner = plans.x.low[i] + row * plans.y.low[j] + row * (size_t)from.extents.y * plans.z.low[k];
+    return weightedSum(cornersOf(from, corner), plans, i, j, k) / (plans.x.width[i] * plans.y.width[j] * plans.z.width[k]);
+}
+
+/// @return `blended`, or 0 for a pressure that is below 1e-10 in magnitude, which the original does not carry over as round-off.
+double withoutPressureRoundOff(Quantity quantity, double blended) { return (quantity == Quantity::Pressure && std::fabs(blended) < 1e-10) ? 0.0 : blended; }
+
+/// @brief Requires `from` to have the extents that the old grid gives `quantity`.
+/// @throws std::invalid_argument if it does not.
+void requireExtentsOfTheOldGrid(Quantity quantity, const HostField<double>& from, const StaggeredGrid& oldGrid) {
+    const XYZ<int> expected = storedExtents(quantity, oldGrid);
+    if (!sameExtents(from.extents, expected))
+        throw std::invalid_argument("grid_interpolation: the field to interpolate has extents " + plain_text::gridName(from.extents) +
+                                    ", but the old grid gives it " + plain_text::gridName(expected));
 }
 
 } // namespace
@@ -118,44 +183,13 @@ XYZ<int> interiorExtents(Quantity quantity, const StaggeredGrid& grid) {
 
 HostField<double> interpolate(Quantity quantity, const HostField<double>& from, const StaggeredGrid& oldGrid, const Mesh<double>& oldMesh,
                               const StaggeredGrid& newGrid, const Mesh<double>& newMesh) {
-    const XYZ<int> expected = storedExtents(quantity, oldGrid);
-    if (from.extents.x != expected.x || from.extents.y != expected.y || from.extents.z != expected.z)
-        throw std::invalid_argument("grid_interpolation: the field to interpolate has extents " + std::to_string(from.extents.x) + "x" +
-                                    std::to_string(from.extents.y) + "x" + std::to_string(from.extents.z) + ", but the old grid gives it " +
-                                    std::to_string(expected.x) + "x" + std::to_string(expected.y) + "x" + std::to_string(expected.z));
-    const AxisPlan x = planFor(quantity, 0, oldGrid.intervals.x, newGrid.intervals.x, oldMesh, newMesh);
-    const AxisPlan y = planFor(quantity, 1, oldGrid.intervals.y, newGrid.intervals.y, oldMesh, newMesh);
-    const AxisPlan z = planFor(quantity, 2, oldGrid.intervals.z, newGrid.intervals.z, oldMesh, newMesh);
-
+    requireExtentsOfTheOldGrid(quantity, from, oldGrid);
+    const Plans plans = plansOf(quantity, oldGrid, oldMesh, newGrid, newMesh);
     HostField<double> result = HostField<double>::zeros(interiorExtents(quantity, newGrid));
-    const size_t rowStride = (size_t)from.extents.x;
-    const size_t planeStride = rowStride * (size_t)from.extents.y;
     size_t at = 0;
-    for (size_t k = 0; k < z.low.size(); ++k) {
-        for (size_t j = 0; j < y.low.size(); ++j) {
-            for (size_t i = 0; i < x.low.size(); ++i) {
-                const size_t corner = x.low[i] + rowStride * y.low[j] + planeStride * z.low[k];
-                const double f000 = from.cells[corner];
-                const double f100 = from.cells[corner + 1];
-                const double f010 = from.cells[corner + rowStride];
-                const double f110 = from.cells[corner + rowStride + 1];
-                const double f001 = from.cells[corner + planeStride];
-                const double f101 = from.cells[corner + planeStride + 1];
-                const double f011 = from.cells[corner + planeStride + rowStride];
-                const double f111 = from.cells[corner + planeStride + rowStride + 1];
-                const double blended = (f000 * x.towardsLow[i] * y.towardsLow[j] * z.towardsLow[k] +
-                                        f010 * x.towardsLow[i] * y.fromLow[j] * z.towardsLow[k] +
-                                        f100 * x.fromLow[i] * y.towardsLow[j] * z.towardsLow[k] +
-                                        f110 * x.fromLow[i] * y.fromLow[j] * z.towardsLow[k] +
-                                        f001 * x.towardsLow[i] * y.towardsLow[j] * z.fromLow[k] +
-                                        f011 * x.towardsLow[i] * y.fromLow[j] * z.fromLow[k] +
-                                        f101 * x.fromLow[i] * y.towardsLow[j] * z.fromLow[k] +
-                                        f111 * x.fromLow[i] * y.fromLow[j] * z.fromLow[k]) /
-                                       (x.width[i] * y.width[j] * z.width[k]);
-                result.cells[at++] = (quantity == Quantity::Pressure && std::fabs(blended) < 1e-10) ? 0.0 : blended;
-            }
-        }
-    }
+    for (size_t k = 0; k < plans.z.low.size(); ++k)
+        for (size_t j = 0; j < plans.y.low.size(); ++j)
+            for (size_t i = 0; i < plans.x.low.size(); ++i) result.cells[at++] = withoutPressureRoundOff(quantity, blendedAt(from, plans, i, j, k));
     return result;
 }
 

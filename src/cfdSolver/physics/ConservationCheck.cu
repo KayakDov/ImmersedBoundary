@@ -26,12 +26,6 @@ enum Slot : size_t {
 /// @brief The location search stores `kLocationBase - index`, so that an index that is not found (nothing stored) reads as 0, below every index.
 constexpr int kLocationBase = 1 << 23;
 
-/// @brief Dynamic shared memory a block reduction of `Real` values needs.
-template<typename Real>
-size_t sharedBytes(const KernelPrep& threads) {
-    return (size_t)threads.threadsPerBlock.x * threads.threadsPerBlock.y * threads.threadsPerBlock.z * sizeof(Real);
-}
-
 using Operators = FiniteDifferenceOperators;
 
 /**
@@ -92,16 +86,14 @@ __global__ void locateKernel(int stage, XYZ<FieldView<Real>> solved, XYZ<FieldVi
 template<typename Real>
 __global__ void pressureWorkKernel(XYZ<FieldView<Real>> velocity, FieldView<Real> pressure, Spacing<Real> spacing, Real* results) {
     const XYZ<int> cell = threadGridIndex();
-    Real x = Real(0), y = Real(0), z = Real(0);
+    XYZ<Real> work = XYZ<Real>::fill(Real(0));
     if (velocity.x.contains(cell))
-        x = velocity.x.at(cell) * Operators::pressureGradientX(cell, pressure, spacing) * spacing.centreGap.x[cell.x] * spacing.cellWidth.y[cell.y - 1] * spacing.cellWidth.z[cell.z - 1];
+        work.x = velocity.x.at(cell) * Operators::pressureGradientX(cell, pressure, spacing) * spacing.centreGap.x[cell.x] * spacing.cellWidth.y[cell.y - 1] * spacing.cellWidth.z[cell.z - 1];
     if (velocity.y.contains(cell))
-        y = velocity.y.at(cell) * Operators::pressureGradientY(cell, pressure, spacing) * spacing.cellWidth.x[cell.x - 1] * spacing.centreGap.y[cell.y] * spacing.cellWidth.z[cell.z - 1];
+        work.y = velocity.y.at(cell) * Operators::pressureGradientY(cell, pressure, spacing) * spacing.cellWidth.x[cell.x - 1] * spacing.centreGap.y[cell.y] * spacing.cellWidth.z[cell.z - 1];
     if (velocity.z.contains(cell))
-        z = velocity.z.at(cell) * Operators::pressureGradientZ(cell, pressure, spacing) * spacing.cellWidth.x[cell.x - 1] * spacing.cellWidth.y[cell.y - 1] * spacing.centreGap.z[cell.z];
-    blockSumInto(x, results + PressureX);
-    blockSumInto(y, results + PressureY);
-    blockSumInto(z, results + PressureZ);
+        work.z = velocity.z.at(cell) * Operators::pressureGradientZ(cell, pressure, spacing) * spacing.cellWidth.x[cell.x - 1] * spacing.cellWidth.y[cell.y - 1] * spacing.centreGap.z[cell.z];
+    for (int axis = 0; axis < 3; ++axis) blockSumInto(work[axis], results + PressureX + axis);
 }
 
 /// @brief Adds the advection of the total temperature times the total temperature times the cell volume.
@@ -121,7 +113,7 @@ __global__ void temperatureWorkKernel(FieldView<Real> temperature, const Real* c
 template<typename Real>
 __global__ void momentumWorkKernel(XYZ<FieldView<Real>> velocity, Spacing<Real> spacing, Real* results) {
     const XYZ<int> cell = threadGridIndex();
-    XYZ<Real> sum(Real(0), Real(0), Real(0)), peak(Real(0), Real(0), Real(0));
+    XYZ<Real> sum = XYZ<Real>::fill(Real(0)), peak = XYZ<Real>::fill(Real(0));
     if (velocity.x.contains(cell)) {
         const Real expression = Operators::velocityXAdvection(cell, velocity, spacing) * velocity.x.at(cell);
         sum.x = expression * spacing.centreGap.x[cell.x] * spacing.cellWidth.y[cell.y - 1] * spacing.cellWidth.z[cell.z - 1];
@@ -185,63 +177,126 @@ ConservationCheck<Real>::ConservationCheck(const SimulationConfig& config, const
 }
 
 template<typename Real>
-ConservationReport<Real> ConservationCheck<Real>::measure() {
-    Handle& hand = fields_.temperature.handle();
-    const DeviceMesh<Real>& mesh = meshes_.on(hand);
-    const Spacing<Real> spacing = mesh.spacing();
-    fields_.remote.release();
-    const XYZ<FieldView<Real>> started = fields_.currentVelocityOn(hand);
-    const XYZ<FieldView<Real>> solved = fields_.solvedVelocityOn(hand);
-    const FieldView<Real> pressure = fields_.pressureOn(hand);
-    const FieldView<Real> temperature = fields_.temperature.currentView();
-    const XYZ<int> cells = temperature.extents();
-    const KernelPrep threads = threadPerCell(cells);
-    const size_t shared = sharedBytes<Real>(threads);
-    Real* results = results_.data();
-
-    results_.fill(Real(0), hand);
-    divergenceKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, shared, hand>>>(solved, started, spacing, cells, results);
-    for (int stage = 0; stage < 3; ++stage)
-        locateKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, shared, hand>>>(stage, solved, started, spacing, cells, results);
-    pressureWorkKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, shared, hand>>>(started, pressure, spacing, results);
-    temperatureWorkKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, shared, hand>>>(temperature, mesh.conductionProfile(), started, spacing,
-                                                                                               temperatureBoundaries_, results);
-    momentumWorkKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, shared, hand>>>(started, spacing, results);
-    kineticGradientKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, shared, hand>>>(started, spacing, results);
-    results_.get(host_.data(), 1, hand);
-    hand.synch();
-
-    const bool located = host_[LargestScaledSquare] > Real(0) && host_[FoundI] > Real(0) && host_[FoundJ] > Real(0) && host_[FoundK] > Real(0);
-    const XYZ<int> where = located ? XYZ<int>(kLocationBase - (int)host_[FoundI], kLocationBase - (int)host_[FoundJ], kLocationBase - (int)host_[FoundK])
-                                   : XYZ<int>(0, 0, 0);
-    const XYZ<Real> pressureParts(host_[PressureX], host_[PressureY], host_[PressureZ]);
-    const XYZ<Real> momentumParts(host_[MomentumX], host_[MomentumY], host_[MomentumZ]);
-    return ConservationReport<Real>{host_[LargestDivergence], std::sqrt(host_[LargestScaledSquare]), where,
-                                    pressureParts.x + pressureParts.y + pressureParts.z, pressureParts,
-                                    host_[TemperatureWork],
-                                    momentumParts.x + momentumParts.y + momentumParts.z, momentumParts,
-                                    XYZ<Real>(host_[PeakX], host_[PeakY], host_[PeakZ]),
-                                    host_[KineticGradient] / Real(2)};
+typename ConservationCheck<Real>::Views ConservationCheck<Real>::viewsOn(Handle& hand) {
+    return Views{fields_.currentVelocityOn(hand), fields_.solvedVelocityOn(hand), fields_.pressureOn(hand), fields_.temperature.currentView()};
 }
 
 template<typename Real>
+void ConservationCheck<Real>::launchDivergenceKernels(Handle& hand, const Views& views) {
+    const Spacing<Real> spacing = meshes_.on(hand).spacing();
+    const XYZ<int> cells = views.temperature.extents();
+    launchPerCell<Real>(cells, hand, divergenceKernel<Real>, views.solved, views.started, spacing, cells, results_.data());
+    for (int stage = 0; stage < 3; ++stage)
+        launchPerCell<Real>(cells, hand, locateKernel<Real>, stage, views.solved, views.started, spacing, cells, results_.data());
+}
+
+template<typename Real>
+void ConservationCheck<Real>::launchWorkKernels(Handle& hand, const Views& views) {
+    const DeviceMesh<Real>& mesh = meshes_.on(hand);
+    const Spacing<Real> spacing = mesh.spacing();
+    const XYZ<int> cells = views.temperature.extents();
+    Real* results = results_.data();
+    launchPerCell<Real>(cells, hand, pressureWorkKernel<Real>, views.started, views.pressure, spacing, results);
+    launchPerCell<Real>(cells, hand, temperatureWorkKernel<Real>, views.temperature, mesh.conductionProfile(), views.started, spacing,
+                        temperatureBoundaries_, results);
+    launchPerCell<Real>(cells, hand, momentumWorkKernel<Real>, views.started, spacing, results);
+    launchPerCell<Real>(cells, hand, kineticGradientKernel<Real>, views.started, spacing, results);
+}
+
+namespace {
+
+/// @return The cell, in the original's numbering, where the largest scaled squared divergence lies, as the results say; (0, 0, 0) if the divergence is nowhere above 0.
+template<typename Real>
+XYZ<int> locatedCell(const std::vector<Real>& results) {
+    const bool located = results[LargestScaledSquare] > Real(0) && results[FoundI] > Real(0) && results[FoundJ] > Real(0) && results[FoundK] > Real(0);
+    return located ? XYZ<int>(kLocationBase - (int)results[FoundI], kLocationBase - (int)results[FoundJ], kLocationBase - (int)results[FoundK]) : XYZ<int>::fill(0);
+}
+
+/// @return The three results that start at the slot `first`, which are the parts of a sum or a maximum along x, y and z.
+template<typename Real>
+XYZ<Real> alongTheAxesFrom(const std::vector<Real>& results, Slot first) {
+    return XYZ<Real>(results[first], results[first + 1], results[first + 2]);
+}
+
+/// @return The sum of the three parts.
+template<typename Real>
+Real sumOfParts(const XYZ<Real>& parts) {
+    return parts.x + parts.y + parts.z;
+}
+
+} // namespace
+
+template<typename Real>
+ConservationReport<Real> ConservationCheck<Real>::reportFromHost() const {
+    const XYZ<Real> pressureParts = alongTheAxesFrom(host_, PressureX), momentumParts = alongTheAxesFrom(host_, MomentumX);
+    return ConservationReport<Real>{host_[LargestDivergence], std::sqrt(host_[LargestScaledSquare]), locatedCell(host_), sumOfParts(pressureParts), pressureParts,
+                                    host_[TemperatureWork], sumOfParts(momentumParts), momentumParts, alongTheAxesFrom(host_, PeakX), host_[KineticGradient] / Real(2)};
+}
+
+template<typename Real>
+ConservationReport<Real> ConservationCheck<Real>::measure() {
+    Handle& hand = fields_.temperature.handle();
+    fields_.remote.release();
+    const Views views = viewsOn(hand);
+    results_.fill(Real(0), hand);
+    launchDivergenceKernels(hand, views);
+    launchWorkKernels(hand, views);
+    results_.get(host_.data(), 1, hand);
+    hand.synch();
+    return reportFromHost();
+}
+
+namespace {
+
+/// @return `value` in the original's G15.8 format.
+template<typename Real>
+std::string general(Real value) {
+    return fortran_format::general((double)value, 15, 8);
+}
+
+/// @return The three numbers as the original prints the parts of a sum along x, y and z, after the sum.
+template<typename Real>
+std::string partsAlongTheAxes(const XYZ<Real>& parts) {
+    return "   Sx=" + general(parts.x) + "  Sy=" + general(parts.y) + "  Sz=" + general(parts.z);
+}
+
+/// @return The line that gives the largest divergence, with 15 significant digits.
+template<typename Real>
+std::string divergenceLine(const ConservationReport<Real>& report) {
+    char line[64];
+    std::snprintf(line, sizeof line, " Div= %.15g\n", (double)report.largestDivergence);
+    return line;
+}
+
+/// @return The line that gives the largest scaled divergence and the cell where it lies.
+template<typename Real>
+std::string largestScaledDivergenceLine(const ConservationReport<Real>& report) {
+    const XYZ<int>& cell = report.largestScaledDivergenceCell;
+    return "\n  Maximum of Div(V): " + general(report.largestScaledDivergence) + " in point" + fortran_format::integer(cell.x, 4) +
+           fortran_format::integer(cell.y, 4) + fortran_format::integer(cell.z, 4) + "\n";
+}
+
+/// @return The lines that give the work of the pressure gradient, the advection of the temperature and the advection of the velocity.
+template<typename Real>
+std::string workLines(const ConservationReport<Real>& report) {
+    return "\n  Check of <grad(p),V>: =" + general(report.pressureWork) + partsAlongTheAxes(report.pressureWorkByAxis) + "\n" +
+           "\n Check of < (Vgrad)Tmpr,Tmpr>: =" + general(report.temperatureAdvectionWork) + "\n" +
+           "\n Check of < (Vgrad)V, V>: =" + general(report.momentumAdvectionWork) + partsAlongTheAxes(report.momentumAdvectionWorkByAxis) + "\n";
+}
+
+/// @return The lines that give the largest convective terms and the work of the gradient of the kinetic energy.
+template<typename Real>
+std::string convectiveAndKineticLines(const ConservationReport<Real>& report) {
+    const XYZ<Real>& largest = report.largestMomentumAdvection;
+    return "\n Maximal values of convective terms:   Px =" + general(largest.x) + "   Py=" + general(largest.y) + "   Pz=" + general(largest.z) + "\n" +
+           "\n  Check of <grad(V*V),V>: =" + general(report.kineticEnergyGradientWork) + "\n";
+}
+
+} // namespace
+
+template<typename Real>
 std::string ConservationCheck<Real>::format(const ConservationReport<Real>& report) {
-    const auto g = [](Real value) { return fortran_format::general((double)value, 15, 8); };
-    char divergenceLine[64];
-    std::snprintf(divergenceLine, sizeof divergenceLine, " Div= %.15g\n", (double)report.largestDivergence);
-    std::string text = divergenceLine;
-    text += "\n  Maximum of Div(V): " + g(report.largestScaledDivergence) + " in point" +
-            fortran_format::integer(report.largestScaledDivergenceCell.x, 4) + fortran_format::integer(report.largestScaledDivergenceCell.y, 4) +
-            fortran_format::integer(report.largestScaledDivergenceCell.z, 4) + "\n";
-    text += "\n  Check of <grad(p),V>: =" + g(report.pressureWork) + "   Sx=" + g(report.pressureWorkByAxis.x) + "  Sy=" +
-            g(report.pressureWorkByAxis.y) + "  Sz=" + g(report.pressureWorkByAxis.z) + "\n";
-    text += "\n Check of < (Vgrad)Tmpr,Tmpr>: =" + g(report.temperatureAdvectionWork) + "\n";
-    text += "\n Check of < (Vgrad)V, V>: =" + g(report.momentumAdvectionWork) + "   Sx=" + g(report.momentumAdvectionWorkByAxis.x) + "  Sy=" +
-            g(report.momentumAdvectionWorkByAxis.y) + "  Sz=" + g(report.momentumAdvectionWorkByAxis.z) + "\n";
-    text += "\n Maximal values of convective terms:   Px =" + g(report.largestMomentumAdvection.x) + "   Py=" + g(report.largestMomentumAdvection.y) +
-            "   Pz=" + g(report.largestMomentumAdvection.z) + "\n";
-    text += "\n  Check of <grad(V*V),V>: =" + g(report.kineticEnergyGradientWork) + "\n";
-    return text;
+    return divergenceLine(report) + largestScaledDivergenceLine(report) + workLines(report) + convectiveAndKineticLines(report);
 }
 
 template<typename Real>

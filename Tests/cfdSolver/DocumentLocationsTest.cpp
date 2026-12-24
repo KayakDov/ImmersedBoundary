@@ -19,10 +19,12 @@
 #include <vector>
 
 #include "GoldenSupport.h"
+#include "common/FileText.h"
 
 namespace {
 
 using namespace cfd_golden;
+using test_files::textOf;
 
 /// @return The names of the documents of cfdSolver, which ship in the folder docs/cfdSolver of the project.
 const std::vector<std::string>& theDocuments() {
@@ -41,12 +43,6 @@ fs::path documentsFolder() { return projectRoot() / "docs" / "cfdSolver"; }
 
 /// @return The folder of the source of cfdSolver, where the documents used to be.
 fs::path sourceFolder() { return projectRoot() / "src" / "cfdSolver"; }
-
-/// @return The text of a file, which is empty where the file cannot be opened, so that a test that looks for words in it fails.
-std::string textOf(const fs::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
 
 /// @return Whether the line opens or closes a fenced block of code.
 bool isFence(const std::string& line) { return line.rfind("```", 0) == 0; }

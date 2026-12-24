@@ -13,9 +13,9 @@
 #include <limits>
 #include <stdexcept>
 
-#include "ResourceEstimate.h"
+#include "resources/ResourceEstimate.h"
 #include "output/MeshTables.h"
-#include "setup/InitialFieldsFile.h"
+#include "setup/StartingFields.h"
 
 namespace {
 
@@ -30,30 +30,38 @@ SimulationConfig withEveryGpuItNames(SimulationConfig config) {
     return config;
 }
 
-/// @return A number as text with up to 15 significant digits.
-std::string numberText(double value) {
-    char text[32];
-    std::snprintf(text, sizeof text, "%.15g", value);
-    return text;
+/// @return The starting field of the velocity component along `axis`.
+initial_fields_file::Field velocityFieldOf(size_t axis) {
+    using initial_fields_file::Field;
+    static const XYZ<Field> fields(Field::VelocityX, Field::VelocityY, Field::VelocityZ);
+    return fields[axis];
 }
 
-/// @return The constant that a field starts from when the initial fields file does not set it.
-double constantOf(const SimulationConfig& config, initial_fields_file::Field field) {
-    switch (field) {
-        case initial_fields_file::Field::TemperatureDeviation: return config.initialTemperature;
-        case initial_fields_file::Field::VelocityX: return config.initialVelocityX;
-        case initial_fields_file::Field::VelocityY: return config.initialVelocityY;
-        case initial_fields_file::Field::VelocityZ: return config.initialVelocityZ;
-        case initial_fields_file::Field::Pressure: break;
-    }
-    return config.initialPressure;
-}
-
-/// @brief Starts both time levels of a field from the values the initial fields file gave it, or from the constant if the file did not set it.
+/// @brief Starts both time levels of `field`, which `kind` names, from its starting value in `config`: the one number that every cell takes, or the value of each cell that a file gives or a random start draws.
 template<typename Real>
-void startLevels(TimeDependentField<Real>& field, const std::optional<HostField<Real>>& fromFile, double constant) {
-    if (fromFile) field.uploadLevels(fromFile->cells, fromFile->cells);
-    else field.fillLevels((Real)constant);
+void startLevels(TimeDependentField<Real>& field, initial_fields_file::Field kind, const SimulationConfig& config, const StaggeredGrid& grid) {
+    const StartingValue& start = starting_fields::valueOf(config, kind);
+    if (start.isNumber()) field.fillLevels((Real)start.number());
+    else {
+        const HostField<Real> values = starting_fields::cellValuesOf<Real>(config, kind, grid);
+        field.uploadLevels(values.cells, values.cells);
+    }
+}
+
+/// @brief Starts the pressure from its starting value in `config`: the one number that every cell takes, or the value of each cell that a file gives or a random start draws.
+template<typename Real>
+void startPressure(FlowFields<Real>& fields, const SimulationConfig& config, const StaggeredGrid& grid) {
+    const initial_fields_file::Field kind = initial_fields_file::Field::Pressure;
+    const StartingValue& start = starting_fields::valueOf(config, kind);
+    if (start.isNumber()) fields.pressure.fill((Real)start.number(), fields.pressureCorrection.handle());
+    else fields.pressure.upload(starting_fields::cellValuesOf<Real>(config, kind, grid).cells, fields.pressureCorrection.handle());
+}
+
+/// @brief Says in Conv.out which cell the history probe `probe` reads and where the centre of that cell is.
+void reportProbeSite(const RunLog& log, size_t probe, const ProbeSite& site) {
+    const std::string file = probe == 0 ? "History.dat" : RunLog::extraHistoryFileName(probe - 1);
+    log.report("    %-22s cell (%d, %d, %d)   centre at x=%.8g  y=%.8g  z=%.8g\n", file.c_str(), site.cell.x, site.cell.y, site.cell.z,
+               site.centre.x, site.centre.y, site.centre.z);
 }
 
 } // namespace
@@ -69,10 +77,12 @@ CfdSimulation<Real>::CfdSimulation(SimulationConfig config)
 
 template<typename Real>
 void CfdSimulation<Real>::initialize() {
-    if (!config_.restartFile) {
-        startFresh();
-        return;
-    }
+    if (config_.restartFile) startFromRestartFile();
+    else startFresh();
+}
+
+template<typename Real>
+void CfdSimulation<Real>::startFromRestartFile() {
     RestartData<Real> restart = RestartFile::load<Real>(config_);
     fields_.uploadLevels(restart.current, restart.old ? *restart.old : restart.current);
     fields_.pressure.upload(restart.pressure.cells, fields_.pressureCorrection.handle());
@@ -80,58 +90,64 @@ void CfdSimulation<Real>::initialize() {
     startNotes_ = std::move(restart.notes);
 }
 
-/// Every field starts as a constant, by default a small one, which keeps the first relative residuals finite. A field that the initial fields file sets starts from the file's values instead.
 template<typename Real>
 void CfdSimulation<Real>::startFresh() {
-    initial_fields_file::Contents<Real> file;
-    if (config_.initialFieldsFile) file = initial_fields_file::read<Real>(*config_.initialFieldsFile, grid_);
+    startFields();
+    synchStartingFields();
+    elapsedTime_ = 0.0;
+    startNotes_ = starting_fields::notesOnTheStart(config_);
+}
+
+template<typename Real>
+void CfdSimulation<Real>::startFields() {
     using initial_fields_file::Field;
-    startLevels(fields_.temperature, file.temperature, constantOf(config_, Field::TemperatureDeviation));
-    startLevels(fields_.velocity[0], file.velocity[0], constantOf(config_, Field::VelocityX));
-    startLevels(fields_.velocity[1], file.velocity[1], constantOf(config_, Field::VelocityY));
-    startLevels(fields_.velocity[2], file.velocity[2], constantOf(config_, Field::VelocityZ));
-    if (file.pressure) fields_.pressure.upload(file.pressure->cells, fields_.pressureCorrection.handle());
-    else fields_.pressure.fill((Real)constantOf(config_, Field::Pressure), fields_.pressureCorrection.handle());
+    startLevels(fields_.temperature, Field::TemperatureDeviation, config_, grid_);
+    for (size_t axis = 0; axis < 3; ++axis) startLevels(fields_.velocity[axis], velocityFieldOf(axis), config_, grid_);
+    startPressure(fields_, config_, grid_);
+}
+
+template<typename Real>
+void CfdSimulation<Real>::synchStartingFields() {
     fields_.temperature.synch();
     for (size_t axis = 0; axis < 3; ++axis) fields_.velocity[axis].synch();
     fields_.pressureCorrection.synch();
-    elapsedTime_ = 0.0;
-    if (config_.initialFieldsFile) noteInitialFieldsFile(file);
-}
-
-/// Says in Conv.out which fields came from the file and which started from their constants, so that a run's log shows where its start came from.
-template<typename Real>
-void CfdSimulation<Real>::noteInitialFieldsFile(const initial_fields_file::Contents<Real>& file) {
-    std::string given;
-    for (const std::string& name : file.namesOfFieldsSet()) given += (given.empty() ? "" : ", ") + name;
-    startNotes_.push_back(" Initial values are read from " + *config_.initialFieldsFile + ", which sets: " + given + ".");
-    std::string others;
-    for (const initial_fields_file::FieldName& known : initial_fields_file::fieldNames())
-        if (!file.of(known.field)) others += (others.empty() ? "" : ", ") + known.name + " = " + numberText(constantOf(config_, known.field));
-    if (!others.empty()) startNotes_.push_back(" The fields it does not set start from their constants in the initial_conditions section: " + others + ".");
 }
 
 template<typename Real>
 void CfdSimulation<Real>::run() {
     RunLog log(config_);
-    for (const std::string& note : startNotes_) log.report("%s\n", note.c_str());
-    if constexpr (sizeof(Real) == 4) reportSinglePrecision(log);
-    reportHistoryProbes(log);
+    reportStartOfRun(log);
     const FieldFiles<Real> files(log, config_, mesh_);
-    if (config_.printMeshTables) log.reportToFileOnly("%s", MeshTables::render(mesh_).c_str());
-    if (config_.printInitialDiagnostics) log.console(" Initial: Nu= %.15g   Ekin= %.15g\n", (double)monitor_.nusselt(), (double)monitor_.kineticEnergy());
-    const double endTime = elapsedTime_ + config_.runDuration;
-    stepNumberAtStart_ = std::llround(elapsedTime_ / config_.timeStep);
-    const auto started = std::chrono::steady_clock::now();
-    bool over = false;
-    while (!over) over = runIsOver(step(log, files, endTime), endTime);
-    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    reportInitialState(log);
+    const double seconds = stepToTheEnd(log, files);
     log.console(" Time integration lasted %.3f   seconds\n", seconds);
     if (config_.writeCpuTime) log.appendCpuSeconds(seconds);
     finishRun(log, files);
 }
 
-/// Says in Conv.out that the run is in single precision, since nothing else in it shows that, and warns of a stop threshold that 32-bit numbers cannot be expected to reach.
+template<typename Real>
+void CfdSimulation<Real>::reportStartOfRun(const RunLog& log) const {
+    for (const std::string& note : startNotes_) log.report("%s\n", note.c_str());
+    if constexpr (sizeof(Real) == 4) reportSinglePrecision(log);
+    reportHistoryProbes(log);
+}
+
+template<typename Real>
+void CfdSimulation<Real>::reportInitialState(const RunLog& log) {
+    if (config_.printMeshTables) log.reportToFileOnly("%s", MeshTables::render(mesh_).c_str());
+    if (config_.printInitialDiagnostics) log.console(" Initial: Nu= %.15g   Ekin= %.15g\n", (double)monitor_.nusselt(), (double)monitor_.kineticEnergy());
+}
+
+template<typename Real>
+double CfdSimulation<Real>::stepToTheEnd(RunLog& log, const FieldFiles<Real>& files) {
+    const double endTime = elapsedTime_ + config_.runDuration;
+    stepNumberAtStart_ = std::llround(elapsedTime_ / config_.timeStep);
+    const auto started = std::chrono::steady_clock::now();
+    bool over = false;
+    while (!over) over = runIsOver(step(log, files, endTime), endTime);
+    return resource_estimate::secondsSince(started);
+}
+
 template<typename Real>
 void CfdSimulation<Real>::reportSinglePrecision(const RunLog& log) const {
     log.report("  Single precision: this run computes with 32-bit numbers (numerics.floating_point_precision), which keep about 7 significant digits.\n");
@@ -140,11 +156,15 @@ void CfdSimulation<Real>::reportSinglePrecision(const RunLog& log) const {
                    config_.epsConvergence);
 }
 
-/// The conservation check, where the run makes one and the caller wants it, is part of the step: it looks at the flow between the correction of the velocity and the advance of the time levels. The residuals are measured only at the steps where something uses them.
 template<typename Real>
-std::optional<Residuals<Real>> CfdSimulation<Real>::advanceFlow(bool makeConservationCheck) {
+void CfdSimulation<Real>::countStep() {
     ++iteration_;
     elapsedTime_ += config_.timeStep;
+}
+
+template<typename Real>
+std::optional<Residuals<Real>> CfdSimulation<Real>::advanceFlow(bool makeConservationCheck) {
+    countStep();
     const bool checkNow = makeConservationCheck && conservationCheck_ && iteration_ % config_.conservationCheckEvery == 0;
     const bool residualsWanted = config_.usesResidualsAtStep(iteration_);
     return checkNow ? stepper_.advance(*conservationCheck_, residualsWanted) : stepper_.advance(residualsWanted);
@@ -153,16 +173,25 @@ std::optional<Residuals<Real>> CfdSimulation<Real>::advanceFlow(bool makeConserv
 template<typename Real>
 std::optional<Residuals<Real>> CfdSimulation<Real>::step(RunLog& log, const FieldFiles<Real>& files, double endTime) {
     const std::optional<Residuals<Real>> residuals = advanceFlow(true);
-    if (log.recordsSerie() && iteration_ % config_.serieEvery == 0) recordSerie(log);
-    if (timeAverage_) timeAverage_->accumulate(elapsedTime_);
-    if (config_.reportsAtStep(iteration_)) reportIteration(log, residuals.value(), endTime);
-    if (iteration_ % config_.checkpointEvery == 0) writeCheckpoint(log);
-    const long long stepNumber = stepNumberAtStart_ + iteration_;
-    if (config_.snapshotEvery > 0 && stepNumber % config_.snapshotEvery == 0) writeSnapshot(log, files, stepNumber);
+    recordAndReport(log, residuals, endTime);
+    writeCheckpointAndSnapshot(log, files);
     return residuals;
 }
 
-/// What a step does on the GPUs and nothing it writes or prints; the wait at the end is for the accumulation of the averages and the probes, which a run leaves to run on beside the next step.
+template<typename Real>
+void CfdSimulation<Real>::recordAndReport(RunLog& log, const std::optional<Residuals<Real>>& residuals, double endTime) {
+    if (log.recordsSerie() && iteration_ % config_.serieEvery == 0) recordSerie(log);
+    if (timeAverage_) timeAverage_->accumulate(elapsedTime_);
+    if (config_.reportsAtStep(iteration_)) reportIteration(log, residuals.value(), endTime);
+}
+
+template<typename Real>
+void CfdSimulation<Real>::writeCheckpointAndSnapshot(const RunLog& log, const FieldFiles<Real>& files) const {
+    if (iteration_ % config_.checkpointEvery == 0) writeCheckpoint(log);
+    const long long stepNumber = stepNumberAtStart_ + iteration_;
+    if (config_.snapshotEvery > 0 && stepNumber % config_.snapshotEvery == 0) writeSnapshot(log, files, stepNumber);
+}
+
 template<typename Real>
 void CfdSimulation<Real>::rehearseStep() {
     advanceFlow(false);
@@ -172,43 +201,27 @@ void CfdSimulation<Real>::rehearseStep() {
 }
 
 template<typename Real>
-resource_estimate::SpeedMeasurement CfdSimulation<Real>::timeSteps(const resource_estimate::SpeedPlan& plan) {
-    if (plan.warmUpSteps < 0 || plan.fewestTimedSteps < 1 || plan.mostTimedSteps < plan.fewestTimedSteps || plan.secondsToSpend < 0.0)
-        throw std::invalid_argument("CfdSimulation::timeSteps: a rehearsal needs a warm-up of no steps or more, one timed step or more, no fewer at most than at least, and no negative seconds");
-    using Clock = std::chrono::steady_clock;
-    resource_estimate::SpeedMeasurement measurement;
-    for (int step = 0; step < plan.warmUpSteps; ++step) rehearseStep();
-    measurement.warmUpSteps = plan.warmUpSteps;
-    measurement.precision = sizeof(Real) == sizeof(float) ? Precision::Single : Precision::Double;
-    measurement.fastestStepSeconds = std::numeric_limits<double>::infinity();
-    double total = 0.0;
-    while (resource_estimate::anotherStepIsToBeTimed(plan, measurement.timedSteps, total)) {
-        const auto started = Clock::now();
-        rehearseStep();
-        const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
-        total += seconds;
-        ++measurement.timedSteps;
-        measurement.fastestStepSeconds = std::min(measurement.fastestStepSeconds, seconds);
-        measurement.slowestStepSeconds = std::max(measurement.slowestStepSeconds, seconds);
-    }
-    measurement.secondsPerStep = total / measurement.timedSteps;
-    return measurement;
+void CfdSimulation<Real>::takeBareStep() {
+    countStep();
+    (void)stepper_.advance(false);
 }
 
-/// Whether the run ends after the step that has just been taken: when the residuals are small or the end time is reached, as in the original, whose ItMax stops nothing. A step that measured no residuals cannot have converged.
+template<typename Real>
+resource_estimate::SpeedMeasurement CfdSimulation<Real>::timeSteps(const resource_estimate::SpeedPlan& plan) {
+    return resource_estimate::timeSteps(plan, resource_estimate::precisionOfNumbers<Real>(), [this] { rehearseStep(); });
+}
+
 template<typename Real>
 bool CfdSimulation<Real>::runIsOver(const std::optional<Residuals<Real>>& residuals, double endTime) const {
     return (residuals && converged(*residuals)) || !(elapsedTime_ < endTime);
 }
 
-/// Whether the largest residual is below the threshold. A NaN is below nothing, so a broken run never counts as converged.
 template<typename Real>
 bool CfdSimulation<Real>::converged(const Residuals<Real>& residuals) const {
     const Real worst = config_.includePressureCorrectionInConvergence ? residuals.worstWithPressureCorrection() : residuals.worst();
     return worst < (Real)config_.epsConvergence;
 }
 
-/// The checkpoint is the instantaneous final state, written before the averages replace the flow; the average along y then describes the averaged flow.
 template<typename Real>
 void CfdSimulation<Real>::finishRun(const RunLog& log, const FieldFiles<Real>& files) {
     writeCheckpoint(log);
@@ -230,18 +243,12 @@ void CfdSimulation<Real>::recordSerie(RunLog& log) {
         log.appendExtraHistory(probe, elapsedTime_, (double)sample.extraProbes[probe].velocityZ, (double)sample.extraProbes[probe].temperature);
 }
 
-/// With only the probe of History.dat, as the original has, nothing is said; with extra probes, one line for each says which cell it reads, so that a position that falls between cells can be seen to have landed where it was meant to.
 template<typename Real>
 void CfdSimulation<Real>::reportHistoryProbes(const RunLog& log) const {
     const std::vector<ProbeSite>& sites = monitor_.probeSites();
     if (sites.size() < 2 || !log.recordsSerie()) return;
     log.report("  History probes, with the cell each reads (counted from 1 along x, y and z) and the position of that cell's centre:\n");
-    for (size_t probe = 0; probe < sites.size(); ++probe) {
-        const std::string file = probe == 0 ? "History.dat" : RunLog::extraHistoryFileName(probe - 1);
-        const ProbeSite& site = sites[probe];
-        log.report("    %-22s cell (%d, %d, %d)   centre at x=%.8g  y=%.8g  z=%.8g\n", file.c_str(), site.cell.x, site.cell.y, site.cell.z,
-                   site.centre.x, site.centre.y, site.centre.z);
-    }
+    for (size_t probe = 0; probe < sites.size(); ++probe) reportProbeSite(log, probe, sites[probe]);
 }
 
 template<typename Real>
@@ -259,7 +266,6 @@ void CfdSimulation<Real>::reportFinal(const RunLog& log) {
     log.report("            kinetic energy = %.15g\n", (double)monitor_.kineticEnergy());
 }
 
-/// The flow is copied from the GPUs once and written in each format the configuration asks for.
 template<typename Real>
 void CfdSimulation<Real>::writeCheckpoint(const RunLog& log) const {
     const CheckpointData<Real> data = CheckpointIO::download(fields_, (Real)elapsedTime_);
@@ -267,7 +273,6 @@ void CfdSimulation<Real>::writeCheckpoint(const RunLog& log) const {
     if (config_.alsoWriteConvDdd) ConvDdd::write(log.path("Conv.ddd"), config_.temperatureBoundaries, data);
 }
 
-/// The folder's name is the number of the step in eight digits, so that the folders sort in time order, and a run that resumes, which continues the count, does not write into the folders of the run before it.
 template<typename Real>
 void CfdSimulation<Real>::writeSnapshot(const RunLog& log, const FieldFiles<Real>& files, long long stepNumber) const {
     char folder[48];
@@ -291,30 +296,20 @@ void runIn(const SimulationConfig& config) {
 
 /// @brief Rehearses a run with numbers of type `Real`.
 template<typename Real>
-resource_estimate::SpeedMeasurement rehearseIn(const SimulationConfig& config, const resource_estimate::SpeedPlan& plan) {
+resource_estimate::SpeedMeasurement rehearseARunIn(const SimulationConfig& config, const resource_estimate::SpeedPlan& plan) {
     const auto started = std::chrono::steady_clock::now();
     CfdSimulation<Real> simulation(config);
     simulation.initialize();
-    const double setupSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    resource_estimate::SpeedMeasurement measurement = simulation.timeSteps(plan);
-    measurement.setupSeconds = setupSeconds;
-    return measurement;
+    const double setupSeconds = resource_estimate::secondsSince(started);
+    return resource_estimate::withSetupSeconds(simulation.timeSteps(plan), setupSeconds);
 }
 
 } // namespace
 
 void runSimulation(const SimulationConfig& config) {
-    switch (config.precision) {
-        case Precision::Double: runIn<double>(config); return;
-        case Precision::Single: runIn<float>(config); return;
-    }
-    throw std::logic_error("runSimulation: the precision is neither double nor single");
+    withPrecisionOf(config, [&](auto precision) { runIn<typename decltype(precision)::type>(config); });
 }
 
 resource_estimate::SpeedMeasurement measureSpeed(const SimulationConfig& config, const resource_estimate::SpeedPlan& plan) {
-    switch (config.precision) {
-        case Precision::Double: return rehearseIn<double>(config, plan);
-        case Precision::Single: return rehearseIn<float>(config, plan);
-    }
-    throw std::logic_error("measureSpeed: the precision is neither double nor single");
+    return withPrecisionOf(config, [&](auto precision) { return rehearseARunIn<typename decltype(precision)::type>(config, plan); });
 }

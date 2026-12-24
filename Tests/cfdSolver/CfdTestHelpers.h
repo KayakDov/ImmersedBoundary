@@ -86,11 +86,15 @@ private:
 struct PaddedField {
     XYZ<int> extents; ///< Last index along (x, y, z); the field holds indices 0 to extents inclusive.
     std::vector<double> data;
+    /// @brief Makes a field of zeros for the cells 0 to `last` along each axis.
     explicit PaddedField(const XYZ<int>& last) : extents(last), data((size_t)(last.x + 1) * (last.y + 1) * (last.z + 1), 0.0) {}
+    /// @return The value of the cell, which can be changed.
     double& at(const XYZ<int>& cell) { return data[offset(cell)]; }
+    /// @return The value of the cell.
     double at(const XYZ<int>& cell) const { return data[offset(cell)]; }
 
 private:
+    /// @return The place of the cell in `data`, where x varies fastest.
     size_t offset(const XYZ<int>& cell) const {
         return (size_t)cell.x + (size_t)(extents.x + 1) * ((size_t)cell.y + (size_t)(extents.y + 1) * (size_t)cell.z);
     }

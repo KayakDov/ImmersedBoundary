@@ -6,11 +6,12 @@
 
 #include <cstdio>
 
-#include "ConfigCommands.h"
+#include "config/ConfigCommands.h"
 #include "FileActions.h"
 
 /**
- * @brief Does what the configuration file named on the command line says to do with it: runs the simulation, in a new folder output_<i> in the folder the program is started from, checks the file, or times a few steps. Or prints documentation.
+ * @brief Does what the configuration file named on the command line says to do with it: runs the simulation, in a new folder output_<i> in the folder the program is started from, checks the file,
+ * times a few steps, says the largest grid that fits, or measures the Lyapunov exponents. Or prints documentation.
  * @param argc Argument count.
  * @param argv argv[1] is the path of the JSON configuration, or a request for documentation (--help, --explain, --list-settings or --reference-manual); see
  * FileActions.h and ConfigCommands.h.

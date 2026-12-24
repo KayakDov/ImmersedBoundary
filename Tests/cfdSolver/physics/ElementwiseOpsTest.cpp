@@ -12,14 +12,13 @@
 #include <gtest/gtest.h>
 #include "physics/ElementwiseOps.cuh"
 #include "CfdTestHelpers.h"
+#include "common/RandomNumbers.h"
 #include <random>
 #include <vector>
 
 namespace {
 
-std::mt19937 rng(20261108);
-std::uniform_real_distribution<double> dist(-1.0, 1.0);
-double R() { return dist(rng); }
+test_random::UnitRange R(20261108);
 
 /// @brief The grid sizes exercised by every test in this file.
 const std::vector<int>& TestGridSizes() {

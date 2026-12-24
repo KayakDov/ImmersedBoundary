@@ -8,7 +8,7 @@
 
 #include <set>
 
-#include "../MachineResources.h"
+#include "../resources/MachineResources.h"
 #include <algorithm>
 #include "../fields/StaggeredGrid.h"
 #include "LibraryAxis.h"
@@ -82,7 +82,7 @@ std::unique_ptr<EigenDecompSolver<Real>> buildSolver(const FieldEquation<Real>& 
                                                       const XYZ<bool>& staggered, SimpleArray<Real> workspace) {
     Handles buildHands(3, GpuIndex(equation.gpu.device));
     const XYZ<bool> neumannLow = toSolverRoles(equation.neumannLow), neumannHigh = toSolverRoles(equation.neumannHigh);
-    const XYZ<Real> wallValues(0, 0, 0);
+    const XYZ<Real> wallValues = XYZ<Real>::fill(Real(0));
     std::unique_ptr<EigenDecompSolver<Real>> solver;
     buildBoundaryConfigAndLaunch<Real>(solverGrid(equation.extents), toSolverRoles(operatorSpacing(mesh, staggered)),
         neumannLow, neumannHigh, wallValues, wallValues, toSolverRoles(operatorKinds(staggered)), buildHands[0],
@@ -140,7 +140,7 @@ FlowFields<Real> GpuSolverBuilder::build(const SimulationConfig& config, const C
     const bool copying = copiesFields(config.fieldSharing, resource_estimate::gpusCanReadEachOther(config.fieldDevices()));
     if (!copying) enablePeerAccess(config);
     const StaggeredGrid grid(config);
-    const XYZ<bool> noSlip(false, false, false), insulated(true, true, true);
+    const XYZ<bool> noSlip = XYZ<bool>::fill(false), insulated = XYZ<bool>::fill(true);
     const auto velocity = [&](size_t axis, const FieldGpuConfig& gpu) {
         return buildTimeDependentField<Real>({grid.velocity(axis), noSlip, noSlip, coefficients.velocityShift, gpu}, mesh, grid);
     };

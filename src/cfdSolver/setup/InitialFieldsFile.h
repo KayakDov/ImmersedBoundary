@@ -51,6 +51,9 @@ struct FieldName {
 /// @return Every field a file can set, with its names, in the order the documentation lists them.
 const std::vector<FieldName>& fieldNames();
 
+/// @return The name that the documentation gives `field`, which a section of a file may begin with.
+const std::string& nameOf(Field field);
+
 /**
  * @param field A field.
  * @param grid The run's grid.
@@ -83,6 +86,7 @@ struct Contents {
     }
 
 private:
+    /// @return The member of `self` that holds the values of `field`.
     template<typename Self>
     static auto& pick(Self& self, Field field) {
         switch (field) {
@@ -117,6 +121,41 @@ Contents<Real> read(const std::string& path, const StaggeredGrid& grid);
  */
 template<typename Real>
 void check(const std::string& path, const StaggeredGrid& grid);
+
+/**
+ * @brief Reads one field out of a file that is meant for it.
+ *
+ * The file may be of two kinds. One holds the field's values alone, with no field name in it: x runs fastest, then y, then z, as in a section.
+ * The other has sections, which begin with the names of fields as read() describes, and the field's section is the one that is taken.
+ * Whatever else the file holds must be right as well, as it must for read().
+ *
+ * @tparam Real Floating-point type of the run; numbers are written in the file as decimal text and rounded to it.
+ * @param path The file.
+ * @param field The field that is wanted.
+ * @param grid The run's grid, which fixes how many values the field must have.
+ * @return The field's values in the cells the run stores.
+ * @throws std::runtime_error naming the file and the line as read() does, and also if the file holds no values for the field, or has sections but none for it.
+ */
+template<typename Real>
+HostField<Real> readField(const std::string& path, Field field, const StaggeredGrid& grid);
+
+/**
+ * @brief Checks a file as readField() does, without keeping what it holds.
+ * @tparam Real Floating-point type of the run, whose range a number must fit.
+ * @param path The file.
+ * @param field The field that is wanted.
+ * @param grid The run's grid.
+ * @throws std::runtime_error with the message that readField() would give.
+ */
+template<typename Real>
+void checkField(const std::string& path, Field field, const StaggeredGrid& grid);
+
+/**
+ * @param path A file with sections, such as read() takes.
+ * @return The fields that have a section in the file, in the order of fieldNames(). The rest of the file is not looked at.
+ * @throws std::runtime_error if the file cannot be opened, or has no section.
+ */
+std::vector<Field> fieldsWithASectionIn(const std::string& path);
 
 } // namespace initial_fields_file
 

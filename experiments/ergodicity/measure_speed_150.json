@@ -1,0 +1,658 @@
+// ================================================================================================
+// ERGODICITY EXPERIMENT, STEP 1: HOW LONG WILL IT TAKE?
+// ================================================================================================
+//
+// Alex's insulated cube (MeshStretch_old.f90 and Conv.dat): 150 intervals each way on the sine-stretched
+// mesh, Gr 5e7, Pr 0.71, no magnetic field, time step 0.002.
+//
+// 8 runs from random starts (seeds 1 to 8), one at a time on each of the two GPUs. Each run warms up
+// for 1000 time units, then measures the largest Lyapunov exponent over 1000 more, with one perturbed
+// copy of the flow beside the flow itself.
+//
+// Every setting that differs from default_config_one_gpu_machine.json is listed in the table below.
+// Run with "measure_speed": it times a few steps and says how long all of it will take. The starting
+// amplitudes (0.05) and the lengths of the warm-up and of the measurement are first guesses.
+//
+//   program.what_to_do_with_this_file     "measure_speed"           (was "run")
+//   program.number_of_runs                8
+//   program.gpu_of_each_run_at_the_same_time   [0, 1]
+//   grid_length.x, y, z                   150
+//   physics.grashof, prandtl, hartmann    5e7, 0.71, 0
+//   numerics                              time step 0.002, total time 500, stop test 1e-9, print every 5000
+//   initial                               random seed 1; velocity gaussian(0, 0.05); temperature uniform(-0.05, 0.05)
+//   mesh                                  tanh clustering off, sine distortion on (amplitude 0.12, 1 wave)
+//   restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint   false
+//   lyapunov_exponents                    1 exponent, 1000 intervals of 500 steps, perturbation 1e-6, warm-up 500000 steps
+//
+// ================================================================================================
+// CONFIGURATION FOR A COMPUTER WITH ONE GPU
+// ================================================================================================
+//
+// Every field is solved on GPU 0, which every computer with a GPU has. A computer with two GPUs
+// starts from default_config_two_gpu_machine.json, which splits the fields over both.
+//
+// This file gives every setting. Lines that begin with // are comments, and so is any entry whose
+// name begins with an underscore, which is a place for notes to yourself. Change what you want and
+// leave the rest.
+//
+// To check this file without running it, time a few steps of it, or find the largest grid that
+// fits, set the first setting, what_to_do_with_this_file, to "check", "measure_speed" or
+// "find_largest_grid", run `cfdSolver <this file>`, and set it back to "run". `cfdSolver --explain
+// <word>` prints the full documentation of any setting.
+{
+  // ---- What the program does with this file ----
+  "program": {
+    // Fortran: None.
+    // Allowed: one of "run", "check", "measure_speed", "find_largest_grid".
+    //   "run": Runs the simulation that the file describes. A file that gives the settings of lyapunov_exponents measures the Lyapunov exponents of that flow instead and writes no file.
+    //   "check": Lists every setting's value and every mistake in the file at once, and says what the run, or the measurement of the Lyapunov exponents, will need (memory on each GPU and of the computer, disk space, time steps) beside what this computer has. Runs nothing.
+    //   "measure_speed": Times a few steps on this computer and says how long the whole run, or the measurement of the Lyapunov exponents, will take. Needs the GPUs that the file names. Writes nothing.
+    //   "find_largest_grid": Says the largest grid that this computer's GPUs hold with this file's settings, in the proportions of grid_length.x, .y and .z and leaving a tenth of each GPU's memory free. Writes nothing.
+    "what_to_do_with_this_file": "measure_speed",
+
+    // How many runs to make, each drawing its random starting values with a seed of its own; with
+    // ranges in the physics section, this many at every point of them.
+    // Fortran: None. The original makes one run.
+    // Allowed: whole number, at least 1.
+    "number_of_runs": 8,
+
+    // The GPU of each run that is made at the same time as the others; null makes the runs one
+    // after the other.
+    // Fortran: None.
+    // Allowed: list of whole numbers, each at least 0, or null for "not set".
+    "gpu_of_each_run_at_the_same_time": [0, 1]
+  },
+
+  // ---- Grid ----
+  // Each is the number of grid intervals along its axis. Nz = 1, the original's
+  // quasi-two-dimensional run, is not supported. Only the memory of the GPUs limits the grid, not
+  // limits fixed when compiling like the original's Nxx = 200, Nyy = 1000 and Nzz = 200.
+  "grid_length": {
+    // Fortran: Nx, Conv.dat
+    // Allowed: whole number, at least 2.
+    "x": 150,
+
+    // Fortran: Ny, Conv.dat
+    // Allowed: whole number, at least 2.
+    "y": 150,
+
+    // Fortran: Nz, Conv.dat
+    // Allowed: whole number, at least 2.
+    "z": 150
+  },
+
+  // ---- Physical problem ----
+  // Grashof, Prandtl and Hartmann each take one number, or a range of numbers to run at. A range is
+  // written "range(start, stop, step)", in quotes. It begins at the start, adds the step to get the
+  // next number, and goes on adding the step until the next number would reach the stop; the stop
+  // itself is never used. So "range(1, 10, 2)" is 1, 3, 5, 7 and 9 (the next, 11, is past 10),
+  // "range(0.5, 2, 0.5)" is 0.5, 1 and 1.5, and "range(5, 0, -2)" is 5, 3 and 1, because a negative
+  // step counts down. All three numbers are needed, so write "range(1, 10, 1)" to count by one.
+  // Because the stop is never used, to end at 400 give a stop a little above it: "range(100, 401,
+  // 100)" is 100, 200, 300 and 400.
+  //
+  // A constant that is a range is looped over: the program makes its runs at each of its values.
+  // When more than one is a range, it makes them at every combination of the values, as nested
+  // loops. The first constant listed here, grashof, is the outermost loop and changes the slowest;
+  // the last, hartmann, is the innermost and changes at every point. With all three given as ranges
+  // it is a triple loop, and the number of points is the product of the three counts. For example,
+  // grashof "range(1, 10, 2)" (5 values), prandtl "range(0.01, 0.04, 0.01)" (3 values: 0.01, 0.02
+  // and 0.03) and hartmann "range(100, 400, 100)" (3 values: 100, 200 and 300) make 5 x 3 x 3 = 45
+  // points. They come in this order: grashof 1 with prandtl 0.01 and hartmann 100, then 200, then
+  // 300; then grashof 1 with prandtl 0.02 and hartmann 100, 200, 300; then prandtl 0.03; then
+  // grashof 3 with the same nine; and so on to grashof 9. A constant that is one number has that
+  // number at every point. At each point the program makes program.number_of_runs runs from
+  // different random starts, so a file makes that many times 45 runs in all, and the report of a
+  // measurement of the Lyapunov exponents gives the mean and the deviation over the runs at each
+  // point.
+  //
+  // The cavity's shape, aspect_ratio and width_ratio, is always one number, because the mesh, the
+  // history probes and the files of grid lines depend on it. Every number of a range must be one
+  // that the setting allows, and a range that has no number, such as "range(5, 1, 2)", is refused.
+  "physics": {
+    // Fortran: AspRa, Conv.dat
+    // Allowed: number, greater than 0.
+    "aspect_ratio": 1.0,
+
+    // Fortran: WidRa, Conv.dat
+    // Allowed: number, greater than 0.
+    "width_ratio": 1.0,
+
+    // A number, or a range written "range(start, stop, step)" in quotes to run at many values.
+    // Fortran: Gr, Conv.dat
+    // Allowed: number, or a range written "range(start, stop, step)" in quotes, every number greater than 0.
+    "grashof": 50000000.0,
+
+    // A number, or a range written "range(start, stop, step)" in quotes to run at many values.
+    // Fortran: Prandtl, Conv.dat
+    // Allowed: number, or a range written "range(start, stop, step)" in quotes, every number at least 0.
+    "prandtl": 0.71,
+
+    // A number, or a range written "range(start, stop, step)" in quotes to run at many values.
+    // Fortran: Hartmann, Conv.dat
+    // Allowed: number, or a range written "range(start, stop, step)" in quotes, every number at least 0.
+    "hartmann": 0.0,
+
+    // Use g = 1/(Hartmann sqrt(Gr)) in place of 1/sqrt(Gr), as the original's commented-out line
+    // would.
+    // Fortran: `DGr = DGr / Hartmann`, commented out at ConvMain_3D_Q2D.f90:76
+    "divide_gravitational_scale_by_hartmann_number": false
+  },
+
+  // ---- Time stepping and stopping ----
+  "numerics": {
+    // Fortran: Htime, Conv.dat
+    // Allowed: number, greater than 0.
+    "time_step_size": 0.002,
+
+    // Fortran: Time, Conv.dat
+    // Allowed: number, at least 0.
+    "total_time": 500.0,
+
+    // Fortran: EpsCnv, Conv.dat
+    // Allowed: number, at least 0.
+    "stop_early_when_largest_residual_is_below": 1e-09,
+
+    // Fortran: The comment at the end of line 107 of Solution_time_Q2D.f90
+    "include_pressure_correction_residual_in_stop_test": false,
+
+    // The report goes to Conv.out as well as the terminal.
+    // Fortran: Iprint, Conv.dat (its magnitude)
+    // Allowed: whole number, at least 1.
+    "print_every_n_steps": 5000,
+
+    // Fortran: None. The original is double precision only.
+    // Allowed: one of "double", "single".
+    //   "double": 64-bit numbers, as the original uses everywhere.
+    //   "single": 32-bit numbers, about 7 significant digits instead of about 16. About half the memory, and much faster on GPUs that do 64-bit arithmetic slowly, as most graphics cards do, but less accurate.
+    "floating_point_precision": "double"
+  },
+
+  // ---- Values of a fresh start ----
+  // Each of the five fields that a run starts from, the temperature deviation, the pressure and the
+  // three velocity components, is given as a number, which every cell takes; as the name of a text
+  // file in quotes, which gives every cell its own value; or as "uniform(low, high)" or
+  // "gaussian(mean, standard_deviation)" in quotes, which draws every cell's value at random. They
+  // are used only by a run that starts fresh. A run that resumes takes every field from its restart
+  // file, so it ignores them and cannot also name a file or draw values here. Both time levels that
+  // the second-order scheme keeps start from the same values, and the clock starts at 0. The form
+  // of a file is described under initial.temperature_deviation, and the files in
+  // `docs/cfdSolver/exampleStartingValues` are examples, explained line by line. Random starts and
+  // their seed are described under initial.random_seed.
+  "initial": {
+    // The temperature's deviation from the conduction profile: a number that every cell takes, the
+    // name of a text file that gives every cell its own value, or "uniform(low, high)" or
+    // "gaussian(mean, standard_deviation)", which give every cell a value of its own, drawn at
+    // random with initial.random_seed.
+    // Fortran: `Tmpr = 1.D-06` in init_3D.f90
+    "temperature_deviation": "uniform(-0.05, 0.05)",
+
+    // The pressure: a number that every cell takes, the name of a text file that gives every cell
+    // its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which give
+    // every cell a value of its own, drawn at random with initial.random_seed.
+    // Fortran: `Prs = 1.D-06` in init_3D.f90
+    "pressure": 1e-06,
+
+    // The seed of the starting values that are drawn at random; needed only when one of them is.
+    // Fortran: None.
+    // Allowed: whole number, at least 0, or null for "not set".
+    "random_seed": 1,
+
+    // ---- Velocity of a fresh start ----
+    "velocity": {
+      // The x velocity: a number that every cell takes, the name of a text file that gives every
+      // cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which
+      // give every cell a value of its own, drawn at random with initial.random_seed.
+      // Fortran: `VMx = 10.D-06` in init_3D.f90
+      "x": "gaussian(0, 0.05)",
+
+      // The y velocity: a number that every cell takes, the name of a text file that gives every
+      // cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which
+      // give every cell a value of its own, drawn at random with initial.random_seed.
+      // Fortran: `VMy = 1.D-06` in init_3D.f90
+      "y": "gaussian(0, 0.05)",
+
+      // The z velocity: a number that every cell takes, the name of a text file that gives every
+      // cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which
+      // give every cell a value of its own, drawn at random with initial.random_seed.
+      // Fortran: `VMz = 1.D-06` in init_3D.f90
+      "z": "gaussian(0, 0.05)"
+    }
+  },
+
+  // ---- Temperature equation ----
+  "temperature": {
+    // Fortran: Istat, Conv.dat (inverted: Istat = 0 is true here)
+    "solve_as_stationary_without_time_derivative": false
+  },
+
+  // ---- Temperature at the walls ----
+  // The original gives one value per axis, EVD_BCx, EVD_BCy or EVD_BCz, to both walls of the axis.
+  "temperature_boundary": {
+    // The wall at the smallest x.
+    // Fortran: EVD_BCx, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "x1": "dirichlet",
+
+    // The wall at the largest x.
+    // Fortran: EVD_BCx, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "x2": "dirichlet",
+
+    // The wall at the smallest y.
+    // Fortran: EVD_BCy, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "y1": "neumann",
+
+    // The wall at the largest y.
+    // Fortran: EVD_BCy, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "y2": "neumann",
+
+    // The wall at the smallest z.
+    // Fortran: EVD_BCz, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "z1": "neumann",
+
+    // The wall at the largest z.
+    // Fortran: EVD_BCz, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "z2": "neumann"
+  },
+
+  // ---- Electric potential at the walls ----
+  // The original gives one value per axis, EVD_Pot_X, EVD_Pot_Y or EVD_Pot_Z, to both walls of the
+  // axis.
+  "electric_potential_boundary": {
+    // The wall at the smallest x.
+    // Fortran: EVD_Pot_X, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "x1": "neumann",
+
+    // The wall at the largest x.
+    // Fortran: EVD_Pot_X, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "x2": "neumann",
+
+    // The wall at the smallest y.
+    // Fortran: EVD_Pot_Y, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "y1": "neumann",
+
+    // The wall at the largest y.
+    // Fortran: EVD_Pot_Y, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "y2": "neumann",
+
+    // The wall at the smallest z.
+    // Fortran: EVD_Pot_Z, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "z1": "neumann",
+
+    // The wall at the largest z.
+    // Fortran: EVD_Pot_Z, Conv.dat (0 is dirichlet, 1 is neumann)
+    // Allowed: one of "dirichlet", "neumann".
+    "z2": "neumann"
+  },
+
+  // ---- Mesh spacing ----
+  "mesh": {
+    // Fortran: delta_x, delta_y, delta_z in MeshStretch.f90 (all 10)
+    // Allowed: number, greater than 0.
+    "tanh_clustering_strength_for_all_axes": 10.0,
+
+    // Fortran: The `X = 0.5d0 + 0.5d0 * tanh(...)` lines of MeshStretch.f90, active in the original
+    "apply_tanh_clustering_towards_walls": false,
+
+    // Fortran: The commented `X = X - a * Sin( 2.D0 * Pi * X )` lines of MeshStretch.f90
+    "apply_sine_distortion_before_tanh_clustering": true,
+
+    // Overrides every other setting of this section. null uses them.
+    // Fortran: None.
+    "read_grid_line_positions_from_this_file": null
+  },
+
+  // ---- Mesh: tanh clustering strength of one axis ----
+  "mesh_tanh_clustering_strength_per_axis": {
+    // null uses mesh.tanh_clustering_strength_for_all_axes.
+    // Fortran: delta_x in MeshStretch.f90 (10)
+    // Allowed: number, greater than 0, or null for "not set".
+    "x": null,
+
+    // null uses mesh.tanh_clustering_strength_for_all_axes.
+    // Fortran: delta_y in MeshStretch.f90 (10)
+    // Allowed: number, greater than 0, or null for "not set".
+    "y": null,
+
+    // null uses mesh.tanh_clustering_strength_for_all_axes.
+    // Fortran: delta_z in MeshStretch.f90 (10)
+    // Allowed: number, greater than 0, or null for "not set".
+    "z": null
+  },
+
+  // ---- Mesh: sine law amplitude ----
+  "mesh_sine_distortion_amplitude": {
+    // Used only when the sine law is on.
+    // Fortran: a = 0.12D0 in MeshStretch.f90
+    "x": 0.12,
+
+    // Used only when the sine law is on.
+    // Fortran: b = 0.12D0 in MeshStretch.f90
+    "y": 0.12,
+
+    // Used only when the sine law is on.
+    // Fortran: c = 0.12D0 in MeshStretch.f90
+    "z": 0.12
+  },
+
+  // ---- Mesh: sine law waves ----
+  "mesh_sine_distortion_number_of_waves": {
+    // Used only when the sine law is on.
+    // Fortran: None. The commented line of MeshStretch.f90 has one wave.
+    // Allowed: whole number, at least 1.
+    "x": 1,
+
+    // Used only when the sine law is on.
+    // Fortran: None. The commented line of MeshStretch.f90 has one wave.
+    // Allowed: whole number, at least 1.
+    "y": 1,
+
+    // Used only when the sine law is on.
+    // Fortran: None. The commented line of MeshStretch.f90 has one wave.
+    // Allowed: whole number, at least 1.
+    "z": 1
+  },
+
+  // ---- Time averages and Fourier modes ----
+  "time_averaging": {
+    // Fortran: I_Fourier, Conv.dat (inverted: I_Fourier = 0 is true here)
+    "accumulate_time_averages_and_fourier_modes": false,
+
+    // May be empty.
+    // Fortran: N_Fourier and Omega(i), Conv.dat
+    // Both frequencies of the Conv.dat that the original ships with, to show the form of a list of
+    // several; its N_Fourier is 1, so the original reads only the first. They matter only while
+    // time averaging is on.
+    "fourier_angular_frequencies": [1.17114,3.32]
+  },
+
+  // ---- Checks and diagnostics ----
+  // None of them changes the solution.
+  "diagnostics": {
+    // Fortran: Icheck, Conv.dat (inverted: Icheck = 0 is true here); the Check subroutine of
+    // check_3D.f90 and the routines it calls (FDdiv, GradPx/y/z, VgrTmp, VgrdVx/y/z)
+    "print_conservation_checks_to_terminal": false,
+
+    // Used only when the checks are on.
+    // Fortran: None. The original checks at every step.
+    // Allowed: whole number, at least 1.
+    "conservation_check_every_this_many_time_steps": 1
+  },
+
+  // ---- History probe ----
+  // The probe is the grid cell whose centre is nearest the position, not counting the cells at the
+  // walls. Positions are in the units of the cavity: 0 to the aspect ratio along x, 0 to the width
+  // ratio along y and 0 to 1 along z. A null position is the middle cell, number (N+2)/2 of the
+  // grid along that axis, where the original puts the probe along y and z.
+  //
+  // The temperature is read at the centre of the cell and the z velocity at the face above it, as
+  // the original reads both with the one index. The top cell has no face above it, so a probe whose
+  // nearest cell is the top one reads the z velocity of the face below it.
+  "history_probe_position": {
+    // Fortran: i_x_write, the cell centre nearest x = 0.05 (`MinLoc(abs(X12(1:Nx1) - 0.05D0))`) in
+    // Solution_time_Q2D.f90
+    // Allowed: number, at least 0, or null for "not set".
+    "x": 0.05,
+
+    // Fortran: j_y_write = Ny2 / 2 in Solution_time_Q2D.f90
+    // Allowed: number, at least 0, or null for "not set".
+    "y": null,
+
+    // Fortran: k_z_write = Nz2 / 2 in Solution_time_Q2D.f90
+    // Allowed: number, at least 0, or null for "not set".
+    "z": null
+  },
+
+  // ---- Extra history probes ----
+  // Entry k of the lists x, y and z is the position of extra probe k, which writes
+  // History_extra_k.dat in the form of History.dat. The lists that are not empty must be equally
+  // long. An empty list puts every extra probe at the middle cell along its axis; unlike
+  // history_probe_position, an extra probe has no x = 0.05.
+  "history_probe_extra_positions": {
+    // Fortran: None.
+    "x": [],
+
+    // Fortran: None.
+    "y": [],
+
+    // Fortran: None.
+    "z": []
+  },
+
+  // ---- Restart and checkpoints ----
+  "restart": {
+    // null starts a fresh run.
+    // Fortran: A negative Iprint in Conv.dat, with the file Conv.ddd read by Init (init_3D.f90)
+    "resume_from_this_restart_file": null,
+
+    // Fortran: None. The original read only Conv.ddd.
+    // Allowed: one of "detect_from_the_file_itself", "this_programs_checkpoint", "original_fortran_conv_ddd".
+    //   "detect_from_the_file_itself": Decides from the file: this program's checkpoint starts with a mark that Conv.ddd cannot have.
+    //   "this_programs_checkpoint": The file must be a checkpoint.cfdc of this program; the program stops if it is not.
+    //   "original_fortran_conv_ddd": The file must be the original's Conv.ddd; the program stops if it is not.
+    "restart_file_format": "detect_from_the_file_itself",
+
+    // Fortran: Mesh_Intrp.f90, which is run before the solver on a new grid
+    "interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs": false,
+
+    // Fortran: The commented `Tstart = 0.d0` after the restart reads in init_3D.f90
+    "reset_clock_to_zero_after_reading": false,
+
+    // Fortran: Iprint, Conv.dat: the original rewrites Conv.ddd every Iprint steps
+    // Allowed: whole number, at least 1.
+    "write_checkpoint_every_this_many_time_steps": 1000,
+
+    // Fortran: Outp (outp_3D.f90), which writes Conv.ddd, unit 3, every Iprint steps and at the end
+    "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint": false
+  },
+
+  // ---- Output files ----
+  "output": {
+    // Fortran: Write (25) and Write (26) in Solution_time_Q2D.f90
+    "write_serie_dat_and_history_dat": true,
+
+    // Fortran: Nwrite = 1 and the commented guard in Solution_time_Q2D.f90
+    // Allowed: whole number, at least 1.
+    "write_serie_dat_and_history_dat_every_this_many_time_steps": 1,
+
+    // Fortran: Open (77, file='Cpu.dat') in ConvMain_3D_Q2D.f90, which nothing writes to; the `Time
+    // integration lasted` screen line is in Solution_time_Q2D.f90
+    "write_wall_clock_seconds_to_cpu_dat": false,
+
+    // Fortran: `Write (*,*) ' Initial: Nu=', Nusselt(), ' Ekin=', Ekinem()` in
+    // Solution_time_Q2D.f90
+    "print_initial_nusselt_and_kinetic_energy": true,
+
+    // Write Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat when the run ends.
+    // Fortran: The commented `Call Point_Write` lines after label 880 of Solution_time_Q2D.f90
+    "write_tecplot_field_snapshots_at_end_of_run": false,
+
+    // The six files of write_tecplot_field_snapshots_at_end_of_run into a new folder every this
+    // many steps; 0 writes none.
+    // Fortran: None. The original writes these files only after the time loop.
+    // Allowed: whole number, at least 0.
+    "write_tecplot_field_snapshots_every_this_many_time_steps": 0,
+
+    // Fortran: `Open (4, file='SteadyState.ddd')` in ConvMain_3D_Q2D.f90 and the five commented
+    // `Write (4)` lines after `Call Solution_time`
+    "write_steady_state_ddd_at_end_of_run": false,
+
+    // Needs time averaging.
+    // Fortran: `Open (61, file='Pres_av.dat')` in ConvMain_3D_Q2D.f90 and the commented `Call
+    // Point_Write (... 61, 'Prs ')` in Plot_Amplitude
+    "write_pres_av_dat_pressure_average": false,
+
+    // Tmpr_Yaverage.dat then shows the full temperature.
+    // Fortran: The three commented lines `Tr(0:Nx2,k) = Tr(0:Nx2,k) + Teta(0:Nx2, Ny2/2, k)` in
+    // Average_flow, Yaverage.f90
+    "add_conduction_profile_to_y_averaged_temperature": false,
+
+    // Fortran: Subroutine PrMesh of prmesh.f90, called from Solution_time_Q2D.f90
+    "print_mesh_tables_to_conv_out": true
+  },
+
+  // ---- GPU placement ----
+  // Fields on different GPUs are solved at the same time. A GPU that the computer lacks stops the
+  // run before it starts.
+  //
+  // The placement that measured fastest on two GPUs gives each GPU two fields solved by the Thomas
+  // algorithm and one by eigendecomposition, which also gives them the same memory. At 448 x 448 x
+  // 448 in double precision, one run of each, it took 2.90 s per step, against 3.20 s for
+  // temperature, velocity.x and pressure on GPU 0 with the rest on GPU 1, 3.47 s on one GPU, and
+  // about 4.1 s for {temperature, velocity.y, electric_potential} against {velocity.x, velocity.z,
+  // pressure} in either order: avoid that split. `bash Tests/cfdSolver/gpu_placement_trial.sh`
+  // times the twelve placements on your machine, and program.what_to_do_with_this_file set to
+  // "measure_speed" times any one. At small grids a run that fits on one GPU is faster there (the
+  // split took 1.07 to 1.10 times as long at 100 x 100 x 100): split only a large grid or one that
+  // does not fit.
+  "gpu": {
+    // Fortran: None.
+    // Allowed: one of "automatic", "direct", "copy".
+    //   "automatic": Reads directly if the machine's GPUs can read each other's memory, and copies if they cannot.
+    //   "direct": Each GPU reads the other's memory in place. Stops with an error on a machine where the GPUs cannot.
+    //   "copy": Each GPU first copies what it needs from the other, through the computer's memory if need be. Works on any machine.
+    "how_gpus_share_fields": "automatic",
+
+    // ---- GPU: temperature ----
+    "temperature": {
+      // Numbered as nvidia-smi numbers them.
+      // Fortran: None.
+      // Allowed: whole number, at least 0.
+      // A computer with one GPU needs every field on GPU 0.
+      "gpu_index_that_holds_and_solves_this_field": 0,
+
+      // Solve the temperature's Helmholtz equation with the Thomas algorithm along y.
+      // Fortran: The `EVD_Thomas (TmpNew ...` call in time_step_Q2D.f90
+      "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+    },
+
+    // ---- GPU: velocity ----
+    "velocity": {
+      // ---- GPU: x velocity ----
+      "x": {
+        // Numbered as nvidia-smi numbers them.
+        // Fortran: None.
+        // Allowed: whole number, at least 0.
+        "gpu_index_that_holds_and_solves_this_field": 0,
+
+        // Solve the x velocity's Helmholtz equation with the Thomas algorithm along y.
+        // Fortran: The `EVD_Thomas (VMxNew ...` call in time_step_Q2D.f90
+        "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+      },
+
+      // ---- GPU: y velocity ----
+      "y": {
+        // Numbered as nvidia-smi numbers them.
+        // Fortran: None.
+        // Allowed: whole number, at least 0.
+        // A computer with one GPU needs every field on GPU 0.
+        "gpu_index_that_holds_and_solves_this_field": 0,
+
+        // Solve the y velocity's Helmholtz equation with the Thomas algorithm along y.
+        // Fortran: The `EVD_Thomas (VMyNew ...` call in time_step_Q2D.f90
+        "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+      },
+
+      // ---- GPU: z velocity ----
+      "z": {
+        // Numbered as nvidia-smi numbers them.
+        // Fortran: None.
+        // Allowed: whole number, at least 0.
+        "gpu_index_that_holds_and_solves_this_field": 0,
+
+        // Solve the z velocity's Helmholtz equation with the Thomas algorithm along y.
+        // Fortran: The `EVD_Thomas (VMzNew ...` call in time_step_Q2D.f90
+        "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
+      }
+    },
+
+    // ---- GPU: pressure ----
+    "pressure": {
+      // Numbered as nvidia-smi numbers them.
+      // Fortran: None.
+      // Allowed: whole number, at least 0.
+      // A computer with one GPU needs every field on GPU 0.
+      "gpu_index_that_holds_and_solves_this_field": 0,
+
+      // Solve the pressure's Poisson equation with the Thomas algorithm along y.
+      // Fortran: The `EVDmethod (Dprs ...` call in time_step_Q2D.f90, with the `EVD_Thomas (Dprs
+      // ...` call beside it commented out
+      "use_thomas_algorithm_instead_of_eigendecomposition_along_y": false
+    },
+
+    // ---- GPU: electric potential ----
+    "electric_potential": {
+      // Numbered as nvidia-smi numbers them.
+      // Fortran: None.
+      // Allowed: whole number, at least 0.
+      "gpu_index_that_holds_and_solves_this_field": 0,
+
+      // Solve the electric potential's Poisson equation with the Thomas algorithm along y.
+      // Fortran: The `EVDmethod (Potential ...` call in Get_Potential of EM_forcing.f90, with the
+      // `EVD_Thomas (Potential ...` call beside it commented out
+      "use_thomas_algorithm_instead_of_eigendecomposition_along_y": false
+    }
+  },
+
+  // ---- Lyapunov exponents and the attractor dimension ----
+  // A file that gives number_of_exponents_to_find, number_of_intervals, time_steps_per_interval,
+  // perturbation_length and warm_up_time_steps_before_measuring, and not null, measures the
+  // Lyapunov exponents of the flow that the rest of the file describes: "run" makes the measurement
+  // in place of a run and writes no file, and "check" and "measure_speed" say what the measurement
+  // needs and how long it takes. A file that leaves those five null, as they are, does not measure
+  // anything, and one that gives some and not all of them is refused. gpu_of_each_engine says where
+  // to measure and may stay null. A solver of the measurement needs every field on one GPU: the gpu
+  // settings put them there, or gpu_of_each_engine puts a complete solver on each of several GPUs.
+  // The program steps the flow, from its restart file if restart.resume_from_this_restart_file
+  // names one, together with one perturbed copy of it for each exponent. After every interval the
+  // perturbations are made orthonormal again, and an exponent is the average growth rate of its
+  // perturbation, per unit of simulated time. The Kaplan-Yorke dimension is found from the
+  // exponents in decreasing order; if their sum is not negative it is only a lower bound, printed
+  // with >=, and more exponents are needed. A measurement takes (number_of_exponents_to_find + 1) *
+  // number_of_intervals * time_steps_per_interval steps of the solver, and the warm-up steps, and
+  // prints nothing until it is done. Each setting is null until the file gives it, because how long
+  // a measurement must be, and how small its perturbations, depend on the flow, and only the person
+  // who asks knows.
+  "lyapunov_exponents": {
+    // How many of the largest exponents to find.
+    // Fortran: None.
+    // Allowed: whole number, at least 1, or null for "not set".
+    "number_of_exponents_to_find": 1,
+
+    // The intervals the run is cut into; each ends by making the perturbations orthonormal again.
+    // Fortran: None.
+    // Allowed: whole number, at least 1, or null for "not set".
+    "number_of_intervals": 1000,
+
+    // Time steps of numerics.time_step_size in one interval.
+    // Fortran: None.
+    // Allowed: whole number, at least 1, or null for "not set".
+    "time_steps_per_interval": 500,
+
+    // The length of each perturbation in the Euclidean norm over every number of the state.
+    // Fortran: None.
+    // Allowed: number, greater than 0, or null for "not set".
+    "perturbation_length": 1e-06,
+
+    // Steps that the unperturbed flow takes first, which are not measured.
+    // Fortran: None.
+    // Allowed: whole number, at least 0, or null for "not set".
+    "warm_up_time_steps_before_measuring": 500000,
+
+    // The GPU of each engine, where an engine is a complete solver; the engines take the paths of
+    // the measurement between them.
+    // Fortran: None.
+    // Allowed: list of whole numbers, each at least 0, or null for "not set".
+    "gpu_of_each_engine": null
+  }
+}

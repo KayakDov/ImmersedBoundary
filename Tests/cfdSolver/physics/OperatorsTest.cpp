@@ -10,6 +10,7 @@
 #include "physics/Operators.cuh"
 #include "CfdTestHelpers.h"
 #include "CfdTestPhysicsHelpers.h"
+#include "common/RandomNumbers.h"
 #include <algorithm>
 #include <random>
 #include <vector>
@@ -18,11 +19,13 @@ using std::vector;
 
 namespace {
 
-std::mt19937 rng(777);
-std::uniform_real_distribution<double> dist(-1.0, 1.0);
-double R() { return dist(rng); }
+test_random::UnitRange R(777);
 
-/// @brief Checks temperatureAdvection against a ghost-padded, non-simplified reference, across every boundary-condition combination.
+/**
+ * @brief Checks temperatureAdvection against a ghost-padded, non-simplified reference, across every boundary-condition combination.
+ *
+ * The reference reads Teta directly (NOT through ghost-fill) at every absolute x index, exactly matching the real Fortran init loop's direct-formula boundary coverage.
+ */
 void CheckTemperatureAdvection(int nx1, int ny1, int nz1, BoundaryKind bx, BoundaryKind by, BoundaryKind bz,
                                 const cfdtest::Sp& sp, cfdtest::MismatchCollector& mismatches) {
     int nx = nx1 - 1, ny = ny1 - 1, nz = nz1 - 1, ny2 = ny1 + 1, nz2 = nz1 + 1;
@@ -40,9 +43,6 @@ void CheckTemperatureAdvection(int nx1, int ny1, int nz1, BoundaryKind bx, Bound
     cfdtest::FillTempGhosts(tmpr, bx, by, bz);
     cfdtest::FillVelGhostsZero(vx); cfdtest::FillVelGhostsZero(vy); cfdtest::FillVelGhostsZero(vz);
 
-    /* Reference: Teta read directly (NOT through ghost-fill) at every
-       absolute x index, exactly matching the real Fortran init loop's
-       direct-formula boundary coverage. */
     auto tetaAt = [&](int i) { return buoyancyByX[i]; };
 
     for (int i = 1; i <= nx1; ++i) { double px = 0.5 / sp.hx12[i - 1];

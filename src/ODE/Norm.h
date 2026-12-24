@@ -21,6 +21,7 @@
 template<typename Real>
 class Norm {
 public:
+    /// @brief Lets a norm be deleted through the base class.
     virtual ~Norm() = default;
 
     /**
@@ -36,31 +37,34 @@ public:
     };
 };
 
+/// @return The Euclidean norm over every entry, which is the default.
 template<typename Real>
 const Norm<Real>& euclideanNorm() {
     static const Norm<Real> instance;
     return instance;
 }
 
-template<typename Real>
-__global__ void abs(Real* src, Real* dst) {
-    if (size_t id = idx(); id == 0) *dst = *src < 0 ? -*src : *src;
-}
-
+/**
+ * @brief The absolute value of one entry, as a pseudo-norm.
+ *
+ * The one-entry counterpart of NormRows, for measuring growth along a
+ * single coordinate.
+ */
 template<typename Real>
 class Norm1d : public Norm<Real> {
 public:
-    const size_t dim;
+    const size_t dim; ///< The index of the entry that is measured.
 
+    /// @param dim The index of the one entry that is measured.
     Norm1d(const size_t dim) : dim(dim) {}
 
+    /// @brief Writes the absolute value of entry `dim` of `src` to `result`, on `handle`'s stream.
     void measure(
         const Vec<Real>& src,
         Singleton<Real> result,
         Handle& handle
     ) const override {
-        abs<<<1, 1, 0, handle>>>(src.get(dim).data(), result.data());
-
+        src.subVec(dim, 1).absSum(result, &handle);
     }
 };
 
@@ -68,23 +72,25 @@ public:
  * @brief The Euclidean norm over a window of rows, first through
  *        first + count - 1.
  *
- * The many-row counterpart of Norm1d. The vector is assumed contiguous,
- * as a column of a Mat is.
+ * The many-row counterpart of Norm1d.
  */
 template<typename Real>
 class NormRows : public Norm<Real> {
 public:
-    const size_t first;
-    const size_t count;
+    const size_t first; ///< The first row of the window.
+    const size_t count; ///< How many rows the window holds.
 
+    /// @param first The first row of the window.
+    /// @param count How many rows the window holds.
     NormRows(const size_t first, const size_t count) : first(first), count(count) {}
 
+    /// @brief Writes the Euclidean length of the window of rows of `src` to `result`, on `handle`'s stream.
     void measure(
         const Vec<Real>& src,
         Singleton<Real> result,
         Handle& handle
     ) const override {
-        src.vec(first, 1, count).norm(result, handle);
+        src.subVec(first, count).norm(result, handle);
     }
 };
 

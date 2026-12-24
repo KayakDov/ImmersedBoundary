@@ -9,12 +9,20 @@
 #include <cmath>
 
 
+namespace {
+
+/// @return A running total shaped like the velocity component along `axis` and updated on that component's stream.
+template<typename Real>
+RunningTotal<Real> velocityTotalOf(FlowFields<Real>& fields, size_t axis) {
+    return RunningTotal<Real>(fields.velocity[axis].currentField(), fields.velocity[axis].handle());
+}
+
+} // namespace
+
 template<typename Real>
 TimeAverage<Real>::TimeAverage(const SimulationConfig& config, FlowFields<Real>& fields)
     : config_(config), fields_(fields),
-      velocity_{RunningTotal<Real>(fields.velocity[0].currentField(), fields.velocity[0].handle()),
-                RunningTotal<Real>(fields.velocity[1].currentField(), fields.velocity[1].handle()),
-                RunningTotal<Real>(fields.velocity[2].currentField(), fields.velocity[2].handle())},
+      velocity_(velocityTotalOf(fields, 0), velocityTotalOf(fields, 1), velocityTotalOf(fields, 2)),
       temperature_(fields.temperature.currentField(), fields.temperature.handle()),
       pressure_(fields.pressure, fields.pressureCorrection.handle()) {
     for (size_t mode = 0; mode < config.fourierFrequencies.size(); ++mode) {
@@ -37,11 +45,10 @@ void TimeAverage<Real>::accumulate(double elapsedTime) {
     }
 }
 
-/// Averages divide by the configured run duration, as the original does; Fourier amplitudes carry an extra factor of 2.
 template<typename Real>
 void TimeAverage<Real>::scaleAccumulators() {
     const Real inverseDuration = Real(1) / (Real)config_.runDuration;
-    for (RunningTotal<Real>& total : velocity_) total.multiply(inverseDuration);
+    for (size_t axis = 0; axis < 3; ++axis) velocity_[axis].multiply(inverseDuration);
     temperature_.multiply(inverseDuration);
     pressure_.multiply(inverseDuration);
     for (RunningTotal<Real>& total : cosines_) total.multiply(Real(2) * inverseDuration);
@@ -55,7 +62,6 @@ std::vector<HostField<Real>> TimeAverage<Real>::downloadModes(const std::vector<
     return amplitudes;
 }
 
-/// The old time levels stay as they are; only the current level is overwritten.
 template<typename Real>
 void TimeAverage<Real>::replaceFlowWithAverages() {
     for (size_t axis = 0; axis < 3; ++axis) fields_.velocity[axis].replaceCurrent(velocity_[axis].cells());

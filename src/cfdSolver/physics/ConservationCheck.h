@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include "../SimulationConfig.h"
+#include "../config/SimulationConfig.h"
 #include "../fields/FlowFields.h"
 #include "../setup/DeviceMesh.h"
 #include "Operators.cuh"
@@ -89,6 +89,26 @@ public:
     void run();
 
 private:
+    /// @brief The views, on one GPU, of the fields that the kernels of a check read.
+    struct Views {
+        XYZ<FieldView<Real>> started; ///< The velocity the step started from.
+        XYZ<FieldView<Real>> solved;  ///< The velocity the step produced.
+        FieldView<Real> pressure;     ///< The pressure the step produced.
+        FieldView<Real> temperature;  ///< The temperature the step started from.
+    };
+
+    /// @return The views, on the GPU of `hand`, of the fields that the check reads.
+    Views viewsOn(Handle& hand);
+
+    /// @brief Enqueues, on `hand`, the kernels that find the largest divergence and where it lies.
+    void launchDivergenceKernels(Handle& hand, const Views& views);
+
+    /// @brief Enqueues, on `hand`, the kernels that integrate the work of the pressure, the temperature and the velocity.
+    void launchWorkKernels(Handle& hand, const Views& views);
+
+    /// @return The report that the numbers in host_ make, once they have been read back from results_.
+    ConservationReport<Real> reportFromHost() const;
+
     const DeviceMeshes<Real>& meshes_;
     FlowFields<Real>& fields_;
     WallBoundaries temperatureBoundaries_;

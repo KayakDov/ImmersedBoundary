@@ -14,6 +14,8 @@
 #include <gtest/gtest.h>
 #include "setup/AverageFlow.h"
 #include "GoldenSupport.h"
+#include "common/FileText.h"
+#include "common/RandomNumbers.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -27,15 +29,18 @@
 
 namespace {
 
-std::mt19937 rng(20261108);
-std::uniform_real_distribution<double> dist(-1.0, 1.0);
-double R() { return dist(rng); }
+using test_files::textOf;
+
+test_random::UnitRange R(20261108);
 
 /// @brief A 2D host array indexed like AverageFlow.cu's own private Plane. Reproduced here rather
 /// than reused because that type is an anonymous-namespace implementation detail with no public header.
 struct Array2D {
+    /// @brief Makes an array of zeros for the indices 0 to ni and 0 to nk.
     Array2D(int ni, int nk) : nk_(nk), data_((size_t)(ni + 1) * (size_t)(nk + 1), 0.0) {}
+    /// @return The element at (i, k), which can be changed.
     double& operator()(int i, int k) { return data_[(size_t)i * (size_t)(nk_ + 1) + (size_t)k]; }
+    /// @return The element at (i, k).
     double operator()(int i, int k) const { return data_[(size_t)i * (size_t)(nk_ + 1) + (size_t)k]; }
     int nk_;
     std::vector<double> data_;
@@ -180,12 +185,6 @@ std::string ValueAfter(const std::string& text, const std::string& label) {
     return "";
 }
 
-/// @return The whole text of a file.
-std::string ReadAll(const std::filesystem::path& path) {
-    std::ifstream in(path);
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
 /// @brief Runs AverageFlow::run on one scenario and checks its two output files, its console
 /// line and its Conv.out lines against the reference.
 void CheckScenario(int nx, int ny, int nz, const WallBoundaries& temperatureBoundaries) {
@@ -202,19 +201,19 @@ void CheckScenario(int nx, int ny, int nz, const WallBoundaries& temperatureBoun
 
     WriteReferenceTecplot(refPsiPath.string(), ref.psi, s.mesh.centres().x, s.mesh.centres().z, nx + 2, nz + 2, "Psi");
     WriteReferenceTecplot(refTmprPath.string(), ref.tr, s.mesh.centres().x, s.mesh.centres().z, nx + 2, nz + 2, "Tmpr");
-    const auto psiCmp = cfd_golden::compareTables(refPsiPath, psiPath, /*tecplot=*/true);
+    const auto psiCmp = cfd_golden::compareTables(refPsiPath, psiPath, cfd_golden::kTecplotFile);
     EXPECT_EQ(psiCmp.mismatches, 0u) << psiCmp.summary();
-    const auto tmprCmp = cfd_golden::compareTables(refTmprPath, tmprPath, /*tecplot=*/true);
+    const auto tmprCmp = cfd_golden::compareTables(refTmprPath, tmprPath, cfd_golden::kTecplotFile);
     EXPECT_EQ(tmprCmp.mismatches, 0u) << tmprCmp.summary();
 
-    const std::string convOut = ReadAll(dir / "Conv.out");
+    const std::string convOut = textOf(dir / "Conv.out");
     cfd_golden::Comparison scalarCmp;
     for (const std::string* text : {&console, &convOut}) {
-        cfd_golden::compareNumber(scalarCmp, "2D Nusselt number", ValueAfter(*text, "2D Nusselt number"), Format15g(ref.nusselt2D), true);
-        cfd_golden::compareNumber(scalarCmp, "2D kinetic energy", ValueAfter(*text, "2D kinetic energy"), Format15g(ref.ekinem2D), true);
+        cfd_golden::compareNumber(scalarCmp, "2D Nusselt number", ValueAfter(*text, "2D Nusselt number"), Format15g(ref.nusselt2D), cfd_golden::kUsualPrintedTolerance);
+        cfd_golden::compareNumber(scalarCmp, "2D kinetic energy", ValueAfter(*text, "2D kinetic energy"), Format15g(ref.ekinem2D), cfd_golden::kUsualPrintedTolerance);
     }
     cfd_golden::compareNumber(scalarCmp, "MaxPsi_average", ValueAfter(console, "MaxPsi_average"),
-                              Format15g(LargestMagnitude(ref.psi) / s.gravitationalScale), true);
+                              Format15g(LargestMagnitude(ref.psi) / s.gravitationalScale), cfd_golden::kUsualPrintedTolerance);
     EXPECT_EQ(scalarCmp.mismatches, 0u) << scalarCmp.summary();
     EXPECT_EQ(convOut.find("MaxPsi_average"), std::string::npos) << "the largest stream function belongs on the console only";
 }

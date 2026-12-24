@@ -32,17 +32,27 @@ void appendTriple(std::FILE* file, double first, double second, double third) {
 } // namespace
 
 RunLog::RunLog(const SimulationConfig& config) : directory_(createDirectory(config.outputDirectory)) {
-    if (config.writeSerieAndHistory) {
-        serie_ = openFile(path("Serie.dat"), "a");
-        history_ = openFile(path("History.dat"), "a");
-        for (size_t probe = 0; probe < config.extraHistoryProbeCount(); ++probe)
-            extraHistory_.push_back(openFile(path(extraHistoryFileName(probe).c_str()), "a"));
-    }
+    if (config.writeSerieAndHistory) openSerieAndHistory(config);
+    openConvOut(config);
+    if (config.writeCpuTime) cpu_ = openFile(path("Cpu.dat"), "a");
+    openLegacyFiles(config);
+}
+
+void RunLog::openSerieAndHistory(const SimulationConfig& config) {
+    serie_ = openFile(path("Serie.dat"), "a");
+    history_ = openFile(path("History.dat"), "a");
+    for (size_t probe = 0; probe < config.extraHistoryProbeCount(); ++probe)
+        extraHistory_.push_back(openFile(path(extraHistoryFileName(probe).c_str()), "a"));
+}
+
+void RunLog::openConvOut(const SimulationConfig& config) {
     convOut_ = openFile(path("Conv.out"), "w");
     std::fprintf(convOut_.get(), "cfdSolver run: Nx=%d Ny=%d Nz=%d  AspRa=%.8g WidRa=%.8g Gr=%.8g Prandtl=%.8g Hartmann=%.8g\n",
                  config.gridIntervals.x, config.gridIntervals.y, config.gridIntervals.z, config.aspectRatio, config.widthRatio, config.grashof, config.prandtl, config.hartmann);
     std::fflush(convOut_.get());
-    if (config.writeCpuTime) cpu_ = openFile(path("Cpu.dat"), "a");
+}
+
+void RunLog::openLegacyFiles(const SimulationConfig& config) {
     for (const char* name : kLegacyFiles) {
         if (config.writeCpuTime && std::string(name) == "Cpu.dat") continue;
         openFile(path(name), "a");

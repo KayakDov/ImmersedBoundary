@@ -32,34 +32,28 @@
 
 #include "CfdSimulation.h"
 #include "FileActions.h"
-#include "SimulationConfig.h"
-#include "SimulationConfigSchema.h"
+#include "config/SimulationConfig.h"
+#include "config/SimulationConfigSchema.h"
+#include "common/TextChecks.h"
+#include "common/FileText.h"
+#include "resources/MachineResources.h"
+#include "common/TemporaryFolder.h"
+#include "FinishedRun.h"
+#include "config/ShippedDocuments.h"
+#include "ConfigInFolder.h"
 
 namespace {
 
 using json = nlohmann::json;
-
-/// @return The number of CUDA devices; 0 if the query fails.
-int deviceCount() {
-    int count = 0;
-    return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
-}
-
-/// @return Whether `text` contains `part`.
-bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
-
-/// @return The text of the file at `path`, or an empty string if there is no such file.
-std::string textOf(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-/// @return How many times `part` occurs in `text`, not counting overlaps.
-int occurrences(const std::string& text, const std::string& part) {
-    int count = 0;
-    for (size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size())) ++count;
-    return count;
-}
+using cfd_configs::configInFolder;
+using cfd_runs::FinishedRun;
+using cfd_runs::capturedRun;
+using resource_estimate::countGpus;
+using shipped_documents::shippedExampleFilePath;
+using test_files::TemporaryFolder;
+using test_files::textOf;
+using test_text::contains;
+using test_text::occurrences;
 
 /// @brief Entries that a test adds to the file that gives only what Conv.dat must give.
 struct MoreSettings {
@@ -92,77 +86,17 @@ std::string fileGivingOnlyWhatConvDatMustGive(const MoreSettings& more) {
 })";
 }
 
-/// @brief What a run printed to the terminal, and the files it left.
-struct FinishedRun {
-    std::string terminal;         ///< Everything the run printed to the terminal.
-    std::filesystem::path folder; ///< The folder the run's files are in.
-    std::string convOut;          ///< The text of Conv.out.
-
-    /// @return Whether the run left a file called `name`.
-    bool left(const std::string& name) const { return std::filesystem::exists(folder / name); }
-
-    /// @return The size in bytes of the file called `name`; 0 if it does not exist.
-    uintmax_t sizeOf(const std::string& name) const { return left(name) ? std::filesystem::file_size(folder / name) : 0; }
-
-    /// @return The number of lines of the file called `name`; 0 if it does not exist.
-    int linesOf(const std::string& name) const {
-        int lines = 0;
-        for (char c : textOf(folder / name)) lines += c == '\n';
-        return lines;
-    }
-
-    /// @return The names of the four outputs that are on by default and can each be switched off, those of them that this run produced, separated by spaces.
-    std::string defaultOutputsPresent() const {
-        std::string present;
-        const auto add = [&present](bool produced, const char* name) { if (produced) present += (present.empty() ? "" : " ") + std::string(name); };
-        add(contains(terminal, " Initial: Nu="), "initial-line");
-        add(contains(convOut, "          X mesh\n"), "mesh-tables");
-        add(left("Serie.dat") && left("History.dat"), "serie-and-history");
-        add(left("Conv.ddd"), "conv-ddd");
-        return present;
-    }
-};
-
-/// @brief A folder in the temporary directory that is emptied and removed when the object goes.
-class TemporaryFolder {
-public:
-    TemporaryFolder() : path_(std::filesystem::temp_directory_path() / ("cfd_default_run_test_" + std::to_string(::getpid()))) {
-        std::filesystem::remove_all(path_);
-        std::filesystem::create_directories(path_);
-    }
-    ~TemporaryFolder() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
-    }
-    TemporaryFolder(const TemporaryFolder&) = delete;
-    TemporaryFolder& operator=(const TemporaryFolder&) = delete;
-
-    /// @return The path of the folder `name` inside this one, which the run will create.
-    std::filesystem::path subfolder(const std::string& name) const { return path_ / name; }
-
-private:
-    std::filesystem::path path_;
-};
-
-/**
- * @param folder The folder the run's files go into.
- * @param start Starts the run.
- * @return What the run printed to the terminal, and where its files are. A run that throws has its terminal taken back first, so that it is not left captured.
- */
-FinishedRun capturedRun(const std::filesystem::path& folder, const std::function<void()>& start) {
-    FinishedRun run;
-    run.folder = folder;
-    testing::internal::CaptureStdout();
-    try {
-        start();
-    } catch (...) {
-        run.terminal = testing::internal::GetCapturedStdout();
-        throw;
-    }
-    run.terminal = testing::internal::GetCapturedStdout();
-    run.convOut = textOf(run.folder / "Conv.out");
-    return run;
+/// @return The names of the four outputs that are on by default and can each be switched off, those of them that `run` produced, separated by spaces.
+std::string defaultOutputsPresent(const FinishedRun& run) {
+    const std::vector<std::pair<bool, std::string>> outputs = {{contains(run.terminal, " Initial: Nu="), "initial-line"}, {contains(run.convOut, "          X mesh\n"), "mesh-tables"},
+                                                              {run.left("Serie.dat") && run.left("History.dat"), "serie-and-history"}, {run.left("Conv.ddd"), "conv-ddd"}};
+    std::string present;
+    for (const auto& [produced, name] : outputs) if (produced) present += (present.empty() ? "" : " ") + name;
+    return present;
 }
+
+/// What the names of the folders that the tests of this file make start with.
+constexpr const char* kFolderName = "cfd_default_run_test_";
 
 /**
  * @param folders Where the test's runs may leave their files.
@@ -171,9 +105,8 @@ FinishedRun capturedRun(const std::filesystem::path& folder, const std::function
  * @return What running the file printed and left.
  */
 FinishedRun runOf(const TemporaryFolder& folders, const std::string& name, const MoreSettings& more) {
-    SimulationConfig config = SimulationConfig::loadFromText(fileGivingOnlyWhatConvDatMustGive(more), "the test");
-    config.outputDirectory = folders.subfolder(name).string();
-    return capturedRun(folders.subfolder(name), [&config] {
+    SimulationConfig config = configInFolder(folders.inside(name).string(), fileGivingOnlyWhatConvDatMustGive(more));
+    return capturedRun(folders.inside(name), [&config] {
         CfdSimulation<double> simulation(config);
         simulation.initialize();
         simulation.run();
@@ -191,11 +124,6 @@ std::set<std::string> filesLeftBy(const FinishedRun& run) {
     std::set<std::string> left;
     for (const auto& entry : std::filesystem::directory_iterator(run.folder)) left.insert(entry.path().filename().string());
     return left;
-}
-
-/// @return The path of the default file for `machine`, which ships in the folder exampleConfigs of docs/cfdSolver, found from the place of this test file, which is two folders below the project root.
-std::filesystem::path shippedDefaultFile(config_schema::ExampleFor machine) {
-    return (std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "docs" / "cfdSolver" / "exampleConfigs" / config_schema::exampleFileName(machine)).lexically_normal();
 }
 
 /// @return What the file at `path` gives, read as the program reads a configuration, which leaves its comments out.
@@ -223,7 +151,7 @@ std::vector<Change> theTinyCase() {
  * @throws std::runtime_error if the file has no such setting, which means that a setting of the tiny case has been renamed.
  */
 json tinyCaseOfTheDefaultFor(config_schema::ExampleFor machine) {
-    json document = parsedFile(shippedDefaultFile(machine));
+    json document = parsedFile(shippedExampleFilePath(machine));
     for (const Change& change : theTinyCase()) {
         const json::json_pointer where(change.first);
         if (!document.contains(where)) throw std::runtime_error(config_schema::exampleFileName(machine) + " has no setting " + change.first);
@@ -251,7 +179,7 @@ std::string writtenInto(const std::filesystem::path& folder, const std::string& 
  * @param nameOfTheCopy The name of the configuration file, which the run's folder holds a copy of.
  */
 void expectTheRunOfTheTinyCase(const FinishedRun& run, const std::string& nameOfTheCopy) {
-    EXPECT_EQ(run.defaultOutputsPresent(), "initial-line mesh-tables serie-and-history conv-ddd") << run.terminal;
+    EXPECT_EQ(defaultOutputsPresent(run), "initial-line mesh-tables serie-and-history conv-ddd") << run.terminal;
     EXPECT_EQ(run.linesOf("Serie.dat"), 6) << "one line for each of the six steps that the tiny case takes";
     std::set<std::string> expected = filesTheReadmeSays();
     expected.insert(nameOfTheCopy);
@@ -265,11 +193,11 @@ void expectTheRunOfTheTinyCase(const FinishedRun& run, const std::string& nameOf
  * @param gpusTheFileUses The GPUs that the file puts the six fields on.
  */
 void expectTheTinyDefaultToRun(config_schema::ExampleFor machine, const std::set<int>& gpusTheFileUses) {
-    const TemporaryFolder folders;
+    const TemporaryFolder folders(kFolderName);
     const std::string name = config_schema::exampleFileName(machine);
-    const std::string file = writtenInto(folders.subfolder("files"), name, tinyCaseOfTheDefaultFor(machine));
+    const std::string file = writtenInto(folders.inside("files"), name, tinyCaseOfTheDefaultFor(machine));
     EXPECT_EQ(SimulationConfig::loadFromFile(file).fieldDevices(), gpusTheFileUses);
-    const std::filesystem::path where = folders.subfolder("run");
+    const std::filesystem::path where = folders.inside("run");
     int status = -1;
     const FinishedRun run = capturedRun(where / "output_1", [&] { status = carryOutWhatTheFileSays(file, where.string()); });
     EXPECT_EQ(status, 0) << run.terminal;
@@ -288,8 +216,8 @@ void expectTheTinyDefaultToRun(config_schema::ExampleFor machine, const std::set
  * has been advanced.
  */
 TEST(DefaultRunTest, AFileThatGivesOnlyWhatConvDatMustGiveRunsAsTheOriginalDoes) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun run = runOf(folders, "defaults", {"", "", ""});
 
     EXPECT_TRUE(contains(run.terminal, " Initial: Nu=")) << run.terminal;
@@ -319,7 +247,7 @@ TEST(DefaultRunTest, AFileThatGivesOnlyWhatConvDatMustGiveRunsAsTheOriginalDoes)
         EXPECT_EQ(run.sizeOf(name), 0u) << "and writes nothing to " << name << " unless asked to";
     }
     EXPECT_FALSE(run.left("Amplitudes.dat")) << "time averaging is off";
-    EXPECT_EQ(run.defaultOutputsPresent(), "initial-line mesh-tables serie-and-history conv-ddd");
+    EXPECT_EQ(defaultOutputsPresent(run), "initial-line mesh-tables serie-and-history conv-ddd");
 
     std::set<std::string> left;
     for (const auto& entry : std::filesystem::directory_iterator(run.folder)) left.insert(entry.path().filename().string());
@@ -334,21 +262,21 @@ TEST(DefaultRunTest, AFileThatGivesOnlyWhatConvDatMustGiveRunsAsTheOriginalDoes)
  * "Time integration lasted" is not among them: the original prints it whatever else is asked, and it stays in every run.
  */
 TEST(DefaultRunTest, EachOutputThatIsOnByDefaultCanBeTurnedOffAndOnlyThatOutputGoes) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun noInitialLine = runOf(folders, "no_initial_line", {"", R"(, "print_initial_nusselt_and_kinetic_energy": false)", ""});
-    EXPECT_EQ(noInitialLine.defaultOutputsPresent(), "mesh-tables serie-and-history conv-ddd");
+    EXPECT_EQ(defaultOutputsPresent(noInitialLine), "mesh-tables serie-and-history conv-ddd");
     EXPECT_TRUE(contains(noInitialLine.terminal, " Time integration lasted "));
 
     const FinishedRun noMeshTables = runOf(folders, "no_mesh_tables", {"", R"(, "print_mesh_tables_to_conv_out": false)", ""});
-    EXPECT_EQ(noMeshTables.defaultOutputsPresent(), "initial-line serie-and-history conv-ddd");
+    EXPECT_EQ(defaultOutputsPresent(noMeshTables), "initial-line serie-and-history conv-ddd");
     EXPECT_TRUE(contains(noMeshTables.convOut, "Nusselt number  =")) << "the rest of Conv.out is still written";
 
     const FinishedRun noSerie = runOf(folders, "no_serie", {"", R"(, "write_serie_dat_and_history_dat": false)", ""});
-    EXPECT_EQ(noSerie.defaultOutputsPresent(), "initial-line mesh-tables conv-ddd");
+    EXPECT_EQ(defaultOutputsPresent(noSerie), "initial-line mesh-tables conv-ddd");
 
     const FinishedRun noConvDdd = runOf(folders, "no_conv_ddd", {"", "", R"(, "restart": { "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint": false })"});
-    EXPECT_EQ(noConvDdd.defaultOutputsPresent(), "initial-line mesh-tables serie-and-history");
+    EXPECT_EQ(defaultOutputsPresent(noConvDdd), "initial-line mesh-tables serie-and-history");
     EXPECT_TRUE(noConvDdd.left("checkpoint.cfdc")) << "this program's own checkpoint is written either way";
 }
 
@@ -357,8 +285,8 @@ TEST(DefaultRunTest, EachOutputThatIsOnByDefaultCanBeTurnedOffAndOnlyThatOutputG
  * wall-clock seconds in it, one line, and the screen line is there whether or not the file is filled.
  */
 TEST(DefaultRunTest, CpuDatHoldsTheIntegrationTimeOnlyWhenAsked) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun empty = runOf(folders, "cpu_empty", {"", "", ""});
     EXPECT_TRUE(empty.left("Cpu.dat"));
     EXPECT_EQ(empty.sizeOf("Cpu.dat"), 0u);
@@ -376,8 +304,8 @@ TEST(DefaultRunTest, CpuDatHoldsTheIntegrationTimeOnlyWhenAsked) {
  * writing to is left as it was found.
  */
 TEST(DefaultRunTest, ASecondRunInTheSameFolderReplacesConvOutContinuesTheSeriesAndLeavesTheUnusedFilesAlone) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const std::string headerOfARun = "cfdSolver run:";
     const std::string earlierSnapshot = "a snapshot that an earlier run left\n";
 
@@ -400,10 +328,10 @@ TEST(DefaultRunTest, ASecondRunInTheSameFolderReplacesConvOutContinuesTheSeriesA
  * folders of the runs before it as they were. Every folder is new, so each Serie.dat holds the six steps of its own run and no others.
  */
 TEST(ShippedDefaultRunTest, EachRunTakesTheNextNumberedFolderWithACopyOfItsFileAndLeavesTheEarlierFoldersAlone) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
-    const std::string file = writtenInto(folders.subfolder("files"), "my_run.json", tinyCaseOfTheDefaultFor(config_schema::ExampleFor::OneGpu));
-    const std::filesystem::path where = folders.subfolder("run");
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
+    const std::string file = writtenInto(folders.inside("files"), "my_run.json", tinyCaseOfTheDefaultFor(config_schema::ExampleFor::OneGpu));
+    const std::filesystem::path where = folders.inside("run");
     for (const char* folder : {"output_1", "output_2", "output_3"}) {
         int status = -1;
         const FinishedRun run = capturedRun(where / folder, [&] { status = carryOutWhatTheFileSays(file, where.string()); });
@@ -419,13 +347,13 @@ TEST(ShippedDefaultRunTest, EachRunTakesTheNextNumberedFolderWithACopyOfItsFileA
  * does not use up a number: the next run that does begin is output_1.
  */
 TEST(ShippedDefaultRunTest, ARunThatCannotBeginLeavesNoFolderAndDoesNotUseUpANumber) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     json document = tinyCaseOfTheDefaultFor(config_schema::ExampleFor::OneGpu);
     document[json::json_pointer("/gpu/temperature/gpu_index_that_holds_and_solves_this_field")] = 99;
-    const std::string bad = writtenInto(folders.subfolder("files"), "bad.json", document);
-    const std::string good = writtenInto(folders.subfolder("files"), "good.json", tinyCaseOfTheDefaultFor(config_schema::ExampleFor::OneGpu));
-    const std::filesystem::path where = folders.subfolder("run");
+    const std::string bad = writtenInto(folders.inside("files"), "bad.json", document);
+    const std::string good = writtenInto(folders.inside("files"), "good.json", tinyCaseOfTheDefaultFor(config_schema::ExampleFor::OneGpu));
+    const std::filesystem::path where = folders.inside("run");
 
     testing::internal::CaptureStderr();
     testing::internal::CaptureStdout();
@@ -450,12 +378,12 @@ TEST(ShippedDefaultRunTest, ARunThatCannotBeginLeavesNoFolderAndDoesNotUseUpANum
  * that is tried.
  */
 TEST(ShippedDefaultRunTest, TheDefaultFileForOneGpuRunsByItsNameWithTheValuesOfATinyCase) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     expectTheTinyDefaultToRun(config_schema::ExampleFor::OneGpu, {0});
 }
 
 /// The same for the default file for two GPUs, which places the six fields on both and so needs both.
 TEST(ShippedDefaultRunTest, TheDefaultFileForTwoGpusRunsByItsNameWithTheValuesOfATinyCase) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two CUDA devices";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two CUDA devices";
     expectTheTinyDefaultToRun(config_schema::ExampleFor::TwoGpus, {0, 1});
 }

@@ -4,6 +4,13 @@
 #include "deviceArrays/headers/Mat.h"
 #include "ODE/ODE.h"
 
+/**
+ * @brief Kernel, launched with one thread: writes the right-hand side of the Lorenz equations at `state + *a * offset` to `dst`.
+ * @param state The point x, y, z.
+ * @param offset The direction in which the point is moved first.
+ * @param dst Receives the derivative.
+ * @param a How far along `offset` the point is moved.
+ */
 template <typename Real>
 __global__ void lorenzDerivative(
     DeviceData1d<Real> state,

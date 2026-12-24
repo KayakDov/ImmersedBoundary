@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-#include "../SimulationConfig.h"
+#include "../config/SimulationConfig.h"
 #include "../fields/HostField.h"
 
 /**

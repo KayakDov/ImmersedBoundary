@@ -18,11 +18,23 @@
   "program": {
     // Fortran: None.
     // Allowed: one of "run", "check", "measure_speed", "find_largest_grid".
-    //   "run": Runs the simulation that the file describes.
-    //   "check": Lists every setting's value and every mistake in the file at once, and says what the run will need (memory on each GPU and of the computer, disk space, time steps) beside what this computer has. Runs nothing.
-    //   "measure_speed": Times a few steps on this computer and says how long the whole run will take. Needs the GPUs that the file names. Writes nothing.
+    //   "run": Runs the simulation that the file describes. A file that gives the settings of lyapunov_exponents measures the Lyapunov exponents of that flow instead and writes no file.
+    //   "check": Lists every setting's value and every mistake in the file at once, and says what the run, or the measurement of the Lyapunov exponents, will need (memory on each GPU and of the computer, disk space, time steps) beside what this computer has. Runs nothing.
+    //   "measure_speed": Times a few steps on this computer and says how long the whole run, or the measurement of the Lyapunov exponents, will take. Needs the GPUs that the file names. Writes nothing.
     //   "find_largest_grid": Says the largest grid that this computer's GPUs hold with this file's settings, in the proportions of grid_length.x, .y and .z and leaving a tenth of each GPU's memory free. Writes nothing.
-    "what_to_do_with_this_file": "run"
+    "what_to_do_with_this_file": "run",
+
+    // How many runs to make, each drawing its random starting values with a seed of its own; with
+    // ranges in the physics section, this many at every point of them.
+    // Fortran: None. The original makes one run.
+    // Allowed: whole number, at least 1.
+    "number_of_runs": 1,
+
+    // The GPU of each run that is made at the same time as the others; null makes the runs one
+    // after the other.
+    // Fortran: None.
+    // Allowed: list of whole numbers, each at least 0, or null for "not set".
+    "gpu_of_each_run_at_the_same_time": null
   },
 
   // ---- Grid ----
@@ -44,6 +56,33 @@
   },
 
   // ---- Physical problem ----
+  // Grashof, Prandtl and Hartmann each take one number, or a range of numbers to run at. A range is
+  // written "range(start, stop, step)", in quotes. It begins at the start, adds the step to get the
+  // next number, and goes on adding the step until the next number would reach the stop; the stop
+  // itself is never used. So "range(1, 10, 2)" is 1, 3, 5, 7 and 9 (the next, 11, is past 10),
+  // "range(0.5, 2, 0.5)" is 0.5, 1 and 1.5, and "range(5, 0, -2)" is 5, 3 and 1, because a negative
+  // step counts down. All three numbers are needed, so write "range(1, 10, 1)" to count by one.
+  // Because the stop is never used, to end at 400 give a stop a little above it: "range(100, 401,
+  // 100)" is 100, 200, 300 and 400.
+  //
+  // A constant that is a range is looped over: the program makes its runs at each of its values.
+  // When more than one is a range, it makes them at every combination of the values, as nested
+  // loops. The first constant listed here, grashof, is the outermost loop and changes the slowest;
+  // the last, hartmann, is the innermost and changes at every point. With all three given as ranges
+  // it is a triple loop, and the number of points is the product of the three counts. For example,
+  // grashof "range(1, 10, 2)" (5 values), prandtl "range(0.01, 0.04, 0.01)" (3 values: 0.01, 0.02
+  // and 0.03) and hartmann "range(100, 400, 100)" (3 values: 100, 200 and 300) make 5 x 3 x 3 = 45
+  // points. They come in this order: grashof 1 with prandtl 0.01 and hartmann 100, then 200, then
+  // 300; then grashof 1 with prandtl 0.02 and hartmann 100, 200, 300; then prandtl 0.03; then
+  // grashof 3 with the same nine; and so on to grashof 9. A constant that is one number has that
+  // number at every point. At each point the program makes program.number_of_runs runs from
+  // different random starts, so a file makes that many times 45 runs in all, and the report of a
+  // measurement of the Lyapunov exponents gives the mean and the deviation over the runs at each
+  // point.
+  //
+  // The cavity's shape, aspect_ratio and width_ratio, is always one number, because the mesh, the
+  // history probes and the files of grid lines depend on it. Every number of a range must be one
+  // that the setting allows, and a range that has no number, such as "range(5, 1, 2)", is refused.
   "physics": {
     // Fortran: AspRa, Conv.dat
     // Allowed: number, greater than 0.
@@ -53,16 +92,19 @@
     // Allowed: number, greater than 0.
     "width_ratio": 1.0,
 
+    // A number, or a range written "range(start, stop, step)" in quotes to run at many values.
     // Fortran: Gr, Conv.dat
-    // Allowed: number, greater than 0.
+    // Allowed: number, or a range written "range(start, stop, step)" in quotes, every number greater than 0.
     "grashof": 18518518.5,
 
+    // A number, or a range written "range(start, stop, step)" in quotes to run at many values.
     // Fortran: Prandtl, Conv.dat
-    // Allowed: number, at least 0.
+    // Allowed: number, or a range written "range(start, stop, step)" in quotes, every number at least 0.
     "prandtl": 0.054,
 
+    // A number, or a range written "range(start, stop, step)" in quotes to run at many values.
     // Fortran: Hartmann, Conv.dat
-    // Allowed: number, at least 0.
+    // Allowed: number, or a range written "range(start, stop, step)" in quotes, every number at least 0.
     "hartmann": 1000.0,
 
     // Use g = 1/(Hartmann sqrt(Gr)) in place of 1/sqrt(Gr), as the original's commented-out line
@@ -101,33 +143,55 @@
   },
 
   // ---- Values of a fresh start ----
-  // These constants and those of initial_velocity_everywhere are used only by a run that starts
-  // fresh, and for a field only if read_initial_fields_from_this_file does not set it. A run that
-  // resumes takes every field from its restart file, so it ignores them and cannot also name a file
-  // here.
-  "initial_conditions": {
+  // Each of the five fields that a run starts from, the temperature deviation, the pressure and the
+  // three velocity components, is given as a number, which every cell takes; as the name of a text
+  // file in quotes, which gives every cell its own value; or as "uniform(low, high)" or
+  // "gaussian(mean, standard_deviation)" in quotes, which draws every cell's value at random. They
+  // are used only by a run that starts fresh. A run that resumes takes every field from its restart
+  // file, so it ignores them and cannot also name a file or draw values here. Both time levels that
+  // the second-order scheme keeps start from the same values, and the clock starts at 0. The form
+  // of a file is described under initial.temperature_deviation, and the files in
+  // `docs/cfdSolver/exampleStartingValues` are examples, explained line by line. Random starts and
+  // their seed are described under initial.random_seed.
+  "initial": {
+    // The temperature's deviation from the conduction profile: a number that every cell takes, the
+    // name of a text file that gives every cell its own value, or "uniform(low, high)" or
+    // "gaussian(mean, standard_deviation)", which give every cell a value of its own, drawn at
+    // random with initial.random_seed.
     // Fortran: `Tmpr = 1.D-06` in init_3D.f90
-    "initial_temperature_deviation_everywhere": 1e-06,
+    "temperature_deviation": 1e-06,
 
+    // The pressure: a number that every cell takes, the name of a text file that gives every cell
+    // its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which give
+    // every cell a value of its own, drawn at random with initial.random_seed.
     // Fortran: `Prs = 1.D-06` in init_3D.f90
-    "initial_pressure_everywhere": 1e-06,
+    "pressure": 1e-06,
 
-    // A text file that gives some or all of the fields cell by cell; null starts every field from
-    // the constants.
+    // The seed of the starting values that are drawn at random; needed only when one of them is.
     // Fortran: None.
-    "read_initial_fields_from_this_file": null
-  },
+    // Allowed: whole number, at least 0, or null for "not set".
+    "random_seed": null,
 
-  // ---- Velocity of a fresh start ----
-  "initial_velocity_everywhere": {
-    // Fortran: `VMx = 10.D-06` in init_3D.f90
-    "x": 1e-05,
+    // ---- Velocity of a fresh start ----
+    "velocity": {
+      // The x velocity: a number that every cell takes, the name of a text file that gives every
+      // cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which
+      // give every cell a value of its own, drawn at random with initial.random_seed.
+      // Fortran: `VMx = 10.D-06` in init_3D.f90
+      "x": 1e-05,
 
-    // Fortran: `VMy = 1.D-06` in init_3D.f90
-    "y": 1e-06,
+      // The y velocity: a number that every cell takes, the name of a text file that gives every
+      // cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which
+      // give every cell a value of its own, drawn at random with initial.random_seed.
+      // Fortran: `VMy = 1.D-06` in init_3D.f90
+      "y": 1e-06,
 
-    // Fortran: `VMz = 1.D-06` in init_3D.f90
-    "z": 1e-06
+      // The z velocity: a number that every cell takes, the name of a text file that gives every
+      // cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which
+      // give every cell a value of its own, drawn at random with initial.random_seed.
+      // Fortran: `VMz = 1.D-06` in init_3D.f90
+      "z": 1e-06
+    }
   },
 
   // ---- Temperature equation ----
@@ -512,5 +576,57 @@
       // `EVD_Thomas (Potential ...` call beside it commented out
       "use_thomas_algorithm_instead_of_eigendecomposition_along_y": false
     }
+  },
+
+  // ---- Lyapunov exponents and the attractor dimension ----
+  // A file that gives number_of_exponents_to_find, number_of_intervals, time_steps_per_interval,
+  // perturbation_length and warm_up_time_steps_before_measuring, and not null, measures the
+  // Lyapunov exponents of the flow that the rest of the file describes: "run" makes the measurement
+  // in place of a run and writes no file, and "check" and "measure_speed" say what the measurement
+  // needs and how long it takes. A file that leaves those five null, as they are, does not measure
+  // anything, and one that gives some and not all of them is refused. gpu_of_each_engine says where
+  // to measure and may stay null. A solver of the measurement needs every field on one GPU: the gpu
+  // settings put them there, or gpu_of_each_engine puts a complete solver on each of several GPUs.
+  // The program steps the flow, from its restart file if restart.resume_from_this_restart_file
+  // names one, together with one perturbed copy of it for each exponent. After every interval the
+  // perturbations are made orthonormal again, and an exponent is the average growth rate of its
+  // perturbation, per unit of simulated time. The Kaplan-Yorke dimension is found from the
+  // exponents in decreasing order; if their sum is not negative it is only a lower bound, printed
+  // with >=, and more exponents are needed. A measurement takes (number_of_exponents_to_find + 1) *
+  // number_of_intervals * time_steps_per_interval steps of the solver, and the warm-up steps, and
+  // prints nothing until it is done. Each setting is null until the file gives it, because how long
+  // a measurement must be, and how small its perturbations, depend on the flow, and only the person
+  // who asks knows.
+  "lyapunov_exponents": {
+    // How many of the largest exponents to find.
+    // Fortran: None.
+    // Allowed: whole number, at least 1, or null for "not set".
+    "number_of_exponents_to_find": null,
+
+    // The intervals the run is cut into; each ends by making the perturbations orthonormal again.
+    // Fortran: None.
+    // Allowed: whole number, at least 1, or null for "not set".
+    "number_of_intervals": null,
+
+    // Time steps of numerics.time_step_size in one interval.
+    // Fortran: None.
+    // Allowed: whole number, at least 1, or null for "not set".
+    "time_steps_per_interval": null,
+
+    // The length of each perturbation in the Euclidean norm over every number of the state.
+    // Fortran: None.
+    // Allowed: number, greater than 0, or null for "not set".
+    "perturbation_length": null,
+
+    // Steps that the unperturbed flow takes first, which are not measured.
+    // Fortran: None.
+    // Allowed: whole number, at least 0, or null for "not set".
+    "warm_up_time_steps_before_measuring": null,
+
+    // The GPU of each engine, where an engine is a complete solver; the engines take the paths of
+    // the measurement between them.
+    // Fortran: None.
+    // Allowed: list of whole numbers, each at least 0, or null for "not set".
+    "gpu_of_each_engine": null
   }
 }

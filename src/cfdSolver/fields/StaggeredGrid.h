@@ -7,7 +7,8 @@
 #ifndef CFDSOLVER_STAGGEREDGRID_H
 #define CFDSOLVER_STAGGEREDGRID_H
 
-#include "../SimulationConfig.h"
+#include "../config/SimulationConfig.h"
+#include "BoundaryConditions.cuh"
 #include "math/XYZ.cuh"
 
 /**

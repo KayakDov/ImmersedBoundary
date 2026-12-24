@@ -39,11 +39,30 @@
 #include <vector>
 
 #include "CfdSimulation.h"
-#include "SimulationConfig.h"
+#include "config/SimulationConfig.h"
 #include "setup/CheckpointIO.h"
 #include "setup/Mesh.h"
+#include "common/TextChecks.h"
+#include "common/FileText.h"
+#include "common/ArrayComparison.h"
+#include "resources/MachineResources.h"
+#include "common/TemporaryFolder.h"
+#include "FinishedRun.h"
+#include "ConfigInFolder.h"
+#include "SameRun.h"
 
 namespace {
+
+using cfd_configs::configInFolder;
+using cfd_runs::FinishedRun;
+using cfd_runs::capturedRun;
+using cfd_runs::expectTheSameRun;
+using resource_estimate::countGpus;
+using test_arrays::agree;
+using test_files::TemporaryFolder;
+using test_files::textOf;
+using test_text::contains;
+using test_text::exactText;
 
 constexpr std::array<int, 3> kIntervals = {4, 5, 6}; ///< Intervals along x, y and z of the tests' grid, all different so that a zone line says which axis is which.
 
@@ -56,41 +75,8 @@ constexpr double kTwoSteps = 1.5e-4;  ///< numerics.total_time of a run of two s
 constexpr double kSameFlow = 1e-4; ///< How closely two files of one flow must agree, as a fraction of the largest value in them: the files carry six digits, so rounding alone is a twentieth of this, and room is left for a GPU whose sums are not reproduced to the last digit.
 constexpr double kSameRun = 1e-10; ///< How closely two runs that go through the same arithmetic must agree.
 
-/// @return The number of CUDA devices; 0 if the query fails.
-int deviceCount() {
-    int count = 0;
-    return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
-}
-
-/// @return Whether `text` contains `part`.
-bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
-
-/// @return The text of the file at `path`, or an empty string if there is no such file.
-std::string textOf(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-/// @brief A folder in the temporary directory that is emptied and removed when the object goes.
-class TemporaryFolder {
-public:
-    TemporaryFolder() : path_(std::filesystem::temp_directory_path() / ("cfd_field_snapshots_test_" + std::to_string(::getpid()))) {
-        std::filesystem::remove_all(path_);
-        std::filesystem::create_directories(path_);
-    }
-    ~TemporaryFolder() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
-    }
-    TemporaryFolder(const TemporaryFolder&) = delete;
-    TemporaryFolder& operator=(const TemporaryFolder&) = delete;
-
-    /// @return The path of the folder or file `name` inside this one.
-    std::filesystem::path inside(const std::string& name) const { return path_ / name; }
-
-private:
-    std::filesystem::path path_;
-};
+/// What the names of the folders that the tests of this file make start with.
+constexpr const char* kFolderName = "cfd_field_snapshots_test_";
 
 /// @brief What a test asks of a run.
 struct RunSettings {
@@ -114,13 +100,6 @@ RunSettings resumedFrom(const std::string& restartFile, bool resetClock, std::op
     settings.restartFile = restartFile;
     settings.resetClock = resetClock;
     return settings;
-}
-
-/// @return A number as text with the 17 significant digits that give the same double back.
-std::string exactText(double value) {
-    char text[40];
-    std::snprintf(text, sizeof text, "%.17g", value);
-    return text;
 }
 
 /// @return The text of a configuration file for the run `settings` asks for.
@@ -155,20 +134,8 @@ std::string configText(const RunSettings& settings) {
  * @return The configuration that `settings` describes, loaded the way main loads a file, with its output folder set.
  */
 SimulationConfig configOf(const std::string& folder, const RunSettings& settings) {
-    SimulationConfig config = SimulationConfig::loadFromText(configText(settings), "the test");
-    config.outputDirectory = folder;
-    return config;
+    return configInFolder(folder, configText(settings));
 }
-
-/// @brief What a finished run printed and left.
-struct FinishedRun {
-    std::string terminal;         ///< Everything the run printed to the terminal.
-    std::filesystem::path folder; ///< The folder the run's files are in.
-    std::string convOut;          ///< The text of Conv.out.
-
-    /// @return The checkpoint the run wrote.
-    std::filesystem::path checkpoint() const { return folder / "checkpoint.cfdc"; }
-};
 
 /**
  * @param folders Where the test's runs may leave their files.
@@ -179,18 +146,7 @@ struct FinishedRun {
  */
 FinishedRun runOf(const TemporaryFolder& folders, const std::string& name, const RunSettings& settings) {
     const SimulationConfig config = configOf(folders.inside(name).string(), settings);
-    FinishedRun run;
-    run.folder = folders.inside(name);
-    testing::internal::CaptureStdout();
-    try {
-        runSimulation(config);
-    } catch (...) {
-        run.terminal = testing::internal::GetCapturedStdout();
-        throw;
-    }
-    run.terminal = testing::internal::GetCapturedStdout();
-    run.convOut = textOf(run.folder / "Conv.out");
-    return run;
+    return capturedRun(folders.inside(name), [&] { runSimulation(config); });
 }
 
 /// @return The names, in order, of the folders called snapshot_step_... that `run` left in its folder.
@@ -300,80 +256,8 @@ std::vector<PointsOfFile> pointsOfTheSixFiles(const Mesh<double>& mesh) {
             {"Potential.dat", {nodes(0), centres(1), nodes(2)}}};
 }
 
-/// @brief One row of Serie.dat: the time as the run wrote it, the kinetic energy and the Nusselt number.
-struct SerieRow {
-    std::string time;
-    double kineticEnergy;
-    double nusselt;
-};
-
-/// @return The rows of Serie.dat in `run`'s folder.
-std::vector<SerieRow> serieOf(const FinishedRun& run) {
-    std::vector<SerieRow> rows;
-    std::ifstream in(run.folder / "Serie.dat");
-    SerieRow row;
-    while (in >> row.time >> row.kineticEnergy >> row.nusselt) rows.push_back(row);
-    return rows;
-}
-
 /// @return The grid of the tests' runs.
 StaggeredGrid testGrid() { return StaggeredGrid(XYZ<int>(kIntervals[0], kIntervals[1], kIntervals[2])); }
-
-/// @return Every array of the checkpoint, with the label it is read under, and then the clock.
-std::vector<std::pair<std::string, std::vector<double>>> arraysOfCheckpoint(const std::filesystem::path& path) {
-    CheckpointData<double> data = CheckpointIO::readData<double>(path.string(), testGrid());
-    std::vector<std::pair<std::string, std::vector<double>>> arrays;
-    data.forEachArray([&](const char* label, const HostField<double>& array) { arrays.emplace_back(label, std::vector<double>(array.cells.begin(), array.cells.end())); });
-    arrays.emplace_back("clock", std::vector<double>{(double)data.elapsedTime});
-    return arrays;
-}
-
-/// @return Whether two numbers agree to `tolerance` of the larger magnitude; two zeros agree.
-bool agree(double a, double b, double tolerance) { return std::fabs(a - b) <= tolerance * std::max(std::fabs(a), std::fabs(b)); }
-
-/**
- * @param a One array.
- * @param b Another array of the same length.
- * @param tolerance How far a cell may be from the other array's cell, as a fraction of the largest magnitude in either array.
- * @return How many cells differ by more than that.
- */
-size_t cellsThatDiffer(const std::vector<double>& a, const std::vector<double>& b, double tolerance) {
-    double scale = 0.0;
-    for (const double value : a) scale = std::max(scale, std::fabs(value));
-    for (const double value : b) scale = std::max(scale, std::fabs(value));
-    size_t differing = 0;
-    for (size_t cell = 0; cell < a.size(); ++cell)
-        if (std::fabs(a[cell] - b[cell]) > tolerance * scale) ++differing;
-    return differing;
-}
-
-/**
- * @brief Expects two runs of six steps to have gone through the same states: the same rows of Serie.dat and the same checkpoint at
- * the end.
- * @param a One run.
- * @param b The other run.
- * @param tolerance How closely the numbers must agree.
- */
-void expectTheSameRun(const FinishedRun& a, const FinishedRun& b, double tolerance) {
-    const std::vector<SerieRow> serieA = serieOf(a), serieB = serieOf(b);
-    ASSERT_EQ(serieA.size(), 6u);
-    ASSERT_EQ(serieA.size(), serieB.size());
-    for (size_t step = 0; step < serieA.size(); ++step) {
-        SCOPED_TRACE("step " + std::to_string(step + 1));
-        EXPECT_EQ(serieA[step].time, serieB[step].time);
-        EXPECT_TRUE(std::isfinite(serieA[step].kineticEnergy) && std::isfinite(serieA[step].nusselt));
-        EXPECT_TRUE(agree(serieA[step].kineticEnergy, serieB[step].kineticEnergy, tolerance)) << serieA[step].kineticEnergy << " and " << serieB[step].kineticEnergy;
-        EXPECT_TRUE(agree(serieA[step].nusselt, serieB[step].nusselt, tolerance)) << serieA[step].nusselt << " and " << serieB[step].nusselt;
-    }
-    const auto arraysA = arraysOfCheckpoint(a.checkpoint());
-    const auto arraysB = arraysOfCheckpoint(b.checkpoint());
-    ASSERT_EQ(arraysA.size(), arraysB.size());
-    for (size_t array = 0; array < arraysA.size(); ++array) {
-        ASSERT_EQ(arraysA[array].second.size(), arraysB[array].second.size()) << arraysA[array].first;
-        const size_t differing = cellsThatDiffer(arraysA[array].second, arraysB[array].second, tolerance);
-        EXPECT_EQ(differing, 0u) << differing << " cells of " << arraysA[array].first << " differ at the end of the run";
-    }
-}
 
 } // namespace
 
@@ -383,7 +267,7 @@ void expectTheSameRun(const FinishedRun& a, const FinishedRun& b, double toleran
 
 /// A run does not write snapshots unless it is asked to: the setting is optional, and 0, its default, asks for none.
 TEST(FieldSnapshotsSettingTest, ItIsZeroWhenTheFileLeavesItOutAndTheNumberTheFileGivesOtherwise) {
-    const TemporaryFolder folders;
+    const TemporaryFolder folders(kFolderName);
     const std::string folder = folders.inside("run").string();
     EXPECT_EQ(configOf(folder, fromRest(std::nullopt, false, kSixSteps)).snapshotEvery, 0) << "the setting is optional and its default is 0";
     EXPECT_EQ(configOf(folder, fromRest(0, false, kSixSteps)).snapshotEvery, 0);
@@ -392,7 +276,7 @@ TEST(FieldSnapshotsSettingTest, ItIsZeroWhenTheFileLeavesItOutAndTheNumberTheFil
 
 /// A negative number of steps makes no sense and is refused by naming the setting and the smallest number it takes.
 TEST(FieldSnapshotsSettingTest, ANegativeNumberIsRefusedBySayingWhatTheSettingTakes) {
-    const TemporaryFolder folders;
+    const TemporaryFolder folders(kFolderName);
     try {
         configOf(folders.inside("run").string(), fromRest(-1, false, kSixSteps));
         FAIL() << "a negative number of steps was accepted";
@@ -412,8 +296,8 @@ TEST(FieldSnapshotsSettingTest, ANegativeNumberIsRefusedBySayingWhatTheSettingTa
  * files that the original leaves.
  */
 TEST(FieldSnapshotsRunTest, EveryStepThatIsAMultipleOfTheSettingMakesAFolderOfTheSixFilesAndNothingElse) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun run = runOf(folders, "run", fromRest(2, false, kSixSteps));
     EXPECT_EQ(snapshotFoldersOf(run), (std::vector<std::string>{"snapshot_step_00000002", "snapshot_step_00000004", "snapshot_step_00000006"})) << run.terminal;
     for (const std::string& folder : snapshotFoldersOf(run)) {
@@ -427,8 +311,8 @@ TEST(FieldSnapshotsRunTest, EveryStepThatIsAMultipleOfTheSettingMakesAFolderOfTh
 
 /// Zero, and a file that leaves the setting out, make no folder: a run is then what it was before the setting existed.
 TEST(FieldSnapshotsRunTest, NoFolderIsMadeWhenTheSettingIsZeroOrLeftOut) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun zero = runOf(folders, "zero", fromRest(0, true, kSixSteps));
     const FinishedRun leftOut = runOf(folders, "left_out", fromRest(std::nullopt, true, kSixSteps));
     for (const FinishedRun* run : {&zero, &leftOut}) {
@@ -444,8 +328,8 @@ TEST(FieldSnapshotsRunTest, NoFolderIsMadeWhenTheSettingIsZeroOrLeftOut) {
  * step.
  */
 TEST(FieldSnapshotsRunTest, OnlyAStepThatIsAMultipleWritesAndTheEndOfARunMakesNoFolderOfItsOwn) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     EXPECT_EQ(snapshotFoldersOf(runOf(folders, "every_fourth", fromRest(4, false, kSixSteps))), (std::vector<std::string>{"snapshot_step_00000004"}));
     EXPECT_TRUE(snapshotFoldersOf(runOf(folders, "every_seventh", fromRest(7, false, kSixSteps))).empty());
     EXPECT_EQ(snapshotFoldersOf(runOf(folders, "every_step", fromRest(1, false, kSixSteps))),
@@ -458,8 +342,8 @@ TEST(FieldSnapshotsRunTest, OnlyAStepThatIsAMultipleWritesAndTheEndOfARunMakesNo
  * is the files that the run writes at its end, byte for byte.
  */
 TEST(FieldSnapshotsRunTest, EachFileNamesItsFieldAndTheLastSnapshotIsTheEndOfRunFile) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun run = runOf(folders, "run", fromRest(2, true, kSixSteps));
     for (const SnapshotFile& file : kSixFiles) {
         SCOPED_TRACE(file.name);
@@ -476,8 +360,8 @@ TEST(FieldSnapshotsRunTest, EachFileNamesItsFieldAndTheLastSnapshotIsTheEndOfRun
  * before its step, or after the one following, is of a different flow and does not.
  */
 TEST(FieldSnapshotsRunTest, ASnapshotIsTheFlowAfterItsStepAsARunOfThatManyStepsLeavesIt) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun snapshots = runOf(folders, "snapshots", fromRest(2, false, kSixSteps));
     const FinishedRun twoSteps = runOf(folders, "two_steps", fromRest(std::nullopt, true, kTwoSteps));
     const FinishedRun fourSteps = runOf(folders, "four_steps", fromRest(std::nullopt, true, kFourSteps));
@@ -496,8 +380,8 @@ TEST(FieldSnapshotsRunTest, ASnapshotIsTheFlowAfterItsStepAsARunOfThatManyStepsL
  * few hundredths on it, so its values change by far less than the velocity's do between steps and are left out.
  */
 TEST(FieldSnapshotsRunTest, TheSnapshotsOfDifferentStepsHoldDifferentFlows) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun run = runOf(folders, "run", fromRest(2, false, kSixSteps));
     for (const std::string& file : {std::string("Vx.dat"), std::string("Vy.dat"), std::string("Vz.dat")}) {
         SCOPED_TRACE(file);
@@ -516,8 +400,8 @@ TEST(FieldSnapshotsRunTest, TheSnapshotsOfDifferentStepsHoldDifferentFlows) {
  * grid of 100 x 100 x 100 is costed from its mesh, to set the documentation's figure of about 350 MB against it.
  */
 TEST(FieldSnapshotsRunTest, EachFileHoldsFiftyFourBytesForEveryGridPointOfItsFieldAsTheDocumentationSays) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const RunSettings settings = fromRest(6, false, kSixSteps);
     const FinishedRun run = runOf(folders, "run", settings);
     const Mesh<double> mesh = Mesh<double>::generate(configOf(run.folder.string(), settings));
@@ -549,8 +433,8 @@ TEST(FieldSnapshotsRunTest, EachFileHoldsFiftyFourBytesForEveryGridPointOfItsFie
  * steps from 1 it would write after its fourth, which is step 10, and would have no step 12. The first run's folder is as it was.
  */
 TEST(FieldSnapshotsRunTest, ARunThatResumesContinuesTheNumberingAndLeavesTheSnapshotsOfTheRunBeforeIt) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun first = runOf(folders, "series", fromRest(4, false, kSixSteps));
     ASSERT_EQ(snapshotFoldersOf(first), (std::vector<std::string>{"snapshot_step_00000004"}));
     const std::string earlier = textOf(first.folder / "snapshot_step_00000004" / "Tmpr.dat");
@@ -571,8 +455,8 @@ TEST(FieldSnapshotsRunTest, ARunThatResumesContinuesTheNumberingAndLeavesTheSnap
  * and write over the first run's folder of that number, and its snapshot after 8 more steps would be called 32 a step late.
  */
 TEST(FieldSnapshotsRunTest, ARunThatResumesWhereTheClockIsJustBelowAWholeNumberOfStepsStillCountsFromThatNumber) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun first = runOf(folders, "series", fromRest(8, false, 2.35e-3));
     ASSERT_EQ(snapshotFoldersOf(first), (std::vector<std::string>{"snapshot_step_00000008", "snapshot_step_00000016", "snapshot_step_00000024"})) << first.terminal;
     const std::string earlier = textOf(first.folder / "snapshot_step_00000024" / "Vx.dat");
@@ -593,8 +477,8 @@ TEST(FieldSnapshotsRunTest, ARunThatResumesWhereTheClockIsJustBelowAWholeNumberO
  * that is six steps further on.
  */
 TEST(FieldSnapshotsRunTest, ARunThatStartsItsClockAgainWritesOverTheSnapshotsWithTheSameNumbers) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun first = runOf(folders, "series", fromRest(4, false, kSixSteps));
     const TecplotFile earlier = tecplotFileAt(first.folder / "snapshot_step_00000004" / "Vx.dat");
     std::filesystem::copy_file(first.checkpoint(), folders.inside("resume_from.cfdc"));
@@ -607,8 +491,8 @@ TEST(FieldSnapshotsRunTest, ARunThatStartsItsClockAgainWritesOverTheSnapshotsWit
 
 /// A folder that is there already is written into again: its six files are replaced and anything else in it is left alone.
 TEST(FieldSnapshotsRunTest, AFolderThatExistsIsWrittenIntoAgainAndOnlyItsSixFilesAreReplaced) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const std::filesystem::path old = folders.inside("run") / "snapshot_step_00000002";
     std::filesystem::create_directories(old);
     std::ofstream(old / "Tmpr.dat") << "an earlier run's file";
@@ -620,8 +504,8 @@ TEST(FieldSnapshotsRunTest, AFolderThatExistsIsWrittenIntoAgainAndOnlyItsSixFile
 
 /// A file where a folder should go stops the run, and the message names it, so that the person can find what is in the way.
 TEST(FieldSnapshotsRunTest, AFileInTheWayOfAFolderStopsTheRunWithAMessageThatNamesIt) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     std::filesystem::create_directories(folders.inside("run"));
     std::ofstream(folders.inside("run") / "snapshot_step_00000002") << "a file where the folder should be";
     try {
@@ -638,9 +522,9 @@ TEST(FieldSnapshotsRunTest, AFileInTheWayOfAFolderStopsTheRunWithAMessageThatNam
  * and refuses every byte, where one of the files goes, as a symbolic link.
  */
 TEST(FieldSnapshotsRunTest, ASnapshotThatCannotBeWrittenCompletelyStopsTheRunWithAMessageThatNamesTheFile) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     if (!std::filesystem::exists("/dev/full")) GTEST_SKIP() << "needs /dev/full";
-    const TemporaryFolder folders;
+    const TemporaryFolder folders(kFolderName);
     const std::filesystem::path folder = folders.inside("run") / "snapshot_step_00000002";
     std::filesystem::create_directories(folder);
     std::filesystem::create_symlink("/dev/full", folder / "Vx.dat");
@@ -659,8 +543,8 @@ TEST(FieldSnapshotsRunTest, ASnapshotThatCannotBeWrittenCompletelyStopsTheRunWit
 
 /// The terminal and Conv.out say, for each snapshot, the step, the clock and the folder.
 TEST(FieldSnapshotsRunTest, TheLogSaysWhichStepAndTimeEachSnapshotIsOfAndWhereItWent) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun run = runOf(folders, "run", fromRest(2, false, kSixSteps));
     for (const std::string& text : {run.convOut, run.terminal}) {
         EXPECT_TRUE(contains(text, "Snapshot of the six fields after step 2, Time=0.0002, written to snapshot_step_00000002/")) << text;
@@ -674,18 +558,18 @@ TEST(FieldSnapshotsRunTest, TheLogSaysWhichStepAndTimeEachSnapshotIsOfAndWhereIt
  * the states of a run that writes none: the same rows of Serie.dat and the same checkpoint at the end.
  */
 TEST(FieldSnapshotsRunTest, WritingSnapshotsLeavesTheRunAsItWas) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     const FinishedRun without = runOf(folders, "without", fromRest(0, false, kSixSteps));
     const FinishedRun withSnapshots = runOf(folders, "with", fromRest(1, false, kSixSteps));
     ASSERT_EQ(snapshotFoldersOf(withSnapshots).size(), 6u);
-    expectTheSameRun(without, withSnapshots, kSameRun);
+    expectTheSameRun<double>(without, withSnapshots, testGrid(), kSameRun);
 }
 
 /// A single precision run writes the same folders and the same six files, since the files are text.
 TEST(FieldSnapshotsRunTest, ASinglePrecisionRunWritesTheSnapshotsToo) {
-    if (deviceCount() < 1) GTEST_SKIP() << "needs a CUDA device";
-    const TemporaryFolder folders;
+    if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
+    const TemporaryFolder folders(kFolderName);
     RunSettings settings = fromRest(3, true, kSixSteps);
     settings.precision = "single";
     const FinishedRun run = runOf(folders, "run", settings);

@@ -70,10 +70,19 @@ private:
         std::optional<GpuField<Real>> copyOf; ///< The field it holds a copy of; empty while free.
     };
 
+    /// @return A view of the copy of `source` on `reader`, which is made now unless one is already there.
     FieldView<Real> copyOnto(GpuIndex reader, const GpuField<Real>& source);
+
+    /// @return The slot of `reader` that holds a copy of `source`, or null if there is none.
     Slot* copyAlreadyOn(GpuIndex reader, const GpuField<Real>& source);
+
+    /// @return A slot of `reader` that is not in use and has exactly these extents; one is allocated if there is none.
     Slot& freeSlotOn(GpuIndex reader, const XYZ<int>& extents);
+
+    /// @return The stream that carries the copies to `reader`, made when the first copy goes there.
     Handle& transferTo(GpuIndex reader);
+
+    /// @brief Copies `source` into `slot` on `reader`, with the library's device-to-device copy, and waits for the copy.
     void fill(Slot& slot, GpuIndex reader, const GpuField<Real>& source);
 
     bool copying_;

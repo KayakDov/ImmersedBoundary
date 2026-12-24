@@ -21,54 +21,44 @@
 #include <string>
 #include <vector>
 
+#include "BuiltRun.h"
 #include "CfdSimulation.h"
 #include "CfdTestHelpers.h"
-#include "MachineResources.h"
-#include "ResourceEstimate.h"
-#include "SimulationConfig.h"
-#include "SimulationConfigSchema.h"
+#include "resources/MachineResources.h"
+#include "resources/ResourceEstimate.h"
+#include "config/SimulationConfig.h"
+#include "config/SimulationConfigSchema.h"
 #include "TimeStepper.h"
 #include "fields/RemoteCopies.h"
 #include "physics/Coefficients.h"
 #include "setup/DeviceMesh.h"
 #include "setup/GpuSolverSetup.h"
 #include "setup/Mesh.h"
+#include "common/FileText.h"
+#include "common/TextChecks.h"
+#include "CfdTestCudaHelpers.cuh"
+#include "common/TemporaryFolder.h"
+#include "common/CapturedStreams.h"
+#include "ConfigInFolder.h"
 
 namespace {
 
+using cfd_configs::configInFolder;
+using cfdtest::freeBytesOf;
 using resource_estimate::Estimate;
 using resource_estimate::GpuUse;
 using resource_estimate::MachineResources;
+using resource_estimate::countGpus;
+using test_files::TemporaryFolder;
+using test_files::textOf;
+using test_streams::printedBy;
+using test_text::flat;
 
-/// @brief A folder in the temporary directory that is emptied and removed when the object goes.
-class TemporaryFolder {
-public:
-    TemporaryFolder() : path_(std::filesystem::temp_directory_path() / ("cfd_field_sharing_test_" + std::to_string(::getpid()))) {
-        std::filesystem::remove_all(path_);
-        std::filesystem::create_directories(path_);
-    }
-    ~TemporaryFolder() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
-    }
-    TemporaryFolder(const TemporaryFolder&) = delete;
-    TemporaryFolder& operator=(const TemporaryFolder&) = delete;
-
-    /// @return The path of the folder `name` inside this one, which the run will create.
-    std::filesystem::path inside(const std::string& name) const { return path_ / name; }
-
-private:
-    std::filesystem::path path_;
-};
-
-/// @return The number of CUDA devices; 0 if the query fails.
-int deviceCount() {
-    int count = 0;
-    return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
-}
+/// What the names of the folders that the tests of this file make start with.
+constexpr const char* kFolderName = "cfd_field_sharing_test_";
 
 /// @return Whether GPU 0 and GPU 1 can read each other's memory.
-bool gpusReadEachOther() { return deviceCount() >= 2 && resource_estimate::gpusCanReadEachOther({0, 1}); }
+bool gpusReadEachOther() { return countGpus() >= 2 && resource_estimate::gpusCanReadEachOther({0, 1}); }
 
 /// @return The text of a file that gives what every file must give, with `more` after it: further entries, each beginning with a comma.
 std::string requiredText(const std::string& more) {
@@ -77,20 +67,6 @@ std::string requiredText(const std::string& more) {
         "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
         "numerics": { "total_time": 0.002, "stop_early_when_largest_residual_is_below": 0 },
         "temperature_boundary": )" + neumann + R"(, "electric_potential_boundary": )" + neumann + more + " }";
-}
-
-/// @return The text with every run of white space replaced by one space, so that a phrase that the report wrapped can be found.
-std::string unwrapped(const std::string& text) {
-    std::istringstream words(text);
-    std::string word, joined;
-    while (words >> word) joined += (joined.empty() ? "" : " ") + word;
-    return joined;
-}
-
-/// @return The text of a file.
-std::string textOf(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 }
 
 /// @return A configuration of a small grid with the default split of the fields over two GPUs, and the way the GPUs share fields that `sharing` says.
@@ -104,28 +80,6 @@ SimulationConfig splitConfig(FieldSharing sharing) {
     config.timeStep = 1e-4;
     config.fieldSharing = sharing;
     return config;
-}
-
-/// @brief A run's mesh, fields and device meshes, built as CfdSimulation builds them.
-template<typename Real>
-struct Rig {
-    explicit Rig(SimulationConfig configuration)
-        : config(std::move(configuration)), coefficients(config), mesh(Mesh<Real>::generate(config)), meshes(mesh, config),
-          fields(GpuSolverBuilder::build<Real>(config, coefficients, mesh)) {}
-
-    SimulationConfig config;
-    Coefficients<Real> coefficients;
-    Mesh<Real> mesh;
-    DeviceMeshes<Real> meshes;
-    FlowFields<Real> fields;
-};
-
-/// @return The bytes of free memory on a GPU.
-uint64_t freeBytesOf(int device) {
-    EXPECT_EQ(cudaSetDevice(device), cudaSuccess);
-    size_t free = 0, total = 0;
-    EXPECT_EQ(cudaMemGetInfo(&free, &total), cudaSuccess);
-    return free;
 }
 
 /// @return Cells 1, 2, 3, ... of a field of `count` cells, shifted by `offset`, so that two fields differ.
@@ -145,6 +99,7 @@ std::vector<double> cellsOf(const FieldView<double>& view, Handle& reader) {
 
 /// @brief Two GPUs' worth of streams, and a field on each with known cells.
 struct TwoFields {
+    /// @brief Makes a field of known cells on each of the first two GPUs, and waits until the cells are there.
     TwoFields()
         : on0(GpuIndex(0)), on1(GpuIndex(1)), extents(4, 5, 6), first(GpuField<double>::allocate(extents, on0)), second(GpuField<double>::allocate(extents, on1)) {
         first.upload(countingCells(120, 1.0), on0);
@@ -196,7 +151,7 @@ TEST(FieldSharingTest, AnUnknownWayIsRefusedByNamingTheSettingAndTheChoices) {
 
 /// A field on the reader's own GPU is read where it is, and so is every field when copies are not asked for.
 TEST(RemoteCopiesTest, ANearFieldAndEveryFieldWithoutCopiesAreReadWhereTheyAre) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     TwoFields fields;
     RemoteCopies<double> copying(true), notCopying(false);
     EXPECT_EQ(copying.readableOn(fields.on0, fields.first).data(), fields.first.view().data());
@@ -207,7 +162,7 @@ TEST(RemoteCopiesTest, ANearFieldAndEveryFieldWithoutCopiesAreReadWhereTheyAre) 
 
 /// A field of another GPU is read from a copy on the reader's GPU that holds the same numbers, in either direction.
 TEST(RemoteCopiesTest, AFarFieldIsReadFromACopyOnTheReadersGpuWithTheSameNumbers) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     TwoFields fields;
     RemoteCopies<double> copies(true);
     const FieldView<double> onZero = copies.readableOn(fields.on0, fields.second);
@@ -220,7 +175,7 @@ TEST(RemoteCopiesTest, AFarFieldIsReadFromACopyOnTheReadersGpuWithTheSameNumbers
 
 /// Asking twice for the same field answers with the same copy and takes no second one.
 TEST(RemoteCopiesTest, AskingTwiceForOneFieldGivesTheCopyThatIsAlreadyThere) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     TwoFields fields;
     RemoteCopies<double> copies(true);
     const double* once = copies.readableOn(fields.on0, fields.second).data();
@@ -229,7 +184,7 @@ TEST(RemoteCopiesTest, AskingTwiceForOneFieldGivesTheCopyThatIsAlreadyThere) {
 
 /// After a release the memory is used again for the next field, and the new field's numbers are in it.
 TEST(RemoteCopiesTest, ReleasingLetsTheNextFieldReuseTheMemoryAndTheNumbersAreTheNewFields) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     TwoFields fields;
     GpuField<double> third = GpuField<double>::allocate(fields.extents, fields.on1);
     third.upload(countingCells(120, 5000.0), fields.on1);
@@ -246,7 +201,7 @@ TEST(RemoteCopiesTest, ReleasingLetsTheNextFieldReuseTheMemoryAndTheNumbersAreTh
 
 /// A field that changes between two releases is copied again, so a copy is never stale.
 TEST(RemoteCopiesTest, AFieldThatChangedAfterAReleaseIsCopiedAgain) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     TwoFields fields;
     RemoteCopies<double> copies(true);
     EXPECT_EQ(cellsOf(copies.readableOn(fields.on0, fields.second), fields.on0), countingCells(120, 1000.0));
@@ -258,24 +213,21 @@ TEST(RemoteCopiesTest, AFieldThatChangedAfterAReleaseIsCopiedAgain) {
 
 /// @return The folder of a finished run of a small case that `sharing` says how to run, with every field on GPU 0 if `onOneGpu` and split as by default otherwise.
 std::filesystem::path finishedRun(const TemporaryFolder& folders, const std::string& name, FieldSharing sharing, bool onOneGpu) {
-    SimulationConfig config = SimulationConfig::loadFromText(requiredText(R"(, "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_pressure_everywhere": 0.0 },
-        "initial_velocity_everywhere": { "x": 0.02, "y": -0.03, "z": 0.04 })"), "the test");
-    config.outputDirectory = folders.inside(name).string();
+    SimulationConfig config = configInFolder(folders.inside(name).string(), requiredText(R"(, "initial_conditions": { "initial_temperature_deviation_everywhere": 0.05, "initial_pressure_everywhere": 0.0 },
+        "initial_velocity_everywhere": { "x": 0.02, "y": -0.03, "z": 0.04 })"));
     config.fieldSharing = sharing;
     if (onOneGpu)
         for (FieldGpuConfig* field : {&config.gpuTemperature, &config.gpuVelocity.x, &config.gpuVelocity.y, &config.gpuVelocity.z, &config.gpuPressure, &config.gpuPotential})
             field->device = 0;
-    testing::internal::CaptureStdout();
-    runSimulation(config);
-    testing::internal::GetCapturedStdout();
+    printedBy([&] { runSimulation(config); });
     return folders.inside(name);
 }
 
 /// A run split over two GPUs gives the same files whether the GPUs read each other directly or copy, down to the last byte.
 TEST(FieldSharingRunTest, ACopyingRunWritesTheFilesOfADirectRun) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     if (!gpusReadEachOther()) GTEST_SKIP() << "the GPUs cannot read each other, so there is no direct run to compare with";
-    const TemporaryFolder folders;
+    const TemporaryFolder folders(kFolderName);
     const std::filesystem::path direct = finishedRun(folders, "direct", FieldSharing::Direct, false), copied = finishedRun(folders, "copied", FieldSharing::Copy, false);
     for (const char* file : {"Serie.dat", "History.dat", "checkpoint.cfdc"}) {
         SCOPED_TRACE(file);
@@ -286,8 +238,8 @@ TEST(FieldSharingRunTest, ACopyingRunWritesTheFilesOfADirectRun) {
 
 /// On any machine with two GPUs, a split run that copies leaves the flow of a run that has every field on one GPU and needs no copies.
 TEST(FieldSharingRunTest, ASplitRunThatCopiesLeavesTheFlowOfARunOnOneGpu) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
-    const TemporaryFolder folders;
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
+    const TemporaryFolder folders(kFolderName);
     const std::filesystem::path together = finishedRun(folders, "together", FieldSharing::Direct, true), copied = finishedRun(folders, "copied", FieldSharing::Copy, false);
     ASSERT_FALSE(textOf(together / "checkpoint.cfdc").empty());
     EXPECT_EQ(textOf(copied / "checkpoint.cfdc"), textOf(together / "checkpoint.cfdc"));
@@ -295,11 +247,11 @@ TEST(FieldSharingRunTest, ASplitRunThatCopiesLeavesTheFlowOfARunOnOneGpu) {
 
 /// A run with the GPUs asked to read each other directly says why it stops where they cannot, and names the setting that fixes it.
 TEST(FieldSharingRunTest, DirectReadingWhereTheGpusCannotReadEachOtherStopsWithAMessageThatNamesTheFix) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     if (gpusReadEachOther()) GTEST_SKIP() << "these GPUs can read each other, so direct reading works";
-    EXPECT_THROW(Rig<double>(splitConfig(FieldSharing::Direct)), std::exception);
+    EXPECT_THROW(cfdtest::BuiltRun<double>(splitConfig(FieldSharing::Direct)), std::exception);
     try {
-        Rig<double> rig(splitConfig(FieldSharing::Direct));
+        cfdtest::BuiltRun<double> rig(splitConfig(FieldSharing::Direct));
     } catch (const std::exception& error) {
         EXPECT_NE(std::string(error.what()).find("gpu.how_gpus_share_fields"), std::string::npos) << error.what();
     }
@@ -307,8 +259,8 @@ TEST(FieldSharingRunTest, DirectReadingWhereTheGpusCannotReadEachOtherStopsWithA
 
 /// Where the GPUs cannot read each other, "automatic" copies and the step runs; this is the case that "automatic" exists for.
 TEST(FieldSharingRunTest, AutomaticStepsRunWhereTheGpusCannotReadEachOther) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
-    Rig<double> rig(splitConfig(FieldSharing::Automatic));
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
+    cfdtest::BuiltRun<double> rig(splitConfig(FieldSharing::Automatic));
     EXPECT_EQ(rig.fields.remote.copying(), !gpusReadEachOther());
     TimeStepper<double> stepper(rig.config, rig.coefficients, rig.meshes, rig.fields);
     EXPECT_NO_THROW(stepper.advance(true));
@@ -316,9 +268,9 @@ TEST(FieldSharingRunTest, AutomaticStepsRunWhereTheGpusCannotReadEachOther) {
 
 /// Copying every time step leaves the flow as a direct step does, when both run from the same flow.
 TEST(FieldSharingRunTest, StepsThatCopyLeaveTheSameFlowAsStepsThatDoNot) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     if (!gpusReadEachOther()) GTEST_SKIP() << "the GPUs cannot read each other, so there is no direct step to compare with";
-    Rig<double> direct(splitConfig(FieldSharing::Direct)), copied(splitConfig(FieldSharing::Copy));
+    cfdtest::BuiltRun<double> direct(splitConfig(FieldSharing::Direct)), copied(splitConfig(FieldSharing::Copy));
     TimeStepper<double> directStepper(direct.config, direct.coefficients, direct.meshes, direct.fields);
     TimeStepper<double> copiedStepper(copied.config, copied.coefficients, copied.meshes, copied.fields);
     for (int step = 0; step < 3; ++step) {
@@ -359,7 +311,7 @@ TEST(FieldSharingEstimateTest, FieldsOnOneGpuNeedNoCopies) {
 TEST(FieldSharingEstimateTest, TheReportCountsCopiesExactlyWhenTheRunMakesThem) {
     const auto reportOf = [](FieldSharing sharing, std::optional<bool> machineReads) {
         MachineResources machine{2, {}, std::nullopt, "", std::nullopt, machineReads};
-        return unwrapped(resource_estimate::render(resource_estimate::estimate(splitConfig(sharing)), machine));
+        return flat(resource_estimate::render(resource_estimate::estimate(splitConfig(sharing)), machine));
     };
     const std::string phrase = "copies of the other GPUs' fields";
     EXPECT_EQ(reportOf(FieldSharing::Direct, false).find(phrase), std::string::npos);
@@ -372,11 +324,11 @@ TEST(FieldSharingEstimateTest, TheReportCountsCopiesExactlyWhenTheRunMakesThem) 
 
 /// The GPUs of a split run lose about the memory that the estimate counts for the copies once a step has made them.
 TEST(FieldSharingEstimateTest, TheCopiesTakeTheMemoryTheEstimateCounts) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     SimulationConfig config = splitConfig(FieldSharing::Copy);
     config.gridIntervals = XYZ<int>(48, 48, 48);
     const Estimate estimate = resource_estimate::estimate(config);
-    Rig<double> rig(config);
+    cfdtest::BuiltRun<double> rig(config);
     const uint64_t before0 = freeBytesOf(0), before1 = freeBytesOf(1);
     TimeStepper<double> stepper(rig.config, rig.coefficients, rig.meshes, rig.fields);
     stepper.advance(true);

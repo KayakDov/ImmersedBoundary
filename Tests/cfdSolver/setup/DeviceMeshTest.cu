@@ -12,14 +12,13 @@
 
 #include "setup/DeviceMesh.h"
 #include "setup/Mesh.h"
+#include "resources/MachineResources.h"
+#include "CfdTestCudaHelpers.cuh"
 
 namespace {
 
-/// @return The number of CUDA devices; 0 if the query fails.
-int deviceCount() {
-    int count = 0;
-    return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
-}
+using cfdtest::gpuHolding;
+using resource_estimate::countGpus;
 
 /// @return A small configuration, distinct on every axis, with every field on `device`.
 SimulationConfig smallConfigWithAllFieldsOn(int device) {
@@ -31,13 +30,6 @@ SimulationConfig smallConfigWithAllFieldsOn(int device) {
                                   &config.gpuPressure, &config.gpuPotential})
         field->device = device;
     return config;
-}
-
-/// @return The GPU whose memory holds `devicePointer`.
-int gpuHolding(const void* devicePointer) {
-    cudaPointerAttributes attributes;
-    EXPECT_EQ(cudaSuccess, cudaPointerGetAttributes(&attributes, devicePointer));
-    return attributes.device;
 }
 
 /// @return `count` values read back from device memory, on the GPU that holds them.
@@ -94,7 +86,7 @@ TEST(DeviceMeshesTest, OneGpuHoldsOneExactCopyInDouble) { expectOneExactCopyOnTh
 TEST(DeviceMeshesTest, OneGpuHoldsOneExactCopyInFloat) { expectOneExactCopyOnTheOnlyGpu<float>(); }
 
 TEST(DeviceMeshesTest, EachOfTwoGpusHoldsItsOwnExactCopy) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     SimulationConfig config = smallConfigWithAllFieldsOn(0);
     config.gpuVelocity.y.device = 1;
     config.gpuVelocity.z.device = 1;
@@ -113,7 +105,7 @@ TEST(DeviceMeshesTest, EachOfTwoGpusHoldsItsOwnExactCopy) {
 }
 
 TEST(DeviceMeshesTest, AGpuWithoutAFieldHoldsNoCopy) {
-    if (deviceCount() < 2) GTEST_SKIP() << "needs two GPUs";
+    if (countGpus() < 2) GTEST_SKIP() << "needs two GPUs";
     const SimulationConfig config = smallConfigWithAllFieldsOn(1);
     const Mesh<double> mesh = Mesh<double>::generate(config);
     const DeviceMeshes<double> meshes(mesh, config);

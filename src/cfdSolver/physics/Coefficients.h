@@ -8,7 +8,7 @@
 #define CFDSOLVER_COEFFICIENTS_H
 
 #include <cmath>
-#include "../SimulationConfig.h"
+#include "../config/SimulationConfig.h"
 
 /**
  * @ingroup cfd_solver
@@ -34,17 +34,27 @@ struct Coefficients {
 
     /// @param config The run's configuration.
     explicit Coefficients(const SimulationConfig& config) {
-        const Real timeStep = (Real)config.timeStep;
-        const Real doubleTimeStep = Real(2) * timeStep;
-        const Real evolving = config.temperatureStationary ? Real(0) : Real(1);
-        const Real fieldStrength = (Real)(config.hartmann * config.widthRatio);
+        setScales(config);
+        setTimeStepCoefficients(config);
+    }
 
+private:
+    /// @brief Sets the scales of the equations, from the Grashof, Prandtl and Hartmann numbers.
+    void setScales(const SimulationConfig& config) {
+        const Real fieldStrength = (Real)(config.hartmann * config.widthRatio);
         gravitationalScale = Real(1) / std::sqrt((Real)config.grashof);
         if (config.divideGravitationalScaleByHartmann) gravitationalScale = gravitationalScale / (Real)config.hartmann;
         temperatureScale = (Real)config.prandtl / gravitationalScale;
         momentumScale = Real(1) / gravitationalScale;
         buoyancy = (Real)config.grashof * gravitationalScale * gravitationalScale;
         electromagnetic = gravitationalScale * fieldStrength * fieldStrength;
+    }
+
+    /// @brief Sets the coefficients that depend on the time step. Call after setScales(), whose scales the shifts use.
+    void setTimeStepCoefficients(const SimulationConfig& config) {
+        const Real timeStep = (Real)config.timeStep;
+        const Real doubleTimeStep = Real(2) * timeStep;
+        const Real evolving = config.temperatureStationary ? Real(0) : Real(1);
         velocityTimeDerivative = Real(1) / doubleTimeStep;
         temperatureTimeDerivative = evolving / doubleTimeStep;
         pressureSourceScale = Real(1.5) / timeStep;
@@ -53,7 +63,6 @@ struct Coefficients {
         velocityShift = Real(1.5) / (timeStep * gravitationalScale);
     }
 
-private:
     /// @return Pr / g as the temperature shift uses it: 1 when Pr is 0, unlike temperatureScale.
     Real shiftDiffusivity(const SimulationConfig& config) const {
         return config.prandtl == 0.0 ? Real(1) : temperatureScale;

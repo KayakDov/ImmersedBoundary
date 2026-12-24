@@ -10,6 +10,7 @@
 #include "setup/Mesh.h"
 #include "setup/GridLineFile.h"
 #include "CfdTestHelpers.h"
+#include "common/TemporaryFile.h"
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -18,6 +19,8 @@
 #include <vector>
 
 namespace {
+
+using test_files::TemporaryFile;
 
 /// @brief Independent transcription of MeshStretch.f90's per-axis block --
 /// the same formula computeAxisSpacing() implements -- so this test checks
@@ -185,26 +188,6 @@ std::vector<double> ReferenceSineNodes(int n, double scale, double amplitude, in
     return node;
 }
 
-/// @brief A file in the temporary directory that is removed when the object goes.
-class MeshTestFile {
-public:
-    /// @param name The file's name inside the temporary directory.
-    /// @param text What the file holds.
-    MeshTestFile(const std::string& name, const std::string& text) : path_(testing::TempDir() + name) {
-        std::ofstream file(path_, std::ios::binary);
-        file << text;
-    }
-    ~MeshTestFile() { std::remove(path_.c_str()); }
-    MeshTestFile(const MeshTestFile&) = delete;
-    MeshTestFile& operator=(const MeshTestFile&) = delete;
-
-    /// @return The file's path.
-    const std::string& path() const { return path_; }
-
-private:
-    std::string path_;
-};
-
 /// @return The positions of an axis as text, one to a line.
 std::string LinesOf(const std::vector<double>& positions) {
     std::ostringstream text;
@@ -261,7 +244,7 @@ TEST(MeshTest, AGridLineFileGivesTheMeshItsExactPositions) {
     SimulationConfig config = distinctAxesConfig();
     const XYZ<std::vector<double>> expected(computeAxisSpacing<double>(5, config.aspectRatio, 2.0).node, computeAxisSpacing<double>(7, config.widthRatio, 6.0).node,
                                             computeAxisSpacing<double>(4, 1.0, 9.0).node);
-    const MeshTestFile file("cfd_mesh_test_lines.txt", "# any spacing at all\nx\n" + LinesOf(expected.x) + "Y\n" + LinesOf(expected.y) + "z\n" + LinesOf(expected.z));
+    const TemporaryFile file("cfd_mesh_test_lines.txt", "# any spacing at all\nx\n" + LinesOf(expected.x) + "Y\n" + LinesOf(expected.y) + "z\n" + LinesOf(expected.z));
     config.meshGridLinesFile = file.path();
     const Mesh<double> mesh = Mesh<double>::generate(config);
     for (size_t axis = 0; axis < 3; ++axis) {
@@ -277,7 +260,7 @@ TEST(MeshTest, AGridLineFileGivesTheMeshItsExactPositions) {
 TEST(MeshTest, AGridLineFileOfTheTanhLawsOwnPositionsGivesTheMeshTheLawGives) {
     SimulationConfig config = distinctAxesConfig();
     const Mesh<double> byLaw = Mesh<double>::generate(config);
-    const MeshTestFile file("cfd_mesh_test_law_lines.txt", "x\n" + LinesOf(byLaw.nodes().x) + "y\n" + LinesOf(byLaw.nodes().y) + "z\n" + LinesOf(byLaw.nodes().z));
+    const TemporaryFile file("cfd_mesh_test_law_lines.txt", "x\n" + LinesOf(byLaw.nodes().x) + "y\n" + LinesOf(byLaw.nodes().y) + "z\n" + LinesOf(byLaw.nodes().z));
     config.meshGridLinesFile = file.path();
     config.meshStretchingFactor = 1.0; /// ignored once a file is named
     const Mesh<double> byFile = Mesh<double>::generate(config);
@@ -293,7 +276,7 @@ TEST(MeshTest, AGridLineFileOfTheTanhLawsOwnPositionsGivesTheMeshTheLawGives) {
 TEST(MeshTest, AGridLineFileGivesTheSinglePrecisionMeshToo) {
     SimulationConfig config = distinctAxesConfig();
     const Mesh<double> byLaw = Mesh<double>::generate(config);
-    const MeshTestFile file("cfd_mesh_test_float_lines.txt", "x\n" + LinesOf(byLaw.nodes().x) + "y\n" + LinesOf(byLaw.nodes().y) + "z\n" + LinesOf(byLaw.nodes().z));
+    const TemporaryFile file("cfd_mesh_test_float_lines.txt", "x\n" + LinesOf(byLaw.nodes().x) + "y\n" + LinesOf(byLaw.nodes().y) + "z\n" + LinesOf(byLaw.nodes().z));
     config.meshGridLinesFile = file.path();
     const Mesh<float> mesh = Mesh<float>::generate(config);
     for (size_t axis = 0; axis < 3; ++axis) {
@@ -310,7 +293,7 @@ TEST(MeshTest, TheSinglePrecisionMeshIsTheDoublePrecisionMeshRoundedWhetherItCom
     SimulationConfig config = distinctAxesConfig();
     config.meshStretchingFactor = 8.0;
     const Mesh<double> exactByLaw = Mesh<double>::generate(config);
-    const MeshTestFile file("cfd_mesh_test_rounded_lines.txt", "x\n" + LinesOf(exactByLaw.nodes().x) + "y\n" + LinesOf(exactByLaw.nodes().y) + "z\n" + LinesOf(exactByLaw.nodes().z));
+    const TemporaryFile file("cfd_mesh_test_rounded_lines.txt", "x\n" + LinesOf(exactByLaw.nodes().x) + "y\n" + LinesOf(exactByLaw.nodes().y) + "z\n" + LinesOf(exactByLaw.nodes().z));
     SimulationConfig fromFile = config;
     fromFile.meshGridLinesFile = file.path();
     const Mesh<double> exactByFile = Mesh<double>::generate(fromFile);

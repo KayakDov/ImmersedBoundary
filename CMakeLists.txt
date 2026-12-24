@@ -342,7 +342,7 @@ file(GLOB SHROUD_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/shroud_project/*.f90"
 )
 
-list(FILTER LIB_SOURCES EXCLUDE REGEX "[/\\\\]main\\.cu$")
+list(FILTER LIB_SOURCES EXCLUDE REGEX "[/\\\\]main\\.(cu|cpp)$")
 
 # With no Fortran compiler the Fortran sources, where there are any, are left out; nothing in cfdSolver calls them.
 if(NOT CMAKE_Fortran_COMPILER)
@@ -414,6 +414,40 @@ target_link_libraries(cfdSolver
 )
 
 # =========================
+# seriesAnalysis executable
+# =========================
+# src/ODE/series/ finds the correlation dimension and the largest Lyapunov exponent of a signal that a program recorded, such as a
+# column of History.dat, from the recording alone. It runs on the host: no GPU and no CUDA call. Its main.cpp is left out of LIB_SOURCES
+# above, as cfdSolver's main.cu is, and built here as a program of its own:
+#   cmake --build cmake-build-debug --target seriesAnalysis
+#   cmake-build-debug/seriesAnalysis Tests/ODE/History.dat 13000
+# docs/SeriesAnalysisReadMe.md says what it reports.
+find_package(Threads REQUIRED)
+
+add_executable(seriesAnalysis "${CMAKE_CURRENT_SOURCE_DIR}/src/ODE/series/main.cpp")
+
+set_target_properties(seriesAnalysis PROPERTIES
+        CUDA_RUNTIME_LIBRARY Shared
+        BUILD_RPATH "${INTLC_LIB_DIR}"
+)
+target_link_libraries(seriesAnalysis
+        PRIVATE
+        CudaBandedLib
+        Threads::Threads
+)
+
+# The analysis is arithmetic on millions of numbers, and without optimisation, which is what a Debug build gives, it takes about four
+# times as long. Its sources and its tests are therefore built with -O2 in a Debug build; other build types optimise already. Delete
+# these lines to step through the analysis in a debugger.
+file(GLOB SERIES_SOURCES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ODE/series/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ODE/series/*.cpp"
+)
+set_source_files_properties(${SERIES_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "$<$<AND:$<CONFIG:Debug>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-O2>"
+)
+
+# =========================
 # RPATH configuration
 # =========================
 set(CMAKE_SKIP_BUILD_RPATH FALSE)
@@ -469,7 +503,7 @@ target_link_libraries(run_unit_tests
 # Include roots of the tests:
 #   Tests/             the helpers shared by every test directory:   #include "common/MatrixAsserts.h"
 #   Tests/cfdSolver/   the helpers of the cfdSolver tests, which sit in subfolders of it:   #include "CfdTestHelpers.h"
-#   src/cfdSolver/     the cfdSolver sources use unqualified includes ("SimulationConfig.h", "physics/Operators.cuh") that only
+#   src/cfdSolver/     the cfdSolver sources use unqualified includes ("config/SimulationConfig.h", "physics/Operators.cuh") that only
 #                      resolve with src/cfdSolver itself as a search root -- CudaBandedLib's own include dirs expose src/, not
 #                      src/cfdSolver/.
 # No extra link library needed: src/cfdSolver/*.cpp is already compiled into CudaBandedLib via LIB_SOURCES' recursive glob above, and
@@ -614,7 +648,7 @@ endif()
 # only -- Windows has no rpath concept; its runtime DLLs are copied next to
 # the executable by the WIN32 TARGET_RUNTIME_DLLS steps above instead.
 if(NOT WIN32 AND INTLC_LIB_DIR)
-    foreach(_rpath_target run_unit_tests run_benchmarks cfdSolver)
+    foreach(_rpath_target run_unit_tests run_benchmarks cfdSolver seriesAnalysis)
         target_link_options(${_rpath_target} PRIVATE
                 "-Wl,-rpath,${INTLC_LIB_DIR}"
                 "-Wl,--disable-new-dtags"   # embed old-style DT_RPATH, not DT_RUNPATH --

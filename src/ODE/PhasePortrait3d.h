@@ -32,7 +32,7 @@
 #include <type_traits>
 #include <vector>
 
-#include "TimeSequence.h"
+#include "math/Real3d.h"
 
 /**
  * @brief Owns an interactive VTK window containing multiple trajectories.
@@ -58,26 +58,9 @@ public:
      *
      * Does not start the event loop. Add curves using draw(), then call show().
      */
-    explicit PhasePortrait(const char* title = "Phase portrait", double closeAfterSeconds = -1)
-        : closeAfterSeconds_(closeAfterSeconds) {
-        if (closeAfterSeconds == 0.0 || closeAfterSeconds != closeAfterSeconds) {
-            throw std::invalid_argument("closeAfterSeconds must be positive, or negative for never.");
-        }
-        renderer_ = vtkSmartPointer<vtkRenderer>::New();
-        window_ = vtkSmartPointer<vtkRenderWindow>::New();
-        interactor_ = vtkSmartPointer<vtkRenderWindowInteractor>::New();
-
-        renderer_->SetBackground(0.04, 0.05, 0.08);
-
-        window_->SetWindowName(title);
-        window_->SetSize(1100, 800);
-        window_->AddRenderer(renderer_);
-
-        interactor_->SetRenderWindow(window_);
-
-        vtkNew<vtkInteractorStyleTrackballCamera> style;
-        interactor_->SetInteractorStyle(style);
-
+    explicit PhasePortrait(const char* title, double closeAfterSeconds)
+        : closeAfterSeconds_(checkedCloseAfterSeconds(closeAfterSeconds)) {
+        connectWindow(title);
         configureCamera();
     }
 
@@ -86,9 +69,8 @@ public:
      *
      * @param points Three-row GPU matrix with at least two columns.
      * @param handle Stream on which the trajectory is ready or being generated.
-     * @param red Red channel in [0, 1].
-     * @param green Green channel in [0, 1].
-     * @param blue Blue channel in [0, 1].
+     * @param RGB Curve color, each channel in [0, 1].
+     * @throws std::invalid_argument If the matrix does not have three rows and at least two columns.
      *
      * Performs one bulk GPU-to-CPU transfer and waits for completion.
      * The matrix may subsequently be reused; VTK owns its CPU snapshot.
@@ -97,60 +79,19 @@ public:
      * @pre Coordinates are finite; the matrix and handle use the same device.
      * @note Does not start the interaction loop. Call show() after adding curves.
      */
-    void draw(
-        const Mat<Real>& points,
-        Handle& handle,
-        XYZ<double> RGB = {0.15, 0.8, 1}
-    ) {
-
-        auto vertices = copyPoints(points, handle);
-        auto geometry = createCurve(vertices);
-        auto actor = createActor(geometry, RGB[0], RGB[1], RGB[2]);
-
-        renderer_->AddActor(actor);
-        renderer_->ResetCamera();
-        window_->Render();
-    }
-
-    /**
- * @brief Generates and displays a trajectory from the supplied initial state.
- *
- * @param buffer GPU workspace with three rows and at least two columns.
- * @param ode Equation and RK4 integrator.
- * @param startTime Initial physical time.
- * @param timeInc Physical time between columns; must match the RK4 timestep.
- * @param start Initial xyz state.
- * @param handle GPU execution handle.
- * @param RGB Curve color.
- *
- * The buffer may be reused after return; VTK retains its own CPU snapshot.
- */
-    void draw(
-        Mat<Real> buffer,
-        TimeSequence<Real>* ode,
-        XYZ<Real> start,
-        Handle& handle,
-        XYZ<double> RGB
-    ) {
-        if (!ode || buffer._rows != 3 || buffer._cols < 2) {
-            throw std::invalid_argument(
-                "draw requires an ODE and a three-row trajectory buffer."
-            );
+    void draw(const Mat<Real>& points, Handle& handle, XYZ<double> RGB) {
+        if (points._rows != 3 || points._cols < 2) {
+            throw std::invalid_argument("draw requires a three-row trajectory matrix with at least two columns.");
         }
-
-        Real startArray[3];
-        start.toArray(startArray);
-
-        buffer.col(0).set(startArray, size_t{1}, handle);
-        ode->trajectory(buffer);
-        draw(buffer, handle, RGB);
+        addCurve(copyPoints(points, handle), RGB);
     }
 
     /**
      * @brief Adds a trajectory held in host memory and renders all retained curves.
      *
      * @param xyz Coordinates of successive points: x, y, z of the first point, then of the second, and so on.
-     * @param RGB Curve color.
+     * @param RGB Curve color, each channel in [0, 1].
+     * @throws std::invalid_argument If there are fewer than two points.
      *
      * Makes no CUDA call, so it is safe in a process that was forked after CUDA was used.
      */
@@ -158,19 +99,9 @@ public:
         if (xyz.size() < 6 || xyz.size() % 3 != 0) {
             throw std::invalid_argument("draw requires at least two xyz points.");
         }
-        vtkNew<vtkAOSDataArrayTemplate<Real>> coordinates;
-        coordinates->SetNumberOfComponents(3);
-        coordinates->SetNumberOfTuples(static_cast<vtkIdType>(xyz.size() / 3));
+        auto coordinates = coordinateArrayFor(xyz.size() / 3);
         std::copy(xyz.begin(), xyz.end(), coordinates->GetPointer(0));
-
-        auto vertices = vtkSmartPointer<vtkPoints>::New();
-        vertices->SetData(coordinates);
-        auto geometry = createCurve(vertices);
-        auto actor = createActor(geometry, RGB[0], RGB[1], RGB[2]);
-
-        renderer_->AddActor(actor);
-        renderer_->ResetCamera();
-        window_->Render();
+        addCurve(pointsHolding(coordinates), RGB);
     }
 
     /**
@@ -184,20 +115,10 @@ public:
     void show() {
         interactor_->Initialize();
         window_->Render();
-
-        vtkNew<vtkCallbackCommand> stopLoop;
-        unsigned long observerTag = 0;
-        if (closeAfterSeconds_ > 0.0) {
-            stopLoop->SetClientData(interactor_.Get());
-            stopLoop->SetCallback([](vtkObject*, unsigned long, void* clientData, void*) {
-                static_cast<vtkRenderWindowInteractor*>(clientData)->TerminateApp();
-            });
-            observerTag = interactor_->AddObserver(vtkCommand::TimerEvent, stopLoop);
-            interactor_->CreateOneShotTimer(static_cast<unsigned long>(closeAfterSeconds_ * 1000.0));
-        }
+        const unsigned long timerObserver = closeAfterSeconds_ > 0.0 ? startClosingTimer() : 0;
         interactor_->Start();
-        if (observerTag != 0) {
-            interactor_->RemoveObserver(observerTag);
+        if (timerObserver != 0) {
+            interactor_->RemoveObserver(timerObserver);
         }
     }
 
@@ -219,6 +140,38 @@ private:
     double closeAfterSeconds_;
 
     /**
+     * @brief Passes on the seconds that show() keeps the window open, after refusing a value that has no meaning.
+     * @param closeAfterSeconds Seconds, or a negative number for never.
+     * @return closeAfterSeconds.
+     * @throws std::invalid_argument If it is zero or not a number.
+     */
+    static double checkedCloseAfterSeconds(double closeAfterSeconds) {
+        if (closeAfterSeconds == 0.0 || closeAfterSeconds != closeAfterSeconds) {
+            throw std::invalid_argument("closeAfterSeconds must be positive, or negative for never.");
+        }
+        return closeAfterSeconds;
+    }
+
+    /**
+     * @brief Creates the renderer, the window and the interactor, and connects them.
+     * @param title Window title.
+     */
+    void connectWindow(const char* title) {
+        renderer_ = vtkSmartPointer<vtkRenderer>::New();
+        window_ = vtkSmartPointer<vtkRenderWindow>::New();
+        interactor_ = vtkSmartPointer<vtkRenderWindowInteractor>::New();
+
+        renderer_->SetBackground(0.04, 0.05, 0.08);
+        window_->SetWindowName(title);
+        window_->SetSize(1100, 800);
+        window_->AddRenderer(renderer_);
+        interactor_->SetRenderWindow(window_);
+
+        vtkNew<vtkInteractorStyleTrackballCamera> style;
+        interactor_->SetInteractorStyle(style);
+    }
+
+    /**
      * @brief Sets the initial viewing direction with the z axis pointing up.
      */
     void configureCamera() {
@@ -226,6 +179,44 @@ private:
         camera->SetPosition(0.0, -1.0, 0.0);
         camera->SetFocalPoint(0.0, 0.0, 0.0);
         camera->SetViewUp(0.0, 0.0, 1.0);
+    }
+
+    /**
+     * @brief Makes the interactor stop its loop closeAfterSeconds_ seconds from now.
+     * @return The tag of the observer that stops the loop, for removing it afterwards.
+     */
+    unsigned long startClosingTimer() {
+        vtkNew<vtkCallbackCommand> stopLoop;
+        stopLoop->SetClientData(interactor_.Get());
+        stopLoop->SetCallback([](vtkObject*, unsigned long, void* clientData, void*) {
+            static_cast<vtkRenderWindowInteractor*>(clientData)->TerminateApp();
+        });
+        const unsigned long observerTag = interactor_->AddObserver(vtkCommand::TimerEvent, stopLoop);
+        interactor_->CreateOneShotTimer(static_cast<unsigned long>(closeAfterSeconds_ * 1000.0));
+        return observerTag;
+    }
+
+    /**
+     * @brief Makes a VTK coordinate array that holds xyz tuples.
+     * @param count The number of points.
+     * @return The array, with room for count points.
+     */
+    static vtkSmartPointer<vtkAOSDataArrayTemplate<Real>> coordinateArrayFor(size_t count) {
+        auto coordinates = vtkSmartPointer<vtkAOSDataArrayTemplate<Real>>::New();
+        coordinates->SetNumberOfComponents(3);
+        coordinates->SetNumberOfTuples(static_cast<vtkIdType>(count));
+        return coordinates;
+    }
+
+    /**
+     * @brief Makes VTK points that retain the coordinates.
+     * @param coordinates The xyz tuples.
+     * @return Points that share the coordinate array.
+     */
+    static vtkSmartPointer<vtkPoints> pointsHolding(vtkDataArray* coordinates) {
+        auto vertices = vtkSmartPointer<vtkPoints>::New();
+        vertices->SetData(coordinates);
+        return vertices;
     }
 
     /**
@@ -237,23 +228,12 @@ private:
      * A host leading dimension of three removes GPU padding and packs xyz
      * tuples. No intermediate coordinate buffer or per-point copy is used.
      */
-    vtkSmartPointer<vtkPoints> copyPoints(
-        const Mat<Real>& points,
-        Handle& handle
-    ) const {
-        vtkNew<vtkAOSDataArrayTemplate<Real>> coordinates;
-        coordinates->SetNumberOfComponents(3);
-        coordinates->SetNumberOfTuples(
-            static_cast<vtkIdType>(points._cols)
-        );
-
+    vtkSmartPointer<vtkPoints> copyPoints(const Mat<Real>& points, Handle& handle) const {
+        auto coordinates = coordinateArrayFor(points._cols);
         points.get(coordinates->GetPointer(0), handle);
-        CHECK_CUDA_ERROR(cudaStreamSynchronize(handle));
+        handle.synch();
         coordinates->Modified();
-
-        auto vertices = vtkSmartPointer<vtkPoints>::New();
-        vertices->SetData(coordinates);
-        return vertices;
+        return pointsHolding(coordinates);
     }
 
     /**
@@ -283,26 +263,30 @@ private:
     /**
      * @brief Creates a colored, unlit trajectory actor.
      * @param geometry Curve geometry.
-     * @param red Red channel in [0, 1].
-     * @param green Green channel in [0, 1].
-     * @param blue Blue channel in [0, 1].
+     * @param RGB Curve color, each channel in [0, 1].
      * @return Actor retaining its mapper and geometry.
      */
-    vtkSmartPointer<vtkActor> createActor(
-        vtkPolyData* geometry,
-        double red,
-        double green,
-        double blue
-    ) const {
+    vtkSmartPointer<vtkActor> createActor(vtkPolyData* geometry, XYZ<double> RGB) const {
         vtkNew<vtkPolyDataMapper> mapper;
         mapper->SetInputData(geometry);
 
         auto actor = vtkSmartPointer<vtkActor>::New();
         actor->SetMapper(mapper);
-        actor->GetProperty()->SetColor(red, green, blue);
+        actor->GetProperty()->SetColor(RGB[0], RGB[1], RGB[2]);
         actor->GetProperty()->SetLineWidth(1.5);
         actor->GetProperty()->LightingOff();
         return actor;
+    }
+
+    /**
+     * @brief Draws a curve through the points, then reframes the camera to include every curve.
+     * @param vertices Trajectory coordinates.
+     * @param RGB Curve color, each channel in [0, 1].
+     */
+    void addCurve(vtkPoints* vertices, XYZ<double> RGB) {
+        renderer_->AddActor(createActor(createCurve(vertices), RGB));
+        renderer_->ResetCamera();
+        window_->Render();
     }
 };
 

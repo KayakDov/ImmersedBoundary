@@ -60,7 +60,7 @@ TEST(ODELyapunov, ComputesLorenzAttractorDimension) {
     constexpr size_t stepsPerInterval = 20;
     constexpr double epsilon = 1e-8;
 
-    const double dimension = attractorDim.compute(initialPoint, numIntervals, stepsPerInterval, epsilon, stepSize);
+    const double dimension = attractorDim.compute(initialPoint, numIntervals, stepsPerInterval, epsilon, stepSize, 0, euclideanNorm<double>());
 
     EXPECT_NEAR(dimension, 2.0621, 0.05);
 }

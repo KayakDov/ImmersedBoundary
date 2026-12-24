@@ -7,6 +7,7 @@
 #ifndef CFDSOLVER_HOSTFIELD_H
 #define CFDSOLVER_HOSTFIELD_H
 
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -25,11 +26,19 @@ struct HostField {
 
     /// @return A field of zeros with these extents.
     static HostField zeros(const XYZ<int>& extents) {
-        return HostField{std::vector<Real>(FieldView<Real>(nullptr, extents).size()), extents};
+        return HostField{std::vector<Real>(cellCount(extents)), extents};
     }
 
     /// @return A read-only view, for the per-cell functions that kernels also use.
     FieldView<const Real> view() const { return FieldView<const Real>(cells.data(), extents); }
+
+    /// @return The same field with every number converted to `To`.
+    template<typename To>
+    HostField<To> convertedTo() const {
+        HostField<To> converted{std::vector<To>(cells.size()), extents};
+        std::transform(cells.begin(), cells.end(), converted.cells.begin(), [](Real value) { return (To)value; });
+        return converted;
+    }
 };
 
 /**
@@ -47,6 +56,13 @@ struct HostFlow {
         return {HostField<Real>::zeros(grid.cellCentred()),
                 {HostField<Real>::zeros(grid.velocity(0)), HostField<Real>::zeros(grid.velocity(1)),
                  HostField<Real>::zeros(grid.velocity(2))}};
+    }
+
+    /// @return The same flow with every number converted to `To`.
+    template<typename To>
+    HostFlow<To> convertedTo() const {
+        return {temperature.template convertedTo<To>(),
+                {velocity[0].template convertedTo<To>(), velocity[1].template convertedTo<To>(), velocity[2].template convertedTo<To>()}};
     }
 };
 

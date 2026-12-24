@@ -25,6 +25,73 @@
 #include <string>
 #include <vector>
 
+namespace {
+
+/**
+ * @brief Lorenz's system, which says how its paths were advanced: it counts the calls of advanceTogether() and keeps what the last was given, and then advances the
+ *        paths as a sequence does by default.
+ */
+class WatchedLorenz final : public TimeSequence<double> {
+public:
+    /// @param stepSize RK4 timestep.
+    /// @param handle Used only during construction.
+    WatchedLorenz(double stepSize, Handle& handle) : lorenz_(stepSize, handle) {}
+
+    /// @return The scratch columns that Lorenz needs.
+    size_t scratchColumns() const override { return lorenz_.scratchColumns(); }
+
+    /// @brief Advances one path by Lorenz's step.
+    void nextPoint(const Vec<double>& currentPoint, Vec<double> nextPoint, Handle& hand, Mat<double> scratch) const override {
+        lorenz_.nextPoint(currentPoint, nextPoint, hand, scratch);
+    }
+
+    /// @brief Counts the call and keeps its arguments, then advances the paths as a sequence does by default.
+    void advanceTogether(std::vector<Iterator>& paths, size_t steps) const override {
+        ++calls;
+        pathsGiven = paths.size();
+        stepsGiven = steps;
+        TimeSequence<double>::advanceTogether(paths, steps);
+    }
+
+    mutable size_t calls = 0;      ///< How many times advanceTogether() was called.
+    mutable size_t pathsGiven = 0; ///< How many paths the last call was given.
+    mutable size_t stepsGiven = 0; ///< How many steps the last call was given.
+
+private:
+    Lorenz<double> lorenz_;
+};
+
+/// @return The two exponents of Lorenz's system that `sequence` gives over `intervals` intervals of `steps` steps from (1, 1, 1), on two handles.
+std::vector<double> twoExponentsOf(TimeSequence<double>& sequence, Handles& handles, size_t intervals, size_t steps) {
+    Handle& handle = handles[0];
+    auto buffer = Mat<double>::create(3, LyapunovExponent<double>::bufferColumns(sequence, 2), handle);
+    auto singletons = Vec<double>::create(LyapunovExponent<double>::numSingletons(2), handle);
+    LyapunovExponent<double> lyapunov(sequence, buffer, singletons, handles);
+    return lyapunov.compute(Vec<double>::create(std::vector<double>{1.0, 1.0, 1.0}, handle), intervals, steps, 1e-8, 0.005, 0, euclideanNorm<double>());
+}
+
+}  // namespace
+
+/**
+ * @brief Verifies that every interval hands the reference path and every deviated path to the sequence's advanceTogether() in one call, with the steps of the
+ *        interval, and that a sequence which only counts the calls gives the exponents that the sequence alone gives.
+ */
+TEST(ODELyapunov, EveryIntervalAdvancesAllItsPathsThroughOneCallOfAdvanceTogether) {
+    constexpr size_t intervals = 40, steps = 20;
+    Handles handles(2);
+    Lorenz<double> plain(0.005, handles[0]);
+    WatchedLorenz watched(0.005, handles[0]);
+
+    const std::vector<double> expected = twoExponentsOf(plain, handles, intervals, steps);
+    const std::vector<double> found = twoExponentsOf(watched, handles, intervals, steps);
+
+    EXPECT_EQ(watched.calls, intervals);
+    EXPECT_EQ(watched.pathsGiven, 3u);
+    EXPECT_EQ(watched.stepsGiven, steps);
+    ASSERT_EQ(found.size(), expected.size());
+    for (size_t index = 0; index < found.size(); ++index) EXPECT_DOUBLE_EQ(found[index], expected[index]);
+}
+
 /**
  * @brief Verifies that LyapunovExponent computes the maximal exponent for
  *        the Lorenz system, on a single handle, under two norms.
@@ -126,7 +193,9 @@ TEST(ODELyapunov, ComputesLorenzTopThreeExponents) {
         numIntervals,
         stepsPerInterval,
         epsilon,
-        stepSize
+        stepSize,
+        0,
+        euclideanNorm<double>()
     );
 
     EXPECT_NEAR(exponents[0], expectedLargest, tolerance);
@@ -237,7 +306,7 @@ double runLyapunov(
     auto initialPoint = Vec<double>::create(std::vector<double>{start.x, start.y, start.z}, handle);
 
     return lyapunov.compute(
-        initialPoint, numIntervals, stepsPerInterval, epsilon, stepSize, warmupSteps
+        initialPoint, numIntervals, stepsPerInterval, epsilon, stepSize, warmupSteps, euclideanNorm<double>()
     )[0];
 }
 

@@ -1,0 +1,48 @@
+# Example of a file that holds all five fields, each in a section, for a grid of 2 x 1 x 1 intervals.
+#
+# HOW TO USE A FILE LIKE THIS
+#   Every setting of the initial section can name this one file, and each takes the section that begins with the name of its own
+#   field:
+#       "initial": {
+#         "temperature_deviation": "every_field_for_2x1x1.txt",
+#         "pressure": "every_field_for_2x1x1.txt",
+#         "velocity": { "x": "every_field_for_2x1x1.txt", "y": "every_field_for_2x1x1.txt", "z": "every_field_for_2x1x1.txt" }
+#       }
+#   A setting whose field has no section in the file is refused, and a field that no setting gives a file starts from a number.
+#   The program reads each file when it loads the configuration, so "check" finds a wrong count or a stray word at once.
+#
+# THE SECTIONS
+#   A section begins with a word that names its field and holds that field's numbers. The names are temperature_deviation,
+#   x_velocity, y_velocity, z_velocity and pressure, in any case of letters; tmpr, vmx, vmy, vmz and prs, which are the names of
+#   the original's variables, are accepted too, and so are velocity.x, velocity.y and velocity.z. The sections come in any order,
+#   each at most once. Inside a section, x runs fastest, then y, then z, and the line breaks are for you.
+#   The numbers each field needs on this grid, with Nx = 2, Ny = 1 and Nz = 1:
+#       temperature_deviation and pressure:  (Nx+1) x (Ny+1) x (Nz+1) = 3 x 2 x 2 = 12
+#       x_velocity:                          Nx x (Ny+1) x (Nz+1)     = 2 x 2 x 2 = 8
+#       y_velocity:                          (Nx+1) x Ny x (Nz+1)     = 3 x 1 x 2 = 6
+#       z_velocity:                          (Nx+1) x (Ny+1) x Nz     = 3 x 2 x 1 = 6
+#   The other two examples in this folder explain the order, the sizes and what else a file may hold.
+#
+# THE FIELDS
+temperature_deviation
+  0.001 0.002 0.003   # y = 1, z = 1
+  0.004 0.005 0.006   # y = 2, z = 1
+  0.007 0.008 0.009   # y = 1, z = 2
+  0.010 0.011 0.012   # y = 2, z = 2
+
+x_velocity            # at the faces x = 1, 2
+  0 0                 # y = 1, z = 1
+  0 0                 # y = 2, z = 1
+  0 0                 # y = 1, z = 2
+  0 0                 # y = 2, z = 2
+
+y_velocity            # at the faces y = 1, for the cells x = 1, 2, 3
+  0 0 0               # z = 1
+  0 0 0               # z = 2
+
+z_velocity            # at the faces z = 1, for the cells x = 1, 2, 3
+  0 0 0               # y = 1
+  0 0 0               # y = 2
+
+pressure
+  0 0 0   0 0 0   0 0 0   0 0 0

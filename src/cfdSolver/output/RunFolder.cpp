@@ -26,15 +26,6 @@ int numberIn(const std::string& name) {
     return isANumber ? std::stoi(digits) : 0;
 }
 
-/// @return The largest number that a file or folder of `parent` is numbered with, or 0 if there is none or `parent` cannot be read.
-int largestNumberIn(const std::filesystem::path& parent) {
-    int largest = 0;
-    std::error_code problem;
-    for (std::filesystem::directory_iterator entry(parent, problem), end; !problem && entry != end; entry.increment(problem))
-        largest = std::max(largest, numberIn(entry->path().filename().string()));
-    return largest;
-}
-
 /// @return How many entries `folder` has that are not called `name`; 1 if it cannot be read through, so that a folder that may hold something is not taken for an empty one.
 size_t entriesOtherThan(const std::filesystem::path& folder, const std::string& name) {
     size_t others = 0;
@@ -54,18 +45,38 @@ bool makeIfNew(const std::filesystem::path& folder) {
     return made;
 }
 
+/// @brief Makes `parent`, and the folders that it is in, if they are not there yet.
+/// @throws std::runtime_error if it is not there and cannot be made.
+void makeTheParent(const std::filesystem::path& parent) {
+    std::error_code problem;
+    std::filesystem::create_directories(parent, problem);
+    if (problem) throw std::runtime_error("cfdSolver: could not make the folder " + parent.string() + ": " + problem.message());
+}
+
 } // namespace
 
 std::string nameOf(int number) { return kPrefix + std::to_string(number); }
 
-std::filesystem::path makeNext(const std::filesystem::path& parent) {
+int largestNumberIn(const std::filesystem::path& parent) {
+    int largest = 0;
     std::error_code problem;
-    std::filesystem::create_directories(parent, problem);
-    if (problem) throw std::runtime_error("cfdSolver: could not make the folder " + parent.string() + ": " + problem.message());
+    for (std::filesystem::directory_iterator entry(parent, problem), end; !problem && entry != end; entry.increment(problem))
+        largest = std::max(largest, numberIn(entry->path().filename().string()));
+    return largest;
+}
+
+std::filesystem::path makeNext(const std::filesystem::path& parent) {
+    makeTheParent(parent);
     for (int number = largestNumberIn(parent) + 1;; ++number) {
         const std::filesystem::path folder = parent / nameOf(number);
         if (makeIfNew(folder)) return folder;
     }
+}
+
+std::filesystem::path makeNumbered(const std::filesystem::path& parent, int number) {
+    makeTheParent(parent);
+    const std::filesystem::path folder = parent / nameOf(number);
+    return makeIfNew(folder) ? folder : makeNext(parent);
 }
 
 void keepCopyOfConfig(const std::filesystem::path& folder, const std::string& name, const std::string& text) {

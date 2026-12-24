@@ -1,9 +1,9 @@
 /**
  * @file InitialFieldsFileTest.cpp
- * @brief GoogleTest verification of initial_conditions.read_initial_fields_from_this_file, without a GPU: that the reader of the file
- * (initial_fields_file::read) hands over each field's values in the order and the extents the program stores them in, and that every way
- * a file can be wrong is refused with a message that names the file, the line and what the grid needs; and that the setting is
- * optional, is checked when the configuration is loaded, and cannot be combined with a restart file.
+ * @brief GoogleTest verification, without a GPU, of the reader of the text files that give the fields of a fresh run their starting values
+ * (initial_fields_file): that it hands over each field's values in the order and the extents the program stores them in, whether the file
+ * holds one field's values alone or several fields in sections, and that every way a file can be wrong is refused with a message that names the
+ * file, the line and what the grid needs. The settings that name the files are tested in StartingFieldsTest.cpp.
  *
  * The grid of the tests is 2 x 3 x 4 intervals, which gives each kind of field a different number of cells, so that a field read as
  * another is noticed by its count: 60 for the temperature deviation and the pressure, 40 for the x velocity, 45 for the y velocity
@@ -20,47 +20,30 @@
 #include <stdexcept>
 #include <string>
 
-#include "SimulationConfig.h"
-#include "SimulationConfigSchema.h"
+#include "config/SimulationConfig.h"
+#include "config/SimulationConfigSchema.h"
 #include "setup/InitialFieldsFile.h"
+#include "common/TextChecks.h"
+#include "common/TemporaryFile.h"
+#include "StartingValueFiles.h"
+#include "common/ThrownErrors.h"
 
 namespace {
 
 using initial_fields_file::Contents;
 using initial_fields_file::Field;
+using test_errors::runtimeErrorOf;
+using test_files::TemporaryFile;
+using test_text::contains;
 
-/// @brief A file in the temporary directory that is removed when the object goes.
-class InitialFieldsTestFile {
-public:
-    /// @param name The file's name inside the temporary directory.
-    /// @param text What the file holds.
-    InitialFieldsTestFile(const std::string& name, const std::string& text) : path_(testing::TempDir() + name) {
-        std::ofstream file(path_, std::ios::binary);
-        file << text;
-    }
-    ~InitialFieldsTestFile() { std::remove(path_.c_str()); }
-    InitialFieldsTestFile(const InitialFieldsTestFile&) = delete;
-    InitialFieldsTestFile& operator=(const InitialFieldsTestFile&) = delete;
+using starting_value_files::bareValues;
+using starting_value_files::section;
 
-    /// @return The file's path.
-    const std::string& path() const { return path_; }
-
-private:
-    std::string path_;
-};
-
-const StaggeredGrid kGrid(XYZ<int>(2, 3, 4));
+const StaggeredGrid kGrid = starting_value_files::smallGrid();
 constexpr size_t kCentred = 3 * 4 * 5;   ///< Cells of the temperature deviation and the pressure: (Nx+1) x (Ny+1) x (Nz+1).
 constexpr size_t kVelocityX = 2 * 4 * 5; ///< Nx x (Ny+1) x (Nz+1).
 constexpr size_t kVelocityY = 3 * 3 * 5; ///< (Nx+1) x Ny x (Nz+1).
 constexpr size_t kVelocityZ = 3 * 4 * 4; ///< (Nx+1) x (Ny+1) x Nz.
-
-/// @return A section that begins with `name`, and then holds `count` values that increase by 1 from `first`, five to a line.
-std::string section(const std::string& name, size_t count, double first) {
-    std::string text = name + "\n";
-    for (size_t i = 0; i < count; ++i) text += std::to_string(first + (double)i) + (i % 5 == 4 ? "\n" : " ");
-    return text + "\n";
-}
 
 const std::string kTemperature = section("temperature_deviation", kCentred, 0);
 const std::string kXVelocity = section("x_velocity", kVelocityX, 100);
@@ -71,31 +54,18 @@ const std::string kEveryField = kTemperature + kXVelocity + kYVelocity + kZVeloc
 
 /// @return The message of the error that reading `text` as a file for the 2 x 3 x 4 grid throws, or "" if it throws none.
 std::string errorOf(const std::string& text) {
-    const InitialFieldsTestFile file("cfd_initial_fields_test.txt", text);
-    try {
-        initial_fields_file::read<double>(file.path(), kGrid);
-    } catch (const std::runtime_error& error) {
-        return error.what();
-    }
-    return "";
+    const TemporaryFile file("cfd_initial_fields_test.txt", text);
+    return runtimeErrorOf([&] { initial_fields_file::read<double>(file.path(), kGrid); });
 }
 
 /// @return The message of the error that checking `text` throws, or "" if it throws none.
 std::string checkErrorOf(const std::string& text) {
-    const InitialFieldsTestFile file("cfd_initial_fields_test.txt", text);
-    try {
-        initial_fields_file::check<double>(file.path(), kGrid);
-    } catch (const std::runtime_error& error) {
-        return error.what();
-    }
-    return "";
+    const TemporaryFile file("cfd_initial_fields_test.txt", text);
+    return runtimeErrorOf([&] { initial_fields_file::check<double>(file.path(), kGrid); });
 }
 
 /// @return The number of lines in `text`, each ended by a line end.
 size_t linesIn(const std::string& text) { return (size_t)std::count(text.begin(), text.end(), '\n'); }
-
-/// @return Whether `text` contains `part`.
-bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 
 /// @return Whether the field holds the values first, first + 1, first + 2, ... in that order, and has these extents.
 ::testing::AssertionResult holdsRamp(const std::optional<HostField<double>>& field, const XYZ<int>& extents, double first) {
@@ -120,7 +90,7 @@ bool contains(const std::string& text, const std::string& part) { return text.fi
  * extents are one more than the intervals along every axis, except for a velocity component along its own axis.
  */
 TEST(InitialFieldsFileTest, EveryFieldComesBackWithTheExtentsTheProgramStoresItInAndItsValuesInTheOrderOfTheFile) {
-    const InitialFieldsTestFile file("cfd_initial_fields_every.txt", kEveryField);
+    const TemporaryFile file("cfd_initial_fields_every.txt", kEveryField);
     const Contents<double> contents = initial_fields_file::read<double>(file.path(), kGrid);
     EXPECT_TRUE(holdsRamp(contents.temperature, XYZ<int>(3, 4, 5), 0));
     EXPECT_TRUE(holdsRamp(contents.velocity[0], XYZ<int>(2, 4, 5), 100));
@@ -157,7 +127,7 @@ TEST(InitialFieldsFileTest, SectionsComeInAnyOrderWithAliasesCommentsCommasTabsA
     reversed += "velocity.y   # a comment after a name\r\n" + section("", kVelocityY, 200).substr(1);
     reversed += "X_VELOCITY\r\n" + section("", kVelocityX, 100).substr(1);
     reversed += "Tmpr\n" + section("", kCentred, 0).substr(1);
-    const InitialFieldsTestFile file("cfd_initial_fields_reversed.txt", reversed);
+    const TemporaryFile file("cfd_initial_fields_reversed.txt", reversed);
     const Contents<double> contents = initial_fields_file::read<double>(file.path(), kGrid);
     EXPECT_TRUE(holdsRamp(contents.temperature, XYZ<int>(3, 4, 5), 0));
     EXPECT_TRUE(holdsRamp(contents.velocity[0], XYZ<int>(2, 4, 5), 100));
@@ -180,7 +150,7 @@ TEST(InitialFieldsFileTest, EveryAliasNamesItsOwnField) {
         SCOPED_TRACE(alias);
         const XYZ<int> extents = initial_fields_file::extentsOf(field, kGrid);
         const size_t count = (size_t)extents.x * (size_t)extents.y * (size_t)extents.z;
-        const InitialFieldsTestFile file("cfd_initial_fields_alias.txt", section(alias, count, 5));
+        const TemporaryFile file("cfd_initial_fields_alias.txt", section(alias, count, 5));
         const Contents<double> contents = initial_fields_file::read<double>(file.path(), kGrid);
         EXPECT_EQ(contents.namesOfFieldsSet().size(), 1u);
         EXPECT_TRUE(contents.of(field).has_value());
@@ -190,7 +160,7 @@ TEST(InitialFieldsFileTest, EveryAliasNamesItsOwnField) {
 TEST(InitialFieldsFileTest, ACommaOrACommentEndsANumberWithoutASpaceAndFortranExponentsAreRead) {
     std::string text = "pressure\n1.5D-3,2d2 -1.0D+00\t.5E1#7 8 9\n";
     for (size_t i = 4; i < kCentred; ++i) text += "0 ";
-    const InitialFieldsTestFile file("cfd_initial_fields_numbers.txt", text);
+    const TemporaryFile file("cfd_initial_fields_numbers.txt", text);
     const Contents<double> contents = initial_fields_file::read<double>(file.path(), kGrid);
     ASSERT_TRUE(contents.pressure.has_value());
     EXPECT_DOUBLE_EQ(contents.pressure->cells[0], 0.0015);
@@ -201,7 +171,7 @@ TEST(InitialFieldsFileTest, ACommaOrACommentEndsANumberWithoutASpaceAndFortranEx
 
 /// A file may set only some of the fields; the others are absent, which is what makes them start from their constants.
 TEST(InitialFieldsFileTest, AFieldTheFileLeavesOutIsAbsent) {
-    const InitialFieldsTestFile file("cfd_initial_fields_partial.txt", kZVelocity + kTemperature);
+    const TemporaryFile file("cfd_initial_fields_partial.txt", kZVelocity + kTemperature);
     const Contents<double> contents = initial_fields_file::read<double>(file.path(), kGrid);
     EXPECT_TRUE(contents.temperature.has_value());
     EXPECT_FALSE(contents.velocity[0].has_value());
@@ -215,7 +185,7 @@ TEST(InitialFieldsFileTest, AFieldTheFileLeavesOutIsAbsent) {
 TEST(InitialFieldsFileTest, ASinglePrecisionReadRoundsEachNumberAndADoublePrecisionReadKeepsIt) {
     std::string text = "pressure 0.1 1e-8 123456789.123 ";
     for (size_t i = 3; i < kCentred; ++i) text += "0 ";
-    const InitialFieldsTestFile file("cfd_initial_fields_rounding.txt", text);
+    const TemporaryFile file("cfd_initial_fields_rounding.txt", text);
     const Contents<float> single = initial_fields_file::read<float>(file.path(), kGrid);
     const Contents<double> exact = initial_fields_file::read<double>(file.path(), kGrid);
     ASSERT_TRUE(single.pressure.has_value());
@@ -230,7 +200,7 @@ TEST(InitialFieldsFileTest, ASinglePrecisionReadRoundsEachNumberAndADoublePrecis
 TEST(InitialFieldsFileTest, ALongLineHoldingAWholeFieldIsRead) {
     std::string text = "temperature_deviation ";
     for (size_t i = 0; i < kCentred; ++i) text += std::to_string((double)i) + ", ";
-    const InitialFieldsTestFile file("cfd_initial_fields_oneline.txt", text);
+    const TemporaryFile file("cfd_initial_fields_oneline.txt", text);
     EXPECT_TRUE(holdsRamp(initial_fields_file::read<double>(file.path(), kGrid).temperature, XYZ<int>(3, 4, 5), 0));
 }
 
@@ -294,7 +264,7 @@ TEST(InitialFieldsFileTest, AValueThatIsNotFiniteIsRefusedAtItsLine) {
 TEST(InitialFieldsFileTest, ANumberThatSinglePrecisionCannotHoldIsRefusedInASinglePrecisionRunOnly) {
     std::string text = "pressure 1e39 ";
     for (size_t i = 1; i < kCentred; ++i) text += "0 ";
-    const InitialFieldsTestFile file("cfd_initial_fields_large.txt", text);
+    const TemporaryFile file("cfd_initial_fields_large.txt", text);
     EXPECT_NO_THROW(initial_fields_file::read<double>(file.path(), kGrid));
     EXPECT_NO_THROW(initial_fields_file::check<double>(file.path(), kGrid));
     for (const bool reading : {true, false}) {
@@ -363,6 +333,115 @@ TEST(InitialFieldsFileTest, CheckingAFileGivesTheMessageThatReadingItWould) {
 }
 
 // ------------------------------------------------------------------------------------------------------------------
+// One field out of a file
+// ------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+/// @return The message of the error that reading `text` for `field`, on the 2 x 3 x 4 grid, throws, or "" if it throws none.
+std::string errorOfReadingFor(Field field, const std::string& text) {
+    const TemporaryFile file("cfd_initial_fields_test.txt", text);
+    return runtimeErrorOf([&] { initial_fields_file::readField<double>(file.path(), field, kGrid); });
+}
+
+/// @return The message of the error that checking `text` for `field` throws, or "" if it throws none.
+std::string errorOfCheckingFor(Field field, const std::string& text) {
+    const TemporaryFile file("cfd_initial_fields_test.txt", text);
+    return runtimeErrorOf([&] { initial_fields_file::checkField<double>(file.path(), field, kGrid); });
+}
+
+const std::vector<std::pair<Field, size_t>> kFieldsAndTheirCounts = {{Field::TemperatureDeviation, kCentred},
+                                                                      {Field::VelocityX, kVelocityX},
+                                                                      {Field::VelocityY, kVelocityY},
+                                                                      {Field::VelocityZ, kVelocityZ},
+                                                                      {Field::Pressure, kCentred}};
+
+} // namespace
+
+TEST(InitialFieldsFileOneFieldTest, AFileOfValuesAloneGivesTheFieldTheExtentsTheProgramStoresItInAndTheValuesInTheOrderOfTheFile) {
+    for (const auto& [field, count] : kFieldsAndTheirCounts) {
+        const TemporaryFile file("cfd_initial_fields_values_alone.txt", bareValues(count, 7));
+        const HostField<double> values = initial_fields_file::readField<double>(file.path(), field, kGrid);
+        EXPECT_TRUE(holdsRamp(values, initial_fields_file::extentsOf(field, kGrid), 7)) << initial_fields_file::fieldNames()[(size_t)field].name;
+    }
+}
+
+TEST(InitialFieldsFileOneFieldTest, ValuesAloneMayHaveCommentsCommasTabsAndFortranExponents) {
+    const TemporaryFile file("cfd_initial_fields_values_alone_mixed.txt", "# the pressure, which begins with a note\n1.0D-3,2e-3\t3 # three\n" + bareValues(kCentred - 3, 4));
+    const HostField<double> values = initial_fields_file::readField<double>(file.path(), Field::Pressure, kGrid);
+    ASSERT_EQ(values.cells.size(), kCentred);
+    EXPECT_EQ(values.cells[0], 1.0e-3);
+    EXPECT_EQ(values.cells[1], 2e-3);
+    EXPECT_EQ(values.cells[2], 3.0);
+    EXPECT_EQ(values.cells[3], 4.0);
+}
+
+TEST(InitialFieldsFileOneFieldTest, AFileWithSectionsGivesTheFieldItsOwnSection) {
+    const TemporaryFile file("cfd_initial_fields_sections_for_one.txt", kEveryField);
+    const std::vector<double> firsts = {0, 100, 200, 300, 400};
+    for (const auto& [field, count] : kFieldsAndTheirCounts) {
+        const HostField<double> values = initial_fields_file::readField<double>(file.path(), field, kGrid);
+        EXPECT_TRUE(holdsRamp(values, initial_fields_file::extentsOf(field, kGrid), firsts[(size_t)field])) << initial_fields_file::fieldNames()[(size_t)field].name;
+    }
+}
+
+TEST(InitialFieldsFileOneFieldTest, ValuesBeforeTheFirstNameBelongToTheFieldThatTheFileIsReadForAndTheOtherSectionsAreStillRead) {
+    const TemporaryFile file("cfd_initial_fields_values_then_section.txt", bareValues(kVelocityX, 100) + kPressure);
+    EXPECT_TRUE(holdsRamp(initial_fields_file::readField<double>(file.path(), Field::VelocityX, kGrid), kGrid.velocity(0), 100));
+    const std::string both = errorOfReadingFor(Field::Pressure, bareValues(kCentred, 0) + kPressure);
+    EXPECT_TRUE(contains(both, "pressure is given twice; its first section begins at line 1.")) << both;
+}
+
+TEST(InitialFieldsFileOneFieldTest, ATooShortFileOfValuesIsRefusedAtTheLineItBeginsAndTheCountItHasIsGiven) {
+    const std::string message = errorOfReadingFor(Field::VelocityX, "# a note\n" + bareValues(kVelocityX - 1, 0));
+    EXPECT_TRUE(contains(message, ", line 2: the values of x_velocity, which begin here, number 39, but x_velocity needs Nx x (Ny+1) x (Nz+1) = 2 x 4 x 5 = 40 values on a grid of 2 x 3 x 4 intervals."))
+        << message;
+}
+
+TEST(InitialFieldsFileOneFieldTest, ATooLongFileOfValuesIsRefusedAtTheFirstValueBeyondTheCount) {
+    const std::string message = errorOfReadingFor(Field::Pressure, bareValues(kCentred + 1, 0));
+    EXPECT_TRUE(contains(message, ", line 13: pressure already has all the values it needs, and this is one more.")) << message;
+}
+
+TEST(InitialFieldsFileOneFieldTest, AFileThatHoldsNothingIsRefusedAndTheFieldItWasReadForIsNamed) {
+    for (const std::string& text : {std::string(), std::string("# only a note\n\n")}) {
+        const std::string message = errorOfReadingFor(Field::VelocityZ, text);
+        EXPECT_TRUE(contains(message, " holds no values for z_velocity. It needs (Nx+1) x (Ny+1) x Nz = 3 x 4 x 4 = 48 values on a grid of 2 x 3 x 4 intervals, or a section that begins with the name z_velocity."))
+            << message;
+    }
+}
+
+TEST(InitialFieldsFileOneFieldTest, AFileWithSectionsButNoneForTheFieldIsRefusedAndTheSectionsItHasAreNamed) {
+    const std::string message = errorOfReadingFor(Field::VelocityX, kTemperature + kPressure);
+    EXPECT_TRUE(contains(message, " has no section for x_velocity, which it is read for. The sections it has are temperature_deviation, pressure.")) << message;
+}
+
+TEST(InitialFieldsFileOneFieldTest, WhatIsWrongInTheRestOfTheFileIsRefusedAsWhenTheWholeFileIsRead) {
+    const std::vector<std::string> bad = {kEveryField + "pressure\n", "0.5 nan\n", "1.2.3\n", bareValues(kCentred, 0) + "pressure\n",
+                                          kTemperature + section("x_velocity", kVelocityX - 1, 0)};
+    for (const std::string& text : bad) {
+        SCOPED_TRACE(text);
+        EXPECT_NE(errorOfReadingFor(Field::Pressure, text), "");
+        EXPECT_EQ(errorOfReadingFor(Field::Pressure, text), errorOfCheckingFor(Field::Pressure, text));
+    }
+    EXPECT_EQ(errorOfReadingFor(Field::Pressure, "pressure\n1.2.3\n"), errorOf("pressure\n1.2.3\n"));
+}
+
+TEST(InitialFieldsFileOneFieldTest, TheFieldsThatHaveASectionAreListedInTheOrderOfTheNamesAndTheRestOfTheFileIsNotLookedAt) {
+    const TemporaryFile file("cfd_initial_fields_sections_listed.txt", "pressure\n1 2\nz_velocity 5\nVMX nonsense\n");
+    const std::vector<Field> expected = {Field::VelocityX, Field::VelocityZ, Field::Pressure};
+    EXPECT_EQ(initial_fields_file::fieldsWithASectionIn(file.path()), expected);
+}
+
+TEST(InitialFieldsFileOneFieldTest, AFileWithoutSectionsOrThatCannotBeOpenedIsRefusedWhenItsSectionsAreWanted) {
+    const TemporaryFile bare("cfd_initial_fields_no_sections.txt", bareValues(5, 0));
+    const std::string none = runtimeErrorOf([&] { initial_fields_file::fieldsWithASectionIn(bare.path()); });
+    EXPECT_TRUE(contains(none, " sets no field. It must have at least one section, which begins with the name of its field: ")) << none;
+    const std::string missing = runtimeErrorOf([&] { initial_fields_file::fieldsWithASectionIn(testing::TempDir() + "cfd_initial_fields_not_there.txt"); });
+    EXPECT_TRUE(contains(missing, "cannot open the initial fields file")) << missing;
+}
+
+// ------------------------------------------------------------------------------------------------------------------
 // The names, and what the documentation says of them
 // ------------------------------------------------------------------------------------------------------------------
 
@@ -379,37 +458,46 @@ TEST(InitialFieldsFileTest, NoNameIsUsedByTwoFieldsAndEveryNameIsInLowerCase) {
     }
 }
 
+namespace {
+
+/// @return What the documentation says of the form of a file of starting values, which it says once, with the temperature deviation.
+const std::string& fileFormatInTheDocumentation() {
+    const config_schema::Setting* setting = config_schema::findSetting("initial", "temperature_deviation");
+    static const std::string details = setting ? setting->details : "";
+    return details;
+}
+
+/// @return The paragraph of `text` that begins with `beginning`, up to the blank line after it.
+std::string paragraphBeginningWith(const std::string& text, const std::string& beginning) {
+    const size_t begin = text.find(beginning);
+    return begin == std::string::npos ? "" : text.substr(begin, text.find("\n\n", begin) - begin);
+}
+
+} // namespace
+
 /// The documentation is what Alex writes his file from, so it must name every field and every alias the reader accepts, and no name that it does not.
 TEST(InitialFieldsFileTest, TheDocumentationNamesEveryFieldAndEveryAliasTheReaderAccepts) {
-    const config_schema::Setting* setting = config_schema::findSetting("initial_conditions", "read_initial_fields_from_this_file");
-    ASSERT_NE(setting, nullptr);
+    const std::string& documentation = fileFormatInTheDocumentation();
+    ASSERT_FALSE(documentation.empty());
     for (const initial_fields_file::FieldName& known : initial_fields_file::fieldNames()) {
-        EXPECT_TRUE(contains(setting->details, known.name)) << known.name;
-        for (const std::string& alias : known.aliases) EXPECT_TRUE(contains(setting->details, alias)) << alias;
+        EXPECT_TRUE(contains(documentation, known.name)) << known.name;
+        for (const std::string& alias : known.aliases) EXPECT_TRUE(contains(documentation, alias)) << alias;
     }
-    EXPECT_FALSE(contains(setting->details, "(temperature,")) << "the plain word temperature is deliberately not a field name";
+    EXPECT_FALSE(contains(documentation, "(temperature,")) << "the plain word temperature is deliberately not a field name";
 }
 
 /**
- * The example that the documentation gives is a file for a grid of 2 x 1 x 1 intervals. It must be a good file for that grid, with
+ * The example that the documentation gives is a file of the temperature deviation for a grid of 2 x 1 x 1 intervals. It must be a good file for that grid, with
  * the counts that the text says, or Alex copies something that the program refuses.
  */
 TEST(InitialFieldsFileTest, TheExampleInTheDocumentationIsAGoodFileForTheGridItNames) {
-    const config_schema::Setting* setting = config_schema::findSetting("initial_conditions", "read_initial_fields_from_this_file");
-    ASSERT_NE(setting, nullptr);
-    const size_t begin = setting->details.find("    # the temperature deviation");
-    ASSERT_NE(begin, std::string::npos) << "the example block is missing from the documentation";
-    std::string example = setting->details.substr(begin);
-    const InitialFieldsTestFile file("cfd_initial_fields_documentation_example.txt", example);
-    const StaggeredGrid grid(XYZ<int>(2, 1, 1));
-    const Contents<double> contents = initial_fields_file::read<double>(file.path(), grid);
-    ASSERT_TRUE(contents.temperature.has_value());
-    EXPECT_EQ(contents.temperature->cells.size(), 12u);
-    EXPECT_EQ(contents.temperature->cells.front(), 0.001);
-    EXPECT_EQ(contents.temperature->cells.back(), 0.012);
-    ASSERT_TRUE(contents.velocity[0].has_value());
-    EXPECT_EQ(contents.velocity[0]->cells.size(), 8u);
-    EXPECT_EQ(contents.namesOfFieldsSet(), (std::vector<std::string>{"temperature_deviation", "x_velocity"}));
+    const std::string example = paragraphBeginningWith(fileFormatInTheDocumentation(), "    # the temperature deviation");
+    ASSERT_FALSE(example.empty()) << "the example block is missing from the documentation";
+    const TemporaryFile file("cfd_initial_fields_documentation_example.txt", example);
+    const HostField<double> temperature = initial_fields_file::readField<double>(file.path(), Field::TemperatureDeviation, StaggeredGrid(XYZ<int>(2, 1, 1)));
+    EXPECT_EQ(temperature.cells.size(), 12u);
+    EXPECT_EQ(temperature.cells.front(), 0.001);
+    EXPECT_EQ(temperature.cells.back(), 0.012);
 }
 
 /// The example is shown as written, line by line, in `--explain`; every other paragraph is still reflowed.
@@ -419,110 +507,4 @@ TEST(InitialFieldsFileTest, AnIndentedParagraphOfTheDocumentationIsShownAsWritte
     EXPECT_EQ(config_schema::wrapText("  not four spaces  and a long line", 10, ""), "not four\nspaces and\na long\nline\n") << "two spaces do not make a block";
     EXPECT_EQ(config_schema::wrapText("    one\ntwo", 80, ""), "one two\n") << "a paragraph with one line that is not indented is text";
     EXPECT_EQ(config_schema::wrapText("    one   \n    \n    two", 80, ">"), ">    one\n>\n>    two\n") << "trailing spaces are dropped; a blank line inside a block stays";
-}
-
-// ------------------------------------------------------------------------------------------------------------------
-// The setting
-// ------------------------------------------------------------------------------------------------------------------
-
-namespace {
-
-/// @return A configuration of the 2 x 3 x 4 grid with `initialSection` as the text of its initial_conditions section (empty for none), `restartSection` as that of its restart section (empty for none) and `precision`.
-std::string configWith(const std::string& initialSection, const std::string& restartSection, const std::string& precision) {
-    return std::string(R"({
-  "grid_length": { "x": 2, "y": 3, "z": 4 },
-  "physics": { "aspect_ratio": 1.0, "width_ratio": 1.0, "grashof": 1000.0, "prandtl": 0.054, "hartmann": 10.0 },
-  "numerics": { "total_time": 0.01, "floating_point_precision": ")") +
-           precision + R"(" },
-  "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
-  "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" })" +
-           (initialSection.empty() ? "" : ",\n  \"initial_conditions\": " + initialSection) + (restartSection.empty() ? "" : ",\n  \"restart\": " + restartSection) + "\n}";
-}
-
-/// @return A section that names `path` as the initial fields file.
-std::string namingFile(const std::string& path) { return "{ \"read_initial_fields_from_this_file\": \"" + path + "\" }"; }
-
-/// @return What loading the configuration says is wrong with it, or "" if it loads.
-std::string problemsOf(const std::string& initialSection, const std::string& restartSection = "", const std::string& precision = "double") {
-    try {
-        SimulationConfig::loadFromText(configWith(initialSection, restartSection, precision), "the test");
-    } catch (const std::runtime_error& error) {
-        return error.what();
-    }
-    return "";
-}
-
-} // namespace
-
-TEST(InitialFieldsFileConfigTest, WithoutTheSettingEveryFieldStartsFromItsConstantAndTheSettingIsOptional) {
-    const SimulationConfig config = SimulationConfig::loadFromText(configWith("", "", "double"), "the test");
-    EXPECT_FALSE(config.initialFieldsFile.has_value());
-    const config_schema::Setting* setting = config_schema::findSetting("initial_conditions", "read_initial_fields_from_this_file");
-    ASSERT_NE(setting, nullptr);
-    EXPECT_FALSE(setting->isRequired);
-    EXPECT_TRUE(setting->mayBeNull);
-    EXPECT_TRUE(setting->valueOf(config).is_null());
-    const SimulationConfig explicitNull = SimulationConfig::loadFromText(configWith(R"({ "read_initial_fields_from_this_file": null })", "", "double"), "the test");
-    EXPECT_FALSE(explicitNull.initialFieldsFile.has_value());
-}
-
-TEST(InitialFieldsFileConfigTest, ANamedFileThatIsGoodLoadsAndItsPathIsKept) {
-    const InitialFieldsTestFile file("cfd_initial_fields_config_good.txt", kEveryField);
-    const SimulationConfig config = SimulationConfig::loadFromText(configWith(namingFile(file.path()), "", "double"), "the test");
-    ASSERT_TRUE(config.initialFieldsFile.has_value());
-    EXPECT_EQ(*config.initialFieldsFile, file.path());
-    EXPECT_EQ(config.initialPressure, 1e-6) << "the constants are still there, for the fields the file leaves out";
-}
-
-/// The file is read when the configuration is loaded, so a wrong file stops the run before a GPU is touched, and checking the file says so.
-TEST(InitialFieldsFileConfigTest, AFileThatIsWrongIsReportedAtLoadingWithTheSettingTheFileAndTheLine) {
-    const InitialFieldsTestFile tooShort("cfd_initial_fields_config_short.txt", section("x_velocity", kVelocityX - 1, 0));
-    const std::string message = problemsOf(namingFile(tooShort.path()));
-    EXPECT_TRUE(contains(message, "initial_conditions.read_initial_fields_from_this_file: ")) << message;
-    EXPECT_TRUE(contains(message, tooShort.path() + ", line 1: the section x_velocity")) << message;
-    EXPECT_TRUE(contains(message, "2 x 4 x 5 = 40 values on a grid of 2 x 3 x 4 intervals")) << "the grid of the configuration, not another: " << message;
-
-    const std::string missing = problemsOf(namingFile(testing::TempDir() + "cfd_initial_fields_config_missing.txt"));
-    EXPECT_TRUE(contains(missing, "initial_conditions.read_initial_fields_from_this_file: cannot open the initial fields file")) << missing;
-}
-
-/// A file written for another grid has other counts, and is refused by them.
-TEST(InitialFieldsFileConfigTest, AFileWrittenForAnotherGridIsRefused) {
-    std::string forTheCubeOfTwo;
-    const StaggeredGrid other(XYZ<int>(2, 2, 2));
-    for (const initial_fields_file::FieldName& known : initial_fields_file::fieldNames()) {
-        const XYZ<int> extents = initial_fields_file::extentsOf(known.field, other);
-        forTheCubeOfTwo += section(known.name, (size_t)extents.x * (size_t)extents.y * (size_t)extents.z, 0);
-    }
-    const InitialFieldsTestFile file("cfd_initial_fields_config_other_grid.txt", forTheCubeOfTwo);
-    EXPECT_NE(problemsOf(namingFile(file.path())), "");
-}
-
-TEST(InitialFieldsFileConfigTest, AFileCannotBeCombinedWithARestartFile) {
-    const InitialFieldsTestFile file("cfd_initial_fields_config_restart.txt", kEveryField);
-    const std::string message = problemsOf(namingFile(file.path()), R"({ "resume_from_this_restart_file": "checkpoint.cfdc" })");
-    EXPECT_TRUE(contains(message, "initial_conditions.read_initial_fields_from_this_file and restart.resume_from_this_restart_file are both set")) << message;
-    EXPECT_EQ(problemsOf("", R"({ "resume_from_this_restart_file": "checkpoint.cfdc" })"), "") << "the restart file alone is fine";
-    EXPECT_EQ(problemsOf(namingFile(file.path()), ""), "") << "and so is the initial fields file alone";
-}
-
-/// The range of a number is the run's: 1e39 is a pressure in double precision and not in single.
-TEST(InitialFieldsFileConfigTest, TheFileIsCheckedAgainstThePrecisionOfTheRun) {
-    std::string text = "pressure 1e39 ";
-    for (size_t i = 1; i < kCentred; ++i) text += "0 ";
-    const InitialFieldsTestFile file("cfd_initial_fields_config_large.txt", text);
-    EXPECT_EQ(problemsOf(namingFile(file.path()), "", "double"), "");
-    const std::string message = problemsOf(namingFile(file.path()), "", "single");
-    EXPECT_TRUE(contains(message, "\"1e39\" is too large for single precision")) << message;
-}
-
-/// Reading the settings back is how checking a file shows them, so the path has to come back as it went in.
-TEST(InitialFieldsFileConfigTest, ThePathReadsBackAsItWasGiven) {
-    const InitialFieldsTestFile file("cfd_initial_fields_config_readback.txt", kEveryField);
-    const config_schema::LoadedConfig loaded = config_schema::loadConfig(configWith(namingFile(file.path()), "", "double"), "the test");
-    const config_schema::Setting* setting = config_schema::findSetting("initial_conditions", "read_initial_fields_from_this_file");
-    ASSERT_NE(setting, nullptr);
-    EXPECT_EQ(setting->valueOf(loaded.config), nlohmann::json(file.path()));
-    EXPECT_TRUE(loaded.settingsGivenByFile.count("initial_conditions.read_initial_fields_from_this_file"));
-    EXPECT_TRUE(contains(config_schema::renderResolvedSettings(loaded), "read_initial_fields_from_this_file = \"" + file.path() + "\"\n"));
 }

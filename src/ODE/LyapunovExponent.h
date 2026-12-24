@@ -23,110 +23,46 @@
 #include "deviceArrays/headers/Support/Streamable.h"
 
 /**
- * @brief Estimates the n largest Lyapunov exponents of a TimeSequence
- *        with the deviation-vector method, orthonormalizing the
- *        deviations by Gram-Schmidt after every interval (Hartl,
- *        "Lyapunov exponents in constrained and unconstrained ordinary
- *        differential equations," 2003, Sec. II B 4).
+ * @brief Estimates the n largest Lyapunov exponents of a TimeSequence with the deviation-vector method, orthonormalizing the deviations by
+ *        Gram-Schmidt after every interval (Hartl, "Lyapunov exponents in constrained and unconstrained ordinary differential equations,"
+ *        2003, Sec. II B 4).
  *
- * Each interval starts n + 1 paths through the sequence: a reference
- * path from x, and one path per exponent from its Gram-Schmidt point
- * y_i = x + epsilon q_i. They advance stepsPerInterval steps, the
- * deviations v_i = y_i - x are orthonormalized left to right, and the
- * length v_i has just before it is normalized is how far the i-th axis
- * stretched over the interval: ln(length / epsilon) summed over
- * intervals and divided by the elapsed time estimates the i-th
- * exponent. Each y_i is then reset to x + epsilon q_i for the next
- * interval. Column 0 is only rescaled, so it follows the fastest-growing
- * direction and its exponent is the largest.
+ * Each interval starts n + 1 paths: a reference path from x, and one path per exponent from its point y_i = x + epsilon q_i. They advance
+ * stepsPerInterval steps together, through TimeSequence::advanceTogether(), so that a sequence which steps its paths on other solvers or GPUs
+ * can share them out. The deviations v_i = y_i - x are then orthonormalized left to right. The length v_i has just before it is normalized
+ * is how far the i-th axis stretched: ln(length / epsilon) summed over the intervals and divided by the elapsed time estimates the i-th
+ * exponent. Each y_i is reset to x + epsilon q_i for the next interval. Column 0 is only rescaled, so it follows the fastest-growing
+ * direction; the others follow in decreasing order once the run is long enough, and are not sorted. The class holds the points that the
+ * paths start from, and no path between intervals.
  *
- * The paths are iterators created at the start of each interval and
- * discarded at its end; the class holds no path between intervals,
- * only the points they start from.
- *
- * This takes a Handles group of exactly n handles, one per exponent.
- * handle i advances the path for y_i; handle 0 also advances the reference
- * path and forms the differences, which leaves that stream with extra
- * work. An extra handle for the reference alone would balance it.
- *
- * Each interval has four joins, all through Handles and never through the
- * host: handle 0 waits for the others when stepping is done, the others
- * wait for handle 0 when the differences are in, handle 0 waits for the
- * others when their resets are done, and the others wait for handle 0
- * again before anyone steps. The second of these is the entry to Gram-Schmidt,
- * which spreads its columns over the handles. Stepping, Gram-Schmidt and
- * the resets are the parallel phases; only the differences and the
- * accumulation run on hand[0] alone.
- *
- * The deviations v_i share their columns with the stepping scratch. They
- * are alive only between the first join and the last, a window in which
- * nothing steps, and the scratch is alive only while stepping. That is
- * also why the last join signals every handle and not just hand[0]: a
- * handle's scratch can sit on columns another handle is still reading
- * as a v_i.
- *
- * Nothing is allocated here: the workspace, handles and scratch are
- * supplied by the caller. See bufferColumns() and numSingletons().
+ * It takes a Handles group of exactly n handles, one per exponent. Handle i advances the path for y_i; handle 0 also advances the reference
+ * path and forms the differences. Each interval has four joins, all through Handles and never through the host: handle 0 waits for the
+ * others when stepping is done, the others wait for handle 0 when the differences are in (the entry to Gram-Schmidt, which spreads its
+ * columns over the handles), handle 0 waits for the others when their resets are done, and the others wait for handle 0 again before anyone
+ * steps. The deviations v_i share their columns with the stepping scratch; they are alive only between the first join and the last, when
+ * nothing steps, which is why the last join signals every handle. Nothing is allocated here: the caller supplies the workspace, the handles
+ * and the singletons; see bufferColumns() and numSingletons().
  *
  * @par Choice of norm
- * Gram-Schmidt and the reset are always Euclidean, so every perturbation
- * is exactly epsilon long whatever the norm. compute() takes a Norm,
- * Euclidean by default, and it changes only how growth is
- * measured. A pseudo-norm N gives the reset perturbation a length of its
- * own: an interval starts with the deviation epsilon q_i, whose length
- * under N is epsilon N(q_i) and not epsilon, and ends with r_i q_i',
- * where r_i is the Euclidean length Gram-Schmidt reports and q_i' the
- * new direction. The growth is the ratio, ln(r_i N(q_i') / (epsilon
- * N(q_i))), so each axis's N(q_i) is remembered from one interval to the
- * next, measured once at the start of a run and after that taken from
- * the previous interval's end. Dividing by epsilon instead is wrong, not
- * merely inexact. Over a run the N(q) terms cancel in pairs and leave
- * only the first and the last, so the exponents agree with the Euclidean
- * ones up to those end terms.
- *
- * Every norm takes this same path, the Euclidean one included. Under it
- * N(q) is 1 for every unit direction and the ratio reduces to
- * ln(r_i / epsilon) with no special case, at the price of n measurements
- * per interval that the Euclidean case could have skipped. They run on
- * the handles that carry the paths, in parallel, and next to the stepping
- * they are small.
+ * Gram-Schmidt and the reset are always Euclidean, so every perturbation is exactly epsilon long. The norm N changes only how growth is
+ * measured: an interval starts with the deviation epsilon q_i, whose length under N is epsilon N(q_i), and ends with r_i q_i', where r_i is
+ * the Euclidean length Gram-Schmidt reports, so the growth is ln(r_i N(q_i') / (epsilon N(q_i))). Each axis's N(q_i) is remembered from one
+ * interval to the next. Under the Euclidean norm N(q) is 1 and the growth is ln(r_i / epsilon). Over a run the N(q) terms cancel in pairs and
+ * leave the first and the last, so the exponents agree with the Euclidean ones up to those end terms.
  *
  * @par Growth stays on the device
- * Nothing in an interval touches the host, so it can enqueue intervals
- * ahead of the GPU, up to the depth of the launch queue. At the end of
- * each interval, on hand[0], each axis's growth ratio
- * (r_i / epsilon)(N(q_i') / N(q_i)) is formed by
- * Singleton::setProductOfQuotients, raised to the power 1/T by
- * Vec::EBEPow, where T is the elapsed time of the whole run, and
- * multiplied into a running product. The product over the run is
- * exp(lambda_i), which the host reads once, at the end of compute(), and
- * takes the logarithm of. No kernel of its own is needed: there is no
- * logarithm on the device, so the logarithm is taken once on the host
- * instead of once per interval.
- *
- * The 1/T is folded in at each interval, not applied at the end, because
- * the raw ratios do not fit in a double over a long run: Lorenz's third
- * axis shrinks by about e^-1.46 every interval of 0.1, and its product
- * underflows to zero within a few hundred intervals. Raised to 1/T each
- * ratio stays near 1, and the product ends at exp(lambda_i). A norm that
- * measures a deviation as zero length turns a product into 0 or NaN, and
- * is noticed at the end of the run, as an exponent that is not finite,
- * and not in the interval where it happened.
+ * Nothing in an interval touches the host. On hand[0], each axis's growth ratio (r_i / epsilon)(N(q_i') / N(q_i)) is raised to the power 1/T,
+ * where T is the elapsed time of the whole run, and multiplied into a running product, which the host reads once, at the end, and takes the
+ * logarithm of. The 1/T is folded in at each interval because the raw ratios do not fit in a double over a long run: Lorenz's third axis
+ * shrinks by about e^-1.46 every interval of 0.1. A norm that measures a deviation as zero length turns a product into 0 or NaN, which is
+ * noticed at the end, as an exponent that is not finite.
  *
  * @par Required Mat method
- * `void Mat<Real>::gramSchmidt(Mat<Real>& dst, Vec<Real>& lengths, Vec<Real>& inverseLengths, Handles& hands) const`
- * orthonormalizes the columns of this matrix into dst, left to right
- * under the Euclidean inner product: column 0 is only normalized, column
- * 1 first has its component along column 0 removed, and so on.
- * lengths[i] receives the length column i had immediately before it was
- * normalized (the diagonal of R in A = QR), and inverseLengths[i] its
- * reciprocal. dst may be the same matrix as this one. It takes one handle
- * per column and spreads the columns over them: the source
- * must be ready on hands[0]'s stream, and on return column i, lengths[i]
- * and inverseLengths[i] are ready on hands[i]'s stream, not on hands[0]'s,
- * so the caller joins before reading across handles. Here lengths is
- * norms_, and inverseLengths borrows ratios_, which is not used again
- * until the end of the interval.
+ * `void Mat<Real>::gramSchmidt(Mat<Real>& dst, Vec<Real>& lengths, Vec<Real>& inverseLengths, Handles& hands) const` orthonormalizes the
+ * columns of this matrix into dst, left to right under the Euclidean inner product, and gives the length that column i had just before it was
+ * normalized as lengths[i] and its reciprocal as inverseLengths[i]; dst may be this matrix. It takes one handle per column: the source must be
+ * ready on hands[0]'s stream, and column i, lengths[i] and inverseLengths[i] are ready on hands[i]'s stream, so the caller joins before reading
+ * across handles. Here lengths is gramSchmidtLengths_, and inverseLengths borrows growthRatios_, which is not used again until the end of the interval.
  *
  * @tparam Real Floating-point type.
  */
@@ -134,347 +70,242 @@ template<typename Real>
 class LyapunovExponent {
 public:
     /**
-     * @brief Columns the workspace buffer must have.
-     *
-     * One column for x, n for the points y_i, and then one shared
-     * region, as wide as the larger of what it holds: the n deviations
-     * v_i, or the stepping scratch, scratchColumns() for each of the n
-     * handles.
+     * @param sequence The system to measure.
+     * @param numExponents How many exponents are to be found.
+     * @return The columns the workspace buffer must have: one for x, n for the points y_i, and then one region shared by the n deviations v_i and by the
+     *         stepping scratch of the n handles, as wide as the larger of the two.
      */
     static size_t bufferColumns(const TimeSequence<Real>& sequence, size_t numExponents) {
         return 1 + numExponents + std::max(numExponents, numExponents * sequence.scratchColumns());
     }
 
     /**
-     * @brief Scalars the singletons vector must have: n Gram-Schmidt
-     *        lengths, n measurements under the norm, n start lengths,
-     *        n growth ratios, n running products, epsilon, and the
-     *        exponent 1/T.
+     * @param numExponents How many exponents are to be found.
+     * @return The scalars the singletons vector must have: n Gram-Schmidt lengths, n measurements under the norm, n start lengths, n growth ratios,
+     *         n running products, epsilon, and the exponent 1/T.
      */
-    static size_t numSingletons(size_t numExponents) {
-        return 5 * numExponents + 2;
-    }
+    static size_t numSingletons(size_t numExponents) { return 5 * numExponents + 2; }
 
     /**
-     * @param sequence   The system to measure. Stored by reference,
-     *                   never copied; must outlive this object.
-     * @param buffer     Workspace of bufferColumns() columns, each as
-     *                   long as one state vector. Laid out as x, then
-     *                   y_0..y_{n-1}, then the shared region: v_0..v_{n-1}
-     *                   from its first column, and one scratch block per
-     *                   handle from its first column, overlapping. Not
-     *                   allocated here: the caller keeps ownership and
-     *                   can reuse it for anything else once this object
-     *                   is done with it.
-     * @param singletons numSingletons() contiguous scalars, in this
-     *                   order: the n lengths Gram-Schmidt reports, the n
-     *                   measurements under the norm, the n start
-     *                   lengths, the n growth ratios, the n running
-     *                   products, epsilon, and the exponent 1/T. This is
-     *                   also how the number of exponents n is known.
-     * @param hands      Exactly n handles, one per exponent, as described
-     *                   above. Must outlive this object.
-     *
-     * @throws std::invalid_argument if singletons doesn't have a count of
-     *         the form 5n + 2 with n at least one, hands doesn't have
-     *         exactly n handles, or buffer doesn't have bufferColumns()
-     *         columns. The row count of buffer can't be checked against
-     *         the state length here -- TimeSequence is deliberately
-     *         dimension-agnostic -- so that stays on the caller.
+     * @param sequence The system to measure. Stored by reference, never copied; must outlive this object.
+     * @param buffer Workspace of bufferColumns() columns, each as long as one state vector, laid out as x, then y_0..y_{n-1}, then the shared region:
+     *        v_0..v_{n-1} from its first column, overlapped by one scratch block per handle from its first column. The caller keeps ownership.
+     * @param singletons numSingletons() contiguous scalars, in the order that numSingletons() lists them; their count also says how many exponents n there are.
+     * @param hands Exactly n handles, one per exponent. Must outlive this object.
+     * @throws std::invalid_argument if singletons does not have a count of the form 5n + 2 with n at least one, hands does not have exactly n handles, or
+     *         buffer does not have bufferColumns() columns. The row count of buffer is not checked against the state length: that stays on the caller.
      */
-    LyapunovExponent(
-        TimeSequence<Real>& sequence,
-        Mat<Real> buffer,
-        Vec<Real> singletons,
-        Handles& hands
-    ) : numExponents(validated(sequence, buffer, singletons, hands)),
-        sequence_(sequence),
-        hands_(hands),
-        x_(buffer.col(0)),
-        y_(buffer.subMat(0, 1, buffer._rows, numExponents)),
-        v_(buffer.subMat(0, 1 + numExponents, buffer._rows, numExponents)),
-        scratch_(buffer.subMat(0, 1 + numExponents, buffer._rows, numExponents * sequence.scratchColumns())),
-        norms_(singletons.vec(0, 1, numExponents)),
-        measured_(singletons.vec(numExponents, 1, numExponents)),
-        startLengths_(singletons.vec(2 * numExponents, 1, numExponents)),
-        ratios_(singletons.vec(3 * numExponents, 1, numExponents)),
-        products_(singletons.vec(4 * numExponents, 1, numExponents)),
-        epsilonScalar_(singletons.get(5 * numExponents)),
-        exponentScalar_(singletons.get(5 * numExponents + 1))
-    {
-    }
+    LyapunovExponent(TimeSequence<Real>& sequence, Mat<Real> buffer, Vec<Real> singletons, Handles& hands)
+        : numExponents(validated(sequence, buffer, singletons, hands)),
+          sequence_(sequence),
+          hands_(hands),
+          referencePoint_(buffer.col(0)),
+          deviatedPoints_(buffer.subMat(0, 1, buffer._rows, numExponents)),
+          deviations_(buffer.subMat(0, 1 + numExponents, buffer._rows, numExponents)),
+          scratch_(buffer.subMat(0, 1 + numExponents, buffer._rows, numExponents * sequence.scratchColumns())),
+          gramSchmidtLengths_(singletons.subVec(0, numExponents)),
+          measuredUnderNorm_(singletons.subVec(numExponents, numExponents)),
+          startLengths_(singletons.subVec(2 * numExponents, numExponents)),
+          growthRatios_(singletons.subVec(3 * numExponents, numExponents)),
+          runningProducts_(singletons.subVec(4 * numExponents, numExponents)),
+          epsilon_(singletons.get(5 * numExponents)),
+          inverseTotalTime_(singletons.get(5 * numExponents + 1)) {}
 
     /**
      * @brief Estimates the top n Lyapunov exponents over many intervals.
      *
-     * Starts the reference path at initialPoint, advances it warmupSteps
-     * steps, draws random deviations, orthonormalizes them, places each
-     * deviated point at x + epsilon q_i (projected through the
-     * sequence's projection()), and runs numIntervals intervals. Blocks
-     * until every handle is idle.
-     *
-     * epsilon and 1/T are uploaded once here and reused by every interval,
-     * and the products are read back once, after the last.
-     *
-     * @param initialPoint     Baseline state; must already be ready on
-     *                         hand[0]'s stream.
-     * @param numIntervals     Number of intervals to run.
-     * @param stepsPerInterval Integration steps per interval.
-     * @param epsilon          Perturbation size each interval starts from.
-     * @param dt               Integration step size (defaults to 1 for
-     *                         discrete maps). Not stored: this class has
-     *                         no notion of a step size on its own, and it
-     *                         is purely the unit conversion in the final
-     *                         division.
-     * @param warmupSteps      Steps the reference path takes before the
-     *                         deviations are drawn, so measurement starts
-     *                         on the attractor rather than in the approach
-     *                         to it. Not counted toward the elapsed time.
-     * @param norm             How growth is measured; see the class
-     *                         comment.
-     * @return The n exponents, largest first.
-     *
-     * @throws std::invalid_argument if numIntervals or stepsPerInterval
-     *         is zero.
-     * @throws std::runtime_error if an exponent is not finite, which is
-     *         what a norm that measures a deviation as zero length
-     *         produces.
+     * Starts the reference path at initialPoint, advances it warmupSteps steps, draws random deviations, orthonormalizes them, places each deviated
+     * point at x + epsilon q_i (projected through the sequence's projection()), and runs numIntervals intervals. Blocks until every handle is idle.
+     * @param initialPoint Baseline state; must already be ready on hand[0]'s stream.
+     * @param numIntervals Number of intervals to run; at least one.
+     * @param stepsPerInterval Integration steps per interval; at least one.
+     * @param epsilon Perturbation size each interval starts from.
+     * @param dt Integration step size, which is only the unit conversion in the final division; 1 for a discrete map.
+     * @param warmupSteps Steps the reference path takes before the deviations are drawn, so that measurement starts on the attractor; not counted toward the elapsed time.
+     * @param norm How growth is measured; see the class comment.
+     * @return The n exponents in the order of the deviations: largest first once the run is long enough for them to settle, and not sorted before then.
+     * @throws std::invalid_argument if numIntervals or stepsPerInterval is zero.
+     * @throws std::runtime_error if an exponent is not finite, which a norm that measures a deviation as zero length produces.
      */
-    std::vector<Real> compute(
-        const Vec<Real>& initialPoint,
-        size_t numIntervals,
-        size_t stepsPerInterval,
-        Real epsilon,
-        Real dt = static_cast<Real>(1),
-        size_t warmupSteps = 0,
-        const Norm<Real>& norm = euclideanNorm<Real>()
-    ) const {
-        if (numIntervals == 0 || stepsPerInterval == 0) throw std::invalid_argument("There must be at least one interval of at least one step.");
-
-        Handle& lead = hands_[0];
-
-        x_.set(initialPoint, lead);
-        referencePath().advance(warmupSteps);
-
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
-            v_.col(exponentIndex).fillRandom(&hands_[exponentIndex], exponentIndex);
-
-        orthonormalize();
-        hands_.waitForAll(0);
-
-        const Real totalTime = numIntervals * stepsPerInterval * dt;
-
-        epsilonScalar_.set(epsilon, lead);
-        exponentScalar_.set(static_cast<Real>(1) / totalTime, lead);
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) {
-            auto deviated = y_.col(exponentIndex);
-            deviated.set(x_, lead);
-            deviated.add(v_.col(exponentIndex), &epsilonScalar_, &lead);
-            sequence_.projection(deviated, lead);
-        }
-
+    std::vector<Real> compute(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps,
+                              const Norm<Real>& norm) const {
+        requireSomeSteps(numIntervals, stepsPerInterval);
+        startReferenceAndDrawDeviations(initialPoint, warmupSteps);
+        uploadEpsilonAndInverseTotalTime(epsilon, numIntervals * stepsPerInterval * dt);
+        placeStartingPoints();
         measureStartLengths(norm);
-
         hands_.allWaitFor(0);
-
-        for (size_t intervalIndex = 0; intervalIndex < numIntervals; ++intervalIndex)
-            interval(stepsPerInterval, norm);
-
-        std::vector<Real> exponents(numExponents);
-        products_.get(exponents.data(), lead);
-
-        hands_.synch();
-
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) {
-            const Real product = exponents[exponentIndex];
-            exponents[exponentIndex] = std::log(product);
-
-            if (!std::isfinite(exponents[exponentIndex]))
-                throw std::runtime_error(
-                    "Exponent " + std::to_string(exponentIndex) + " of " + std::to_string(numExponents)
-                    + " is not finite: its running product is " + std::to_string(product)
-                    + ". The norm may have measured a deviation as zero length."
-                );
-        }
-
-        return exponents;
+        for (size_t intervalIndex = 0; intervalIndex < numIntervals; ++intervalIndex) interval(stepsPerInterval, norm);
+        return exponentsOfTheProducts();
     }
 
 private:
-
-    /**
-     * @brief Runs one interval: advances the reference and every
-     *        deviated path, orthonormalizes the deviations, multiplies
-     *        each axis's growth into its running product on the device,
-     *        and resets the deviated points.
-     *
-     * x, y_i, epsilon, the exponent 1/T, each axis's start length and
-     * its running product are held in the workspace supplied at
-     * construction and carry over between calls, so repeated calls
-     * continue the same run. Nothing is read back: the host only
-     * enqueues work.
-     *
-     * @param stepsPerInterval Number of integration steps per interval.
-     * @param norm             How growth is measured. Must be the norm
-     *                         the run was started with.
-     *
-     * @pre x holds the reference state, each y_i holds its Gram-Schmidt
-     *      point, and epsilon, 1/T, the start lengths and the products
-     *      are set -- normally established by compute() before its first
-     *      interval, and kept so by this method at the end of every one.
-     */
-    void interval(
-        size_t stepsPerInterval,
-        const Norm<Real>& norm
-    ) const {
-        Handle& lead = hands_[0];
-        const Singleton<Real>& one = GPUScalar<Real>::get(1, lead);
-
-        referencePath().advance(stepsPerInterval);
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
-            deviatedPath(exponentIndex).advance(stepsPerInterval);
-
-        hands_.waitForAll(0);
-
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
-            v_.col(exponentIndex).setDifference(y_.col(exponentIndex), x_, one, one, &lead);
-
-        orthonormalize();
-
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) {
-            Handle& hand = hands_[exponentIndex];
-            auto deviated = y_.col(exponentIndex);
-            deviated.set(x_, hand);
-            deviated.add(v_.col(exponentIndex), &epsilonScalar_, &hand);
-            norm.measure(v_.col(exponentIndex), measured_.get(exponentIndex), hand);
-        }
-
-        hands_.waitForAll(0);
-
-        accumulateGrowth();
-
-        hands_.allWaitFor(0);
-    }
     const size_t numExponents;
     TimeSequence<Real>& sequence_;
     Handles& hands_;
-    mutable Vec<Real> x_;
-    mutable Mat<Real> y_, v_, scratch_;
-    mutable Vec<Real> norms_, measured_, startLengths_, ratios_, products_;
-    mutable Singleton<Real> epsilonScalar_, exponentScalar_;
+    mutable Vec<Real> referencePoint_;                                           ///< x, the reference path's point.
+    mutable Mat<Real> deviatedPoints_, deviations_, scratch_;                    ///< The y_i, the v_i and the stepping scratch of the handles.
+    mutable Vec<Real> gramSchmidtLengths_, measuredUnderNorm_, startLengths_;    ///< The lengths Gram-Schmidt reports, the lengths under the norm, and those at the start of the interval.
+    mutable Vec<Real> growthRatios_, runningProducts_;                           ///< Each axis's growth over the interval, and the product of the growths so far.
+    mutable Singleton<Real> epsilon_, inverseTotalTime_;                         ///< Epsilon, and 1/T.
 
     /**
-     * @brief Orthonormalizes the deviations in place, spread over every
-     *        handle, leaving their Euclidean lengths in norms_.
+     * @brief Runs one interval: advances the reference and every deviated path, orthonormalizes the deviations, multiplies each axis's growth into
+     *        its running product on the device, and resets the deviated points. Nothing is read back: the host only enqueues work.
      *
-     * The deviations must be ready on hand[0]'s stream. Afterwards
-     * deviation i is ready on hand[i]'s stream, not on hand[0]'s.
+     * The state that carries over between intervals is held in the workspace supplied at construction.
+     * @param stepsPerInterval Number of integration steps per interval.
+     * @param norm How growth is measured; must be the norm the run was started with.
+     * @pre x holds the reference state, each y_i holds its Gram-Schmidt point, and epsilon, 1/T, the start lengths and the products are set,
+     *      which compute() does before its first interval and this method keeps true at the end of every one.
      */
-    void orthonormalize() const {
-        v_.gramSchmidt(v_, norms_, ratios_, hands_);
+    void interval(size_t stepsPerInterval, const Norm<Real>& norm) const {
+        advanceEveryPath(stepsPerInterval);
+        hands_.waitForAll(0);
+        takeDeviations();
+        orthonormalize();
+        resetDeviatedPointsAndMeasure(norm);
+        hands_.waitForAll(0);
+        accumulateGrowth();
+        hands_.allWaitFor(0);
     }
 
-    /**
-     * @brief Measures every freshly orthonormalized deviation under
-     *        @p norm, keeps the results as the start lengths of the
-     *        first interval, and sets the running products to 1, all on
-     *        hand[0].
-     */
-    void measureStartLengths(const Norm<Real>& norm) const {
-        Handle& lead = hands_[0];
-
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
-            norm.measure(v_.col(exponentIndex), measured_.get(exponentIndex), lead);
-
-        startLengths_.set(measured_, lead);
-        products_.fill(static_cast<Real>(1), lead);
+    /// @brief Throws unless there is at least one interval of at least one step.
+    static void requireSomeSteps(size_t numIntervals, size_t stepsPerInterval) {
+        if (numIntervals == 0 || stepsPerInterval == 0) throw std::invalid_argument("There must be at least one interval of at least one step.");
     }
 
-    /**
-     * @brief Multiplies the interval just run into every running
-     *        product, on hand[0], and keeps this interval's measurement
-     *        as the next one's start length.
-     *
-     * Each axis's growth ratio is (length / epsilon) * (measured / start),
-     * and enters the product raised to the power 1/T. Under the Euclidean
-     * norm the measurement is 1 and the ratio is length / epsilon.
-     */
-    void accumulateGrowth() const {
-        Handle& lead = hands_[0];
-        const Singleton<Real>& one = GPUScalar<Real>::get(1, lead);
+    /// @brief Starts the reference path at `initialPoint`, advances it `warmupSteps` steps, and draws random deviations and orthonormalizes them.
+    void startReferenceAndDrawDeviations(const Vec<Real>& initialPoint, size_t warmupSteps) const {
+        referencePoint_.set(initialPoint, hands_[0]);
+        referencePath().advance(warmupSteps);
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) deviations_.col(exponentIndex).fillRandom(&hands_[exponentIndex], exponentIndex);
+        orthonormalize();
+        hands_.waitForAll(0);
+    }
 
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
-            ratios_.get(exponentIndex).setProductOfQuotients(
-                norms_.get(exponentIndex),
-                epsilonScalar_,
-                measured_.get(exponentIndex),
-                startLengths_.get(exponentIndex),
-                lead
-            );
+    /// @brief Uploads epsilon, and 1/T for the whole run's elapsed time `totalTime`, which every interval reuses.
+    void uploadEpsilonAndInverseTotalTime(Real epsilon, Real totalTime) const {
+        epsilon_.set(epsilon, hands_[0]);
+        inverseTotalTime_.set(static_cast<Real>(1) / totalTime, hands_[0]);
+    }
 
-        ratios_.EBEPow(one, exponentScalar_, lead);
+    /// @brief Puts the deviated point y_i at x + epsilon q_i, on `hand`.
+    void placeDeviatedPoint(size_t exponentIndex, Handle& hand) const {
+        auto deviated = deviatedPoints_.col(exponentIndex);
+        deviated.set(referencePoint_, hand);
+        deviated.add(deviations_.col(exponentIndex), &epsilon_, &hand);
+    }
 
+    /// @brief Puts every deviated point at x + epsilon q_i, projected through the sequence, on hand[0].
+    void placeStartingPoints() const {
         for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) {
-            Singleton<Real> product = products_.get(exponentIndex);
-            product.setProductOfQuotients(product, one, ratios_.get(exponentIndex), one, lead);
+            placeDeviatedPoint(exponentIndex, hands_[0]);
+            auto deviated = deviatedPoints_.col(exponentIndex);
+            sequence_.projection(deviated, hands_[0]);
         }
-
-        startLengths_.set(measured_, lead);
     }
 
-
-    /**
-     * @brief A path through the sequence from the reference state x,
-     *        advanced in place on hand[0].
-     */
-    typename TimeSequence<Real>::Iterator referencePath() const {
-        return sequence_.iterator(x_, hands_[0], scratchBlock(0));
+    /// @brief Sets every deviation v_i to the difference y_i - x, on hand[0].
+    void takeDeviations() const {
+        const Singleton<Real>& one = GPUScalar<Real>::get(1, hands_[0]);
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
+            deviations_.col(exponentIndex).setDifference(deviatedPoints_.col(exponentIndex), referencePoint_, one, one, &hands_[0]);
     }
 
-    /**
-     * @brief A path through the sequence from the i-th Gram-Schmidt
-     *        point y_i, advanced in place on hand[i].
-     */
+    /// @brief Resets every deviated point to x + epsilon q_i, and measures q_i under `norm`, each on its own handle.
+    void resetDeviatedPointsAndMeasure(const Norm<Real>& norm) const {
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) {
+            placeDeviatedPoint(exponentIndex, hands_[exponentIndex]);
+            norm.measure(deviations_.col(exponentIndex), measuredUnderNorm_.get(exponentIndex), hands_[exponentIndex]);
+        }
+    }
+
+    /// @brief Orthonormalizes the deviations in place, spread over every handle, leaving their Euclidean lengths in gramSchmidtLengths_; deviation i is then ready on hand[i]'s stream.
+    void orthonormalize() const { deviations_.gramSchmidt(deviations_, gramSchmidtLengths_, growthRatios_, hands_); }
+
+    /// @brief Measures every freshly orthonormalized deviation under `norm`, keeps the results as the start lengths of the first interval, and sets the running products to 1, on hand[0].
+    void measureStartLengths(const Norm<Real>& norm) const {
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
+            norm.measure(deviations_.col(exponentIndex), measuredUnderNorm_.get(exponentIndex), hands_[0]);
+        startLengths_.set(measuredUnderNorm_, hands_[0]);
+        runningProducts_.fill(static_cast<Real>(1), hands_[0]);
+    }
+
+    /// @brief Forms each axis's growth ratio (length / epsilon) * (measured / start) on hand[0]; under the Euclidean norm the measurement is 1.
+    void formGrowthRatios() const {
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex)
+            growthRatios_.get(exponentIndex).setProductOfQuotients(gramSchmidtLengths_.get(exponentIndex), epsilon_, measuredUnderNorm_.get(exponentIndex),
+                                                                   startLengths_.get(exponentIndex), hands_[0]);
+    }
+
+    /// @brief Raises every growth ratio to the power 1/T and multiplies it into its running product, on hand[0].
+    void multiplyGrowthIntoProducts() const {
+        const Singleton<Real>& one = GPUScalar<Real>::get(1, hands_[0]);
+        growthRatios_.EBEPow(one, inverseTotalTime_, hands_[0]);
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) {
+            Singleton<Real> product = runningProducts_.get(exponentIndex);
+            product.setProductOfQuotients(product, one, growthRatios_.get(exponentIndex), one, hands_[0]);
+        }
+    }
+
+    /// @brief Multiplies the interval just run into every running product, on hand[0], and keeps this interval's measurement as the next one's start length.
+    void accumulateGrowth() const {
+        formGrowthRatios();
+        multiplyGrowthIntoProducts();
+        startLengths_.set(measuredUnderNorm_, hands_[0]);
+    }
+
+    /// @return The natural logarithm of the running product of exponent `exponentIndex`.
+    /// @throws std::runtime_error if it is not finite, which a norm that measured a deviation as zero length produces.
+    Real exponentOfTheProduct(Real product, size_t exponentIndex) const {
+        const Real exponent = std::log(product);
+        if (std::isfinite(exponent)) return exponent;
+        throw std::runtime_error("Exponent " + std::to_string(exponentIndex) + " of " + std::to_string(numExponents) + " is not finite: its running product is " +
+                                 std::to_string(product) + ". The norm may have measured a deviation as zero length.");
+    }
+
+    /// @return The exponents, which are the logarithms of the running products that the host reads, once, after every handle is done.
+    std::vector<Real> exponentsOfTheProducts() const {
+        std::vector<Real> exponents(numExponents);
+        runningProducts_.get(exponents.data(), hands_[0]);
+        hands_.synch();
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) exponents[exponentIndex] = exponentOfTheProduct(exponents[exponentIndex], exponentIndex);
+        return exponents;
+    }
+
+    /// @brief Advances the reference path and every deviated path by `steps` steps, together, through the sequence's advanceTogether(), the reference path first.
+    void advanceEveryPath(size_t steps) const {
+        std::vector<typename TimeSequence<Real>::Iterator> paths{referencePath()};
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) paths.push_back(deviatedPath(exponentIndex));
+        sequence_.advanceTogether(paths, steps);
+    }
+
+    /// @return A path through the sequence from the reference point x, advanced in place on hand[0].
+    typename TimeSequence<Real>::Iterator referencePath() const { return sequence_.iterator(referencePoint_, hands_[0], scratchBlock(0)); }
+
+    /// @return A path through the sequence from the point y_i, advanced in place on hand[i].
     typename TimeSequence<Real>::Iterator deviatedPath(size_t exponentIndex) const {
-        return sequence_.iterator(y_.col(exponentIndex), hands_[exponentIndex], scratchBlock(exponentIndex));
+        return sequence_.iterator(deviatedPoints_.col(exponentIndex), hands_[exponentIndex], scratchBlock(exponentIndex));
     }
 
-    /**
-     * @brief The scratch block belonging to one handle.
-     */
+    /// @return The block of the stepping scratch that belongs to the handle `handleIndex`, or all of it if the sequence needs none.
     Mat<Real> scratchBlock(size_t handleIndex) const {
         const size_t columns = sequence_.scratchColumns();
-        if (columns == 0)
-            return scratch_;
-
-        return scratch_.subMat(0, handleIndex * columns, scratch_._rows, columns);
+        return columns == 0 ? scratch_ : scratch_.subMat(0, handleIndex * columns, scratch_._rows, columns);
     }
 
-    /**
-     * @brief Checks the constructor's arguments and returns the number
-     *        of exponents, n, which is a fifth of two less than the
-     *        number of singletons.
-     *
-     * Runs first in the member initializer list, so a bad argument throws
-     * before any of the views built from it exist.
-     */
-    static size_t validated(
-        const TimeSequence<Real>& sequence,
-        const Mat<Real>& buffer,
-        const Vec<Real>& singletons,
-        const Handles& hands
-    ) {
-        if (singletons.size() < 7 || (singletons.size() - 2) % 5 != 0)
-            throw std::invalid_argument("LyapunovExponent needs 5n + 2 singletons, for n exponents.");
+    /// @return The number of exponents that `singletonCount` singletons make room for, which is a fifth of two less; throws if they do not make room for a whole number of them.
+    static size_t exponentsThatFit(size_t singletonCount) {
+        if (singletonCount < 7 || (singletonCount - 2) % 5 != 0) throw std::invalid_argument("LyapunovExponent needs 5n + 2 singletons, for n exponents.");
+        return (singletonCount - 2) / 5;
+    }
 
-        const size_t numExponents = (singletons.size() - 2) / 5;
-
-        if (hands.size() != numExponents)
-            throw std::invalid_argument("LyapunovExponent needs exactly one handle per exponent.");
-
-        if (buffer._cols != bufferColumns(sequence, numExponents))
-            throw std::invalid_argument("LyapunovExponent buffer must have bufferColumns() columns.");
-
+    /// @brief Checks the constructor's arguments, before any view is made from them, and returns the number of exponents.
+    static size_t validated(const TimeSequence<Real>& sequence, const Mat<Real>& buffer, const Vec<Real>& singletons, const Handles& hands) {
+        const size_t numExponents = exponentsThatFit(singletons.size());
+        if (hands.size() != numExponents) throw std::invalid_argument("LyapunovExponent needs exactly one handle per exponent.");
+        if (buffer._cols != bufferColumns(sequence, numExponents)) throw std::invalid_argument("LyapunovExponent buffer must have bufferColumns() columns.");
         return numExponents;
     }
 };

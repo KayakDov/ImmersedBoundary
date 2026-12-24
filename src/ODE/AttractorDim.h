@@ -44,37 +44,16 @@ class AttractorDim {
 public:
     /**
      * @brief Computes the Kaplan-Yorke dimension directly from a spectrum of exponents.
-     *
-     * Sorts the exponents in descending order before determining the expansion
-     * balance point.
-     *
-     * @param exponents Vector of Lyapunov exponents.
-     * @return Calculated Kaplan-Yorke dimension.
+     * @param exponents The Lyapunov exponents, in any order.
+     * @return The Kaplan-Yorke dimension: 0 for no exponents or a largest one that is negative, and the number of exponents if their sum never turns negative.
      */
     static Real kaplanYorke(std::vector<Real> exponents) {
-        if (exponents.empty()) {
-            return static_cast<Real>(0);
-        }
-
         std::sort(exponents.begin(), exponents.end(), std::greater<Real>());
-
-        if (exponents[0] < static_cast<Real>(0)) {
-            return static_cast<Real>(0);
-        }
-
-        Real cumulativeSum = static_cast<Real>(0);
-        Real previousSum = static_cast<Real>(0);
-
-        for (size_t k = 0; k < exponents.size(); ++k) {
-            previousSum = cumulativeSum;
-            cumulativeSum += exponents[k];
-
-            if (cumulativeSum < static_cast<Real>(0)) {
-                return static_cast<Real>(k) + (previousSum / std::abs(exponents[k]));
-            }
-        }
-
-        return static_cast<Real>(exponents.size());
+        if (exponents.empty() || exponents[0] < static_cast<Real>(0)) return static_cast<Real>(0);
+        const std::vector<Real> sums = runningSums(exponents);
+        const size_t k = exponentsBeforeTheSumTurnsNegative(sums);
+        if (k == exponents.size()) return static_cast<Real>(k);
+        return static_cast<Real>(k) + (sums[k - 1] / std::abs(exponents[k]));
     }
 
     /**
@@ -87,40 +66,32 @@ public:
 
     /**
      * @brief Computes the full Lyapunov spectrum and calculates the Kaplan-Yorke dimension.
-     *
      * @param initialPoint Baseline state vector.
      * @param numIntervals Number of integration intervals.
      * @param stepsPerInterval Integration steps per interval.
      * @param epsilon Target perturbation magnitude.
      * @param dt Integration step size.
      * @param warmupSteps Trajectory steps taken prior to measurement.
-     * @param norm How growth is measured, Euclidean by default; see
-     *             LyapunovExponent.
+     * @param norm How growth is measured; see LyapunovExponent.
      * @return Calculated Kaplan-Yorke dimension.
      */
-    Real compute(
-        const Vec<Real>& initialPoint,
-        size_t numIntervals,
-        size_t stepsPerInterval,
-        Real epsilon,
-        Real dt = static_cast<Real>(1),
-        size_t warmupSteps = 0,
-        const Norm<Real>& norm = euclideanNorm<Real>()
-    ) const {
-        std::vector<Real> exponents = lyapunov_.compute(
-            initialPoint,
-            numIntervals,
-            stepsPerInterval,
-            epsilon,
-            dt,
-            warmupSteps,
-            norm
-        );
-
-        return kaplanYorke(exponents);
+    Real compute(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps, const Norm<Real>& norm) const {
+        return kaplanYorke(lyapunov_.compute(initialPoint, numIntervals, stepsPerInterval, epsilon, dt, warmupSteps, norm));
     }
 
 private:
+    /// @return The sum of the first exponent, of the first two, of the first three, and so on.
+    static std::vector<Real> runningSums(const std::vector<Real>& exponents) {
+        std::vector<Real> sums(exponents.size());
+        std::partial_sum(exponents.begin(), exponents.end(), sums.begin());
+        return sums;
+    }
+
+    /// @return How many exponents can be added up before the sum turns negative; all of them if it never does.
+    static size_t exponentsBeforeTheSumTurnsNegative(const std::vector<Real>& sums) {
+        return static_cast<size_t>(std::find_if(sums.begin(), sums.end(), [](Real sum) { return sum < static_cast<Real>(0); }) - sums.begin());
+    }
+
     const LyapunovExponent<Real>& lyapunov_;
 };
 

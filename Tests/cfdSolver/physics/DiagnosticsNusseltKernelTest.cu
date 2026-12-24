@@ -33,6 +33,7 @@
 #include "physics/Diagnostics.cuh"
 #include "CfdTestHelpers.h"
 #include "CfdTestCudaHelpers.cuh"
+#include "common/RandomNumbers.h"
 #include <random>
 #include <vector>
 
@@ -66,9 +67,7 @@ struct KernelLaunchGeometry {
     }
 };
 
-std::mt19937 rng(20261030);
-std::uniform_real_distribution<double> dist(-1.0, 1.0);
-double R() { return dist(rng); }
+test_random::UnitRange R(20261030);
 
 /**
  * @brief Shared setup for both kernel-launch tests below: a small,
@@ -91,6 +90,7 @@ protected:
     double* resultDevice = nullptr;
     WallBoundaries bc{BoundaryKind::Dirichlet, BoundaryKind::Neumann, BoundaryKind::Neumann};
 
+    /// @brief Fills the spacings with values that rise along each axis, makes the temperature random, and uploads all of them.
     void SetUp() override {
         hx12.resize(20); hy12.resize(20); hz12.resize(20);
         hpx.resize(20); hpy.resize(20); hpz.resize(20);
@@ -110,6 +110,7 @@ protected:
         CFDTEST_CUDA_CHECK(cudaMalloc(&resultDevice, sizeof(double)));
     }
 
+    /// @brief Frees the device arrays.
     void TearDown() override {
         cudaFree(temperatureDevice);
         cudaFree(hx12D); cudaFree(hy12D); cudaFree(hz12D);
@@ -117,10 +118,12 @@ protected:
         cudaFree(resultDevice);
     }
 
+    /// @return The spacing as the host arrays hold it.
     Spacing<double> hostSpacing() const {
         return Spacing<double>{{hx12.data(), hy12.data(), hz12.data()}, {hpx.data(), hpy.data(), hpz.data()}};
     }
 
+    /// @return The spacing as the device arrays hold it.
     Spacing<double> deviceSpacing() const {
         return Spacing<double>{{hx12D, hy12D, hz12D}, {hpxD, hpyD, hpzD}};
     }

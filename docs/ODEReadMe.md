@@ -175,7 +175,7 @@ const Norm<Real>& euclideanNorm<Real>();
 
 | Class | Measures |
 |---|---|
-| `Norm` (via `euclideanNorm`) | The Euclidean norm over every entry. The default everywhere. |
+| `Norm` (via `euclideanNorm`) | The Euclidean norm over every entry: pass `euclideanNorm<Real>()` for it. |
 | `Norm1d(dim)` | The absolute value of one entry. |
 | `NormRows(first, count)` | The Euclidean norm over `count` consecutive entries starting at `first`. |
 
@@ -212,8 +212,8 @@ LyapunovExponent(TimeSequence<Real>& sequence, Mat<Real> buffer,
 
 std::vector<Real> compute(const Vec<Real>& initialPoint, size_t numIntervals,
                           size_t stepsPerInterval, Real epsilon,
-                          Real dt = 1, size_t warmupSteps = 0,
-                          const Norm<Real>& norm = euclideanNorm<Real>()) const;
+                          Real dt, size_t warmupSteps,
+                          const Norm<Real>& norm) const;
 ```
 
 - **`bufferColumns`** — the number of columns `buffer` must have. One for
@@ -233,8 +233,10 @@ std::vector<Real> compute(const Vec<Real>& initialPoint, size_t numIntervals,
   `warmupSteps` steps (not counted toward the elapsed time), draws random
   deviations, orthonormalizes them, and runs `numIntervals` intervals of
   `stepsPerInterval` steps. `dt` is the integration step size; it only
-  converts steps to physical time (1 for discrete maps). Returns the *n*
-  exponents, largest first. Blocks until the work is done. The starting
+  converts steps to physical time (give 1 for a discrete map). `warmupSteps`
+  is 0 when no warm-up is wanted, and `norm` is `euclideanNorm<Real>()` for
+  the plain Euclidean length. None of these has a default value. Returns the
+  *n* exponents, largest first. Blocks until the work is done. The starting
   deviations are random but seeded by the exponent's index, so a run is
   reproducible. Throws `std::invalid_argument` for zero intervals or steps,
   and `std::runtime_error` if an exponent is not finite (the usual cause is
@@ -286,8 +288,8 @@ static Real kaplanYorke(std::vector<Real> exponents);       // sorts them first
 
 explicit AttractorDim(const LyapunovExponent<Real>& lyapunov);
 Real compute(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval,
-             Real epsilon, Real dt = 1, size_t warmupSteps = 0,
-             const Norm<Real>& norm = euclideanNorm<Real>()) const;
+             Real epsilon, Real dt, size_t warmupSteps,
+             const Norm<Real>& norm) const;
 ```
 
 `compute` runs `lyapunov.compute(...)` with the same arguments and applies
@@ -301,9 +303,9 @@ Real compute(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPer
 Owns a VTK window for drawing one or more three-dimensional trajectories.
 
 ```cpp
-explicit PhasePortrait(const char* title = "Phase portrait", double closeAfterSeconds = -1);
+explicit PhasePortrait(const char* title, double closeAfterSeconds);
 
-void draw(const Mat<Real>& points, Handle& handle, XYZ<double> RGB = {0.15, 0.8, 1});
+void draw(const Mat<Real>& points, Handle& handle, XYZ<double> RGB);
 void draw(const std::vector<Real>& xyz, XYZ<double> RGB);
 
 void show();    // blocking
@@ -322,14 +324,16 @@ void clear();
   constructor was given a positive value.
 - **`clear`** — removes every curve without closing the window.
 
+No argument has a default value. `closeAfterSeconds` is negative to keep the window open until it
+is closed by hand; zero is refused. Both `draw` overloads refuse a curve of fewer than two points.
 All methods must be called from the same GUI thread.
 
 ---
 
 ## Tests — `Tests/ODE/`
 
-`LyapunovExponentTest.cu` holds the Lyapunov tests, `AttractorDimTest.cu` the attractor-dimension tests, and
-`PhasePortrait3dTest.cu` the portrait test, the only one that needs VTK. Run them with
+`LyapunovExponentTest.cu` holds the Lyapunov tests, `AttractorDimTest.cu` the attractor-dimension tests,
+`NormTest.cu` the tests of the norms, and `PhasePortrait3dTest.cu` the portrait test, the only one that needs VTK. Run them with
 `bash Tests/run_tests_for.sh src/ODE`.
 
 | Test | What it checks |
@@ -338,6 +342,11 @@ All methods must be called from the same GUI thread.
 | `ODELyapunov.ComputesLorenzLargestExponent` | λ₁ ≈ 0.9056 for a single exponent, under the Euclidean norm and under `Norm1d(0)`; 2500 intervals of 20 steps, h = 0.005, tolerance 0.08. |
 | `ODELyapunov.ComputesLorenzTopThreeExponents` | The top three exponents: λ₁ ≈ 0.9056, λ₂ ≈ 0, descending order, and a sum equal to the trace of the Jacobian, −(σ + 1 + β) = −41/3. |
 | `ODELyapunov.ComputesLorenzTopThreeExponentsUnderPseudoNorms` | The same, measuring growth with `Norm1d(0)` and `NormRows(0, 2)`; the trace check is loosened to 0.05. |
+| `ODENorm.TheEuclideanNormIsTheLengthOfTheWholeVector` | `euclideanNorm` of (3, 4, 12) is 13. |
+| `ODENorm.OneEntryIsMeasuredByItsAbsoluteValue` | `Norm1d(i)` of (−3, 4, −12) is 3, 4 and 12 for i = 0, 1, 2. |
+| `ODENorm.OneEntryInSinglePrecisionIsMeasuredToo` | `Norm1d(1)` of (1, −2.5, 3) in `float` is 2.5. |
+| `ODENorm.AWindowOfRowsIsMeasuredByItsEuclideanLength` | `NormRows(1, 2)` of (100, 3, 4, 100) is 5. |
+| `ODENorm.AWindowOfOneRowIsMeasuredLikeThatRowAlone` | `NormRows(1, 1)` and `Norm1d(1)` of (100, −7, 100) agree. |
 | `AttractorDimension.KaplanYorkeFromKnownSpectra` | `kaplanYorke` against spectra with known answers. No GPU. |
 | `ODELyapunov.ComputesLorenzAttractorDimension` | `AttractorDim::compute` for Lorenz is about 2.06, within 0.05. |
 | `ODELyapunov.DISABLED_ConvergenceStudy` | CSV tables of how the estimate converges with the time step, the number of intervals, and the starting point. |

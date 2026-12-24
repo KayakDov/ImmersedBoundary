@@ -7,7 +7,6 @@
 #ifndef CFDSOLVER_TIMESTEPPER_H
 #define CFDSOLVER_TIMESTEPPER_H
 
-#include <array>
 #include <optional>
 
 #include "fields/FirstCellZero.h"
@@ -59,21 +58,62 @@ public:
     std::optional<Residuals<Real>> advance(ConservationCheck<Real>& check, bool residualsWanted);
 
 private:
+    /**
+     * @brief Takes the step except for the shift of the time levels. When it returns every stream is idle, the new level is solved and corrected, and the pressure is updated.
+     * @param residualsWanted Whether to measure the residuals, which waits for the streams. A step that does not waits for them itself.
+     * @return The residuals; nothing if they were not wanted.
+     */
     std::optional<Residuals<Real>> solveStep(bool residualsWanted);
+
+    /// @brief Launches the right-hand side and the solve of the temperature.
     void launchTemperature();
+
+    /// @brief Launches the right-hand side and the solve of the electric potential, then shifts the solution so that its first cell is zero, as the original does. The shift follows the solve on the same stream.
     void launchPotential();
+
+    /// @brief Launches the right-hand side and the solve of the x velocity, whose right-hand side reads the new potential.
     void launchVelocityX();
+
+    /// @brief Launches the right-hand side and the solve of the y velocity.
     void launchVelocityY();
+
+    /// @brief Launches the right-hand side and the solve of the z velocity, whose right-hand side reads the new potential and the new temperature.
     void launchVelocityZ();
+
+    /// @brief Launches the x and z velocities after the fields that their right-hand sides read have been solved.
     void launchForcedVelocities();
+
+    /// @brief Launches the right-hand side and the solve of the pressure correction, from the provisional velocity.
     void solvePressureCorrection();
+
+    /// @brief Makes the provisional velocity divergence-free and adds the correction to the pressure.
     void projectVelocity();
+
+    /// @brief Adds the pressure correction to the pressure, on the stream of the correction.
     void addCorrectionToPressure();
+
+    /**
+     * @brief Corrects each velocity component on its own GPU, which reads the pressure correction there or, where the GPUs cannot read each other's memory, a copy of it.
+     * @param correction The pressure correction.
+     */
     void launchVelocityCorrections(const FieldView<Real>& correction);
+
+    /// @return How much the step changed each field. Reading the five results, in one copy per GPU, waits for every stream that worked on the step.
     Residuals<Real> measureResiduals();
+
+    /// @brief Ends the step: the solved level of the temperature and of each velocity component becomes the current one.
     void advanceTimeLevels();
 
+    /// @return What the temperature's right-hand side kernel reads.
+    TemperatureInputs<Real> temperatureInputs() const;
+
+    /// @return What the right-hand side kernel of the z velocity reads to add the buoyancy.
+    BuoyancyInputs<Real> buoyancyInputs() const;
+
+    /// @return What the right-hand side kernel of the velocity component along `axis` reads.
     MomentumInputs<Real> momentumInputs(size_t axis) const;
+
+    /// @return What a right-hand side kernel on the GPU of `reader` reads to add the force of the magnetic field.
     LorentzInputs<Real> lorentzInputs(Handle& reader) const;
 
     /// @return The mesh on the GPU that holds `field`.
@@ -86,7 +126,7 @@ private:
     FirstCellZero<Real> potentialShift_;
     ResultBatch<Real> residualBatch_;
     Reduction<Real> temperatureChange_;
-    std::array<Reduction<Real>, 3> velocityChange_;
+    XYZ<Reduction<Real>> velocityChange_;
     Reduction<Real> correctionSize_;
 };
 

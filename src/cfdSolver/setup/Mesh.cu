@@ -39,7 +39,7 @@ AxisSpacing<Real> roundedTo(const AxisSpacing<double>& axis) {
  * @throws std::runtime_error if the grid line file is missing or does not fit the grid.
  */
 XYZ<AxisSpacing<double>> exactSpacing(const SimulationConfig& config) {
-    const XYZ<double> lengths(config.aspectRatio, config.widthRatio, 1.0);
+    const XYZ<double> lengths = config.cavityLengths();
     if (config.meshGridLinesFile) {
         const XYZ<std::vector<double>> lines = grid_line_file::read(*config.meshGridLinesFile, config.gridIntervals, lengths);
         return XYZ<AxisSpacing<double>>(spacingOfNodes<double>(lines.x, lengths.x), spacingOfNodes<double>(lines.y, lengths.y),

@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "../AxisNames.h"
+#include "../config/AxisNames.h"
 #include "Diagnostics.cuh"
 
 namespace {
@@ -33,8 +33,8 @@ int nearestCentre(const std::vector<Real>& centres, Real target) {
  */
 template<typename Real>
 ProbeSite siteAt(const XYZ<std::vector<Real>>& centres, const XYZ<int>& gridIntervals, const XYZ<std::optional<double>>& position) {
-    XYZ<int> cell(0, 0, 0);
-    XYZ<double> centre(0.0, 0.0, 0.0);
+    XYZ<int> cell = XYZ<int>::fill(0);
+    XYZ<double> centre = XYZ<double>::fill(0.0);
     for (size_t axis = 0; axis < 3; ++axis) {
         cell[axis] = position[axis] ? nearestCentre(centres[axis], (Real)*position[axis]) : (gridIntervals[axis] + 2) / 2;
         centre[axis] = (double)centres[axis][cell[axis]];
@@ -152,11 +152,20 @@ SerieSample<Real> FlowMonitor<Real>::measureSerie() {
     fields_.remote.release();
     energy_.launchKineticEnergy(fields_.currentVelocityOn(fields_.velocity[0].handle()), energySpacing_, cellCentred_);
     heatFlux_.launchNusselt(fields_.temperature.currentView(), temperatureBoundaries_, heatFluxSpacing_);
+    copyProbeCellsToTheBatch();
+    return sampleFrom(serie_.read());
+}
+
+template<typename Real>
+void FlowMonitor<Real>::copyProbeCellsToTheBatch() {
     for (size_t probe = 0; probe < sites_.size(); ++probe) {
         fields_.velocity[2].copyCurrentCell(velocityZCell(sites_[probe].cell), serie_.slot(probeVelocityZSlot(probe)));
         fields_.temperature.copyCurrentCell(sites_[probe].cell, serie_.slot(probeTemperatureSlot(probe)));
     }
-    const std::vector<Real> values = serie_.read();
+}
+
+template<typename Real>
+SerieSample<Real> FlowMonitor<Real>::sampleFrom(const std::vector<Real>& values) const {
     SerieSample<Real> sample{values[energySlot], Diagnostics::nusseltFromSum(values[heatFluxSlot], aspectRatio_, widthRatio_),
                              values[probeVelocityZSlot(0)], values[probeTemperatureSlot(0)], {}};
     for (size_t probe = 1; probe < sites_.size(); ++probe)

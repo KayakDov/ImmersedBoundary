@@ -24,7 +24,7 @@ template<typename Real, typename Read>
 std::vector<Real> sampleWithWalls(const XYZ<int>& extents, Read&& read) {
     std::vector<Real> samples;
     samples.reserve((size_t)(extents.x + 2) * (size_t)(extents.y + 2) * (size_t)(extents.z + 2));
-    XYZ<int> cell(0, 0, 0);
+    XYZ<int> cell = XYZ<int>::fill(0);
     for (cell.z = 0; cell.z <= extents.z + 1; ++cell.z)
         for (cell.y = 0; cell.y <= extents.y + 1; ++cell.y)
             for (cell.x = 0; cell.x <= extents.x + 1; ++cell.x) samples.push_back(read(cell));

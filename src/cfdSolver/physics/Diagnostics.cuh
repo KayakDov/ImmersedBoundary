@@ -112,12 +112,14 @@ public:
 
 /// @brief Combines two values of a block reduction by adding them.
 struct AddValues {
+    /// @return The sum of `a` and `b`.
     template<typename Value>
     __device__ __forceinline__ Value operator()(Value a, Value b) const { return a + b; }
 };
 
 /// @brief Combines two values of a block reduction by keeping the larger.
 struct LargerValue {
+    /// @return The larger of `a` and `b`.
     template<typename Value>
     __device__ __forceinline__ Value operator()(Value a, Value b) const { return a > b ? a : b; }
 };

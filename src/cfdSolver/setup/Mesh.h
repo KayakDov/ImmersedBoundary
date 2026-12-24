@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "../SimulationConfig.h"
+#include "../config/SimulationConfig.h"
 #include "math/XYZ.cuh"
 
 /**
@@ -51,23 +51,37 @@ struct AxisLaw {
           sineWaves(sineWaves) {}
 };
 
-/// @return Cell-corner positions of an axis of length `scale`: uniform, then bent and clustered as `law` says.
+/// @return The n + 2 positions from 0 to 1 that are the same distance apart, each the sum of the steps before it.
 template<typename Real>
-std::vector<Real> stretchedNodes(int n, Real scale, const AxisLaw<Real>& law) {
+std::vector<Real> uniformNodes(int n) {
     std::vector<Real> node((size_t)n + 2, Real(0));
     const Real uniformStep = Real(1) / Real(n + 1);
     for (size_t i = 1; i < node.size(); ++i) node[i] = node[i - 1] + uniformStep;
-    if (law.sineDistortion) {
-        const Real pi = Real(4) * std::atan(Real(1));
-        for (Real& position : node) position = position - law.sineAmplitude * std::sin(Real(2) * pi * Real(law.sineWaves) * position);
-    }
-    if (!law.clusterTowardsWalls) {
-        for (Real& position : node) position = scale * position;
-        return node;
-    }
+    return node;
+}
+
+/// @brief Bends the positions as the sine distortion of `law` says.
+template<typename Real>
+void bendBySine(std::vector<Real>& node, const AxisLaw<Real>& law) {
+    const Real pi = Real(4) * std::atan(Real(1));
+    for (Real& position : node) position = position - law.sineAmplitude * std::sin(Real(2) * pi * Real(law.sineWaves) * position);
+}
+
+/// @brief Crowds the positions towards both walls as the tanh law of `law` says, and stretches them to an axis of length `scale`.
+template<typename Real>
+void crowdTowardsBothWalls(std::vector<Real>& node, Real scale, const AxisLaw<Real>& law) {
     const Real tanhHalfStretch = std::tanh(Real(0.5) * law.stretchFactor);
     for (Real& position : node)
         position = scale * (Real(0.5) + Real(0.5) * std::tanh(law.stretchFactor * (position - Real(0.5))) / tanhHalfStretch);
+}
+
+/// @return Cell-corner positions of an axis of length `scale`: uniform, then bent and clustered as `law` says.
+template<typename Real>
+std::vector<Real> stretchedNodes(int n, Real scale, const AxisLaw<Real>& law) {
+    std::vector<Real> node = uniformNodes<Real>(n);
+    if (law.sineDistortion) bendBySine(node, law);
+    if (law.clusterTowardsWalls) crowdTowardsBothWalls(node, scale, law);
+    else for (Real& position : node) position = scale * position;
     return node;
 }
 
@@ -172,6 +186,7 @@ public:
     const std::vector<Real>& conductionProfile() const { return conductionProfile_; }
 
 private:
+    /// @brief Builds the positions, widths and conduction profile from the spacing of each axis and the cavity's aspect ratio.
     Mesh(const XYZ<AxisSpacing<Real>>& axis, Real aspectRatio);
 
     XYZ<std::vector<Real>> cellWidths_, centreGaps_, centres_, nodes_;

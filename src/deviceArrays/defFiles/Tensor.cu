@@ -41,7 +41,7 @@ Vec<T> Tensor<T>::depth(size_t row, size_t col) {
     return Vec<T>(
         this->_layers,
         this->_ptr.window(col * this->_ld + row),
-        this->_ld * this->_cols
+        this->_rows
         );
 }
 

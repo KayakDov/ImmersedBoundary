@@ -26,6 +26,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "../config/PlainText.h"
 #include "../fields/HostField.h"
 #include "ReplacingWrite.h"
 
@@ -82,23 +83,11 @@ struct CheckpointData {
     /// @return The same data with every number converted to `To`.
     template<typename To>
     CheckpointData<To> convertedTo() const {
-        return {convertedFlow<To>(current), convertedField<To>(pressure), convertedFlow<To>(old), (To)elapsedTime};
+        return {current.template convertedTo<To>(), pressure.template convertedTo<To>(), old.template convertedTo<To>(), (To)elapsedTime};
     }
 
 private:
-    template<typename To>
-    static HostField<To> convertedField(const HostField<Real>& field) {
-        HostField<To> converted{std::vector<To>(field.cells.size()), field.extents};
-        std::transform(field.cells.begin(), field.cells.end(), converted.cells.begin(), [](Real value) { return (To)value; });
-        return converted;
-    }
-
-    template<typename To>
-    static HostFlow<To> convertedFlow(const HostFlow<Real>& flow) {
-        return {convertedField<To>(flow.temperature),
-                {convertedField<To>(flow.velocity[0]), convertedField<To>(flow.velocity[1]), convertedField<To>(flow.velocity[2])}};
-    }
-
+    /// @brief Calls `visit(label, array)` on every array of `self`, in the order of the file.
     template<typename Self, typename Visitor>
     static void visitArrays(Self& self, Visitor& visit) {
         visit("Temperature (current)", self.current.temperature);
@@ -169,7 +158,7 @@ public:
             return readArrays<Other>(in, path, grid).template convertedTo<Real>();
         if (size > sizeInBytes(grid, ownBytes))
             throw std::runtime_error("CheckpointIO: " + path + " holds " + std::to_string(size) + " bytes, but a checkpoint for a " +
-                                     gridName(grid.intervals) + " grid is " + std::to_string(sizeInBytes(grid, 8)) + " bytes in double precision or " +
+                                     plain_text::gridName(grid.intervals) + " grid is " + std::to_string(sizeInBytes(grid, 8)) + " bytes in double precision or " +
                                      std::to_string(sizeInBytes(grid, 4)) + " in single precision; the file is damaged or was not written by this program");
         return readArrays<Real>(in, path, grid);
     }
@@ -185,7 +174,7 @@ public:
         const CheckpointFileInfo info = inspect(path);
         if (info.bytesPerNumber == 0)
             throw std::runtime_error("CheckpointIO: " + path + " holds " + std::to_string(std::filesystem::file_size(path)) +
-                                     " bytes, but a checkpoint for a " + gridName(info.intervals) + " grid, which its header names, is " +
+                                     " bytes, but a checkpoint for a " + plain_text::gridName(info.intervals) + " grid, which its header names, is " +
                                      std::to_string(sizeInBytes(StaggeredGrid(info.intervals), 8)) + " bytes in double precision or " +
                                      std::to_string(sizeInBytes(StaggeredGrid(info.intervals), 4)) +
                                      " in single precision; the file is damaged or was cut short");
@@ -201,13 +190,13 @@ public:
     static CheckpointFileInfo inspect(const std::string& path) {
         std::ifstream in(path, std::ios::binary);
         if (!in) throw std::runtime_error("CheckpointIO: could not open " + path + " for reading");
-        CheckpointHeader header{0, XYZ<int32_t>(0, 0, 0)};
+        CheckpointHeader header{0, XYZ<int32_t>::fill(0)};
         in.read(reinterpret_cast<char*>(&header), sizeof(header));
         if (!in || header.magic != kCheckpointMagic) throw std::runtime_error("CheckpointIO: " + path + " is not a valid checkpoint file");
         if (header.intervals.x < 1 || header.intervals.y < 1 || header.intervals.z < 1)
             throw std::runtime_error("CheckpointIO: " + path + " is not a valid checkpoint file: its header names the grid " +
-                                     gridName(XYZ<int>(header.intervals.x, header.intervals.y, header.intervals.z)));
-        const StaggeredGrid grid(XYZ<int>(header.intervals.x, header.intervals.y, header.intervals.z));
+                                     plain_text::gridName(header.intervals));
+        const StaggeredGrid grid(header.intervals);
         const uint64_t size = std::filesystem::file_size(path);
         const int bytes = size == sizeInBytes(grid, 8) ? 8 : (size == sizeInBytes(grid, 4) ? 4 : 0);
         return {grid.intervals, bytes};
@@ -219,8 +208,7 @@ public:
      * @return The length in bytes of a complete checkpoint: the header, the nine arrays and the time.
      */
     static uint64_t sizeInBytes(const StaggeredGrid& grid, int bytesPerNumber) {
-        const auto cells = [](const XYZ<int>& extents) { return (uint64_t)extents.x * (uint64_t)extents.y * (uint64_t)extents.z; };
-        const uint64_t numbers = 3 * cells(grid.cellCentred()) + 2 * (cells(grid.velocity(0)) + cells(grid.velocity(1)) + cells(grid.velocity(2))) + 1;
+        const uint64_t numbers = 3 * cellCount(grid.cellCentred()) + 2 * (cellCount(grid.velocity(0)) + cellCount(grid.velocity(1)) + cellCount(grid.velocity(2))) + 1;
         return sizeof(CheckpointHeader) + numbers * (uint64_t)bytesPerNumber;
     }
 
@@ -268,18 +256,13 @@ private:
     static std::ifstream openChecked(const std::string& path, const XYZ<int>& expected) {
         std::ifstream in(path, std::ios::binary);
         if (!in) throw std::runtime_error("CheckpointIO: could not open " + path + " for reading");
-        CheckpointHeader header{0, XYZ<int32_t>(0, 0, 0)};
+        CheckpointHeader header{0, XYZ<int32_t>::fill(0)};
         in.read(reinterpret_cast<char*>(&header), sizeof(header));
         if (!in || header.magic != kCheckpointMagic) throw std::runtime_error("CheckpointIO: " + path + " is not a valid checkpoint file");
-        if (header.intervals.x != expected.x || header.intervals.y != expected.y || header.intervals.z != expected.z)
-            throw std::runtime_error("CheckpointIO: " + path + " was written for a " + gridName(XYZ<int>(header.intervals.x, header.intervals.y, header.intervals.z)) +
-                                     " grid, but this simulation is configured for " + gridName(expected));
+        if (!sameExtents(header.intervals, expected))
+            throw std::runtime_error("CheckpointIO: " + path + " was written for a " + plain_text::gridName(header.intervals) +
+                                     " grid, but this simulation is configured for " + plain_text::gridName(expected));
         return in;
-    }
-
-    /// @return A grid size as text, such as "30x20x40".
-    static std::string gridName(const XYZ<int>& intervals) {
-        return std::to_string(intervals.x) + "x" + std::to_string(intervals.y) + "x" + std::to_string(intervals.z);
     }
 };
 

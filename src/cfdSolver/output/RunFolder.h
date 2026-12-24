@@ -15,6 +15,9 @@ namespace run_folder {
 /// @return The name of the folder with this number: "output_1" for 1.
 std::string nameOf(int number);
 
+/// @return The largest number among the files and folders in `parent` that are named output_ and a number; 0 if there is none, or if `parent` cannot be read.
+int largestNumberIn(const std::filesystem::path& parent);
+
 /**
  * @ingroup cfd_solver
  * @brief Makes the folder of the next run in `parent`: output_<i>, where i is one more than the largest number among the files and folders there that are named output_ and a number,
@@ -26,6 +29,20 @@ std::string nameOf(int number);
  * @throws std::runtime_error if the folder cannot be made.
  */
 std::filesystem::path makeNext(const std::filesystem::path& parent);
+
+/**
+ * @ingroup cfd_solver
+ * @brief Makes the folder output_<number> in `parent`, for the run that has that place among runs that go at the same time, so that the folder of a run follows its number whichever run began
+ * first.
+ *
+ * If a file or folder of that name is there already, which happens when another program was started in `parent` at the same moment and took the number, the next free number is used, as makeNext()
+ * does, so that no two runs share a folder.
+ * @param parent The folder the numbered folders are made in. It is made if it is missing.
+ * @param number The number that the folder is meant to have, at least 1.
+ * @return The path of the new, empty folder.
+ * @throws std::runtime_error if the folder cannot be made.
+ */
+std::filesystem::path makeNumbered(const std::filesystem::path& parent, int number);
 
 /**
  * @ingroup cfd_solver
