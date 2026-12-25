@@ -22,6 +22,7 @@
 #include "config/ConfigCommands.h"
 #include "config/PlainText.h"
 #include "config/SimulationConfigSchema.h"
+#include "deviceArrays/headers/Support/GpuSystem.h"
 #include "lyapunov/CfdLyapunov.h"
 #include "lyapunov/LyapunovProgressFile.h"
 #include "resources/LargestGrid.h"
@@ -380,8 +381,13 @@ int doWithConfigFile(const std::string& path, const std::function<void(config_sc
 
 } // namespace
 
+int checkForAGpu() {
+    return reportingFailureOf("GPU error", 3, [] { GpuSystem::instance(); });
+}
+
 int carryOutWhatTheFileSays(const std::string& path, const std::string& whereTheRunFolderGoes) {
-    return doWithConfigFile(path, [&](config_schema::LoadedConfig& loaded) {
+    const int gpuStatus = checkForAGpu();
+    return gpuStatus != 0 ? gpuStatus : doWithConfigFile(path, [&](config_schema::LoadedConfig& loaded) {
         loaded.config.outputDirectory = whereTheRunFolderGoes;
         carryOut(loaded, path);
     });

@@ -15,7 +15,7 @@
  * @param argc Argument count.
  * @param argv argv[1] is the path of the JSON configuration, or a request for documentation (--help, --explain, --list-settings or --reference-manual); see
  * FileActions.h and ConfigCommands.h.
- * @return 0 on success, 1 on a usage or configuration error, 2 if the simulation fails.
+ * @return 0 on success, 1 on a usage or configuration error, 2 if the simulation fails, 3 if this computer has no GPU that CUDA can use. Documentation and usage need no GPU.
  */
 int main(int argc, char** argv) {
     const int handled = config_schema::runConfigCommand(argc, argv);

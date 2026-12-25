@@ -20,15 +20,8 @@ namespace {
 
 using cfdtest::gpuOfTheThread;
 
-/// @brief The fixture of the tests that need one GPU, which they skip on a computer that has none.
-class GpuIndexSwitching : public cfdtest::RestoresTheCurrentGpu {
-protected:
-    /// @brief Skips the test unless this computer has a GPU.
-    void SetUp() override {
-        cfdtest::RestoresTheCurrentGpu::SetUp();
-        if (resource_estimate::countGpus() < 1) GTEST_SKIP() << "Needs a GPU.";
-    }
-};
+/// @brief The fixture of the tests that need one GPU, which every computer that runs the tests has.
+class GpuIndexSwitching : public cfdtest::RestoresTheCurrentGpu {};
 
 /// @brief The fixture of the tests that need two GPUs, which they skip on a computer that has fewer.
 class GpuIndexSwitchingBetweenTwoGpus : public GpuIndexSwitching {

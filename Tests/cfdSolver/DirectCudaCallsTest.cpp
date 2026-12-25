@@ -3,7 +3,7 @@
  * @brief GoogleTest verification that the project asks the library's tools for what they do, and not CUDA: a thread is moved to a GPU only by GpuIndex, and the code of the solver and of the
  * ODE solvers leaves the questions about the GPUs to GpuSystem, and memory, streams, events and the CUDA libraries to the arrays and the handles of the library.
  *
- * The tests read the source files, so a call that is added later is found at once, on a computer with a GPU and on one without.
+ * The tests read the source files, so a call that is added later is found at once.
  */
 #include <gtest/gtest.h>
 

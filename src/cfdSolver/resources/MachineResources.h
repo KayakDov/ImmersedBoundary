@@ -32,11 +32,10 @@ struct GpuMemory {
  * @ingroup cfd_solver
  * @brief What this computer has that a run could use up.
  *
- * Everything is optional in the sense that it may be unknown: a computer without an NVIDIA driver has no GPU to ask, and only Linux
- * tells how much computer memory is available.
+ * Some of it may be unknown: only Linux tells how much computer memory is available. A computer that has no GPU that CUDA can use is not described here: asking it for its GPUs throws.
  */
 struct MachineResources {
-    int gpuCount;                                  ///< How many CUDA GPUs this computer has; 0 if it has none that a program can use.
+    int gpuCount;                                  ///< How many CUDA GPUs this computer has; a computer that was asked has at least 1, so only a machine that is made by hand has 0.
     std::vector<GpuMemory> gpus;                   ///< The memory of the GPUs that the configuration uses and this computer has, by index.
     std::optional<uint64_t> hostAvailableBytes;    ///< Computer memory that a program can use without pushing others out; unknown if the system does not say.
     std::string diskFolder;                        ///< The folder whose disk was measured: the output directory, or the nearest folder above it that exists.
@@ -55,7 +54,8 @@ struct MachineResources {
  * @brief Asks how many CUDA GPUs this computer has.
  *
  * Sets nothing up on any GPU, and leaves the GPU that the calling thread uses as it was.
- * @return The number of GPUs, which the CUDA_VISIBLE_DEVICES environment variable limits; 0 if there are none that a program can use.
+ * @return The number of GPUs, which the CUDA_VISIBLE_DEVICES environment variable limits; at least 1.
+ * @throws std::runtime_error If the computer has no GPU that CUDA can use, with a message that says so.
  */
 int countGpus();
 
@@ -72,9 +72,10 @@ bool gpusCanReadEachOther(const std::set<int>& gpus);
  * @brief Asks this computer what it has.
  *
  * Starts no kernel and allocates nothing on a GPU, although asking a GPU for its memory makes CUDA set the GPU up, which takes a moment.
- * Whatever GPU the calling thread was using stays the one it uses. A question that cannot be answered leaves its part empty; nothing here throws for that.
+ * Whatever GPU the calling thread was using stays the one it uses. A question about the computer's memory or its disk that the system does not answer leaves its part empty.
  * @param config Names the GPUs and the output directory to ask about.
  * @return What was found.
+ * @throws std::runtime_error If the computer has no GPU that CUDA can use, or a GPU that the configuration names does not say how much memory it has.
  */
 MachineResources readMachineResources(const SimulationConfig& config);
 

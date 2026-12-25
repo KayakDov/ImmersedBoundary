@@ -8,7 +8,6 @@
 #define GPU_SYSTEM_H
 
 #include <cstddef>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,7 +25,8 @@
  * thread on another GPU.
  *
  * CUDA refusing a question is a fault, and the program does not go on after a fault: the question ends in the std::runtime_error that the rest of the library throws
- * (CHECK_CUDA_ERROR). The only answers that are no fault are that the computer has no GPU the program can use, which makes count() 0, and that peer access is already on.
+ * (CHECK_CUDA_ERROR). A computer that has no GPU that CUDA can use is a fault too: the instance cannot be made, and a program that needs a GPU is to stop there, with the message
+ * that says so. The only answer that is no fault is that peer access is already on.
  *
  * Moving a thread is GpuIndex's work and is not repeated here; this class is where the GPUs' number, names and memory, and peer access, are asked and set.
  */
@@ -41,7 +41,8 @@ public:
 
     /**
      * @return The one instance, which is made on the first call.
-     * @throws std::runtime_error On a first call that finds CUDA refusing to say how many GPUs there are or what one is called, for any reason but that there is no GPU to use.
+     * @throws std::runtime_error On a call that finds no GPU that CUDA can use, with a message that says so and gives CUDA's words, or CUDA refusing to say what a GPU is called.
+     * A call after a throw tries again, and throws again if the computer is still without one.
      */
     static GpuSystem& instance();
 
@@ -51,17 +52,17 @@ public:
     /// @brief The instance is the only one there is, so it is not assigned.
     GpuSystem& operator=(const GpuSystem&) = delete;
 
-    /// @return How many GPUs the computer has, which the CUDA_VISIBLE_DEVICES environment variable limits; 0 if CUDA says that there is no GPU to use, as on a computer without a driver.
+    /// @return How many GPUs the computer has, which the CUDA_VISIBLE_DEVICES environment variable limits; at least 1, because the instance is not made without one.
     size_t count() const;
 
     /// @return Whether the computer has the GPU.
     bool exists(GpuIndex gpu) const;
 
     /**
-     * @return The GPU that CUDA says the calling thread is on; nothing on a computer without a GPU.
-     * @throws std::runtime_error If the computer has GPUs and CUDA cannot say.
+     * @return The GPU that CUDA says the calling thread is on.
+     * @throws std::runtime_error If CUDA cannot say.
      */
-    std::optional<GpuIndex> current() const;
+    GpuIndex current() const;
 
     /**
      * @param gpu A GPU of this computer.
@@ -107,7 +108,7 @@ private:
     std::vector<std::string> names_; ///< The name of each GPU, in index order; what is made once, when the instance is.
 
     /// @brief Asks CUDA how many GPUs there are and what they are called.
-    /// @throws std::runtime_error If CUDA refuses for any reason but that there is no GPU to use.
+    /// @throws std::runtime_error If there is no GPU that CUDA can use, or CUDA refuses to say what one is called.
     GpuSystem();
 
     /// @throws std::out_of_range If the computer does not have the GPU.

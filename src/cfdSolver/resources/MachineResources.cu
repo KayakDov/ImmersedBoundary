@@ -57,7 +57,7 @@ GpuMemory memoryOfGpu(int device) {
 /**
  * @brief Asks each wanted GPU that exists for its memory.
  * @param wanted The indices of the GPUs to ask about.
- * @param count Receives how many GPUs the computer has, 0 if it has none to use.
+ * @param count Receives how many GPUs the computer has.
  * @return The memory of each wanted GPU that exists, by index.
  */
 std::vector<GpuMemory> gpuMemory(const std::set<int>& wanted, int& count) {

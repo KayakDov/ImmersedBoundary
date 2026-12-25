@@ -27,18 +27,20 @@ bool wasAnswer(cudaError_t result, cudaError_t expected) {
     return true;
 }
 
-/// @return Whether CUDA's result says that the computer has no GPU that the program can use, which is no fault of CUDA's.
-bool saysNoGpuIsUsable(cudaError_t result) { return wasAnswer(result, cudaErrorNoDevice) || wasAnswer(result, cudaErrorInsufficientDriver); }
+/// @return The words that say that the computer has no GPU that CUDA can use, with what CUDA said when it was asked to count them.
+std::string noGpuMessage(cudaError_t result) {
+    const char* said = result == cudaSuccess ? "it counts 0 GPUs." : cudaGetErrorString(result);
+    return std::string("This computer has no GPU that CUDA can use, and this program needs one. CUDA says: ") + said;
+}
 
 /**
- * @return How many GPUs CUDA says there are.
- * @throws std::runtime_error If CUDA refuses for any reason but that there is no GPU to use.
+ * @return How many GPUs CUDA says there are, which is at least 1.
+ * @throws std::runtime_error If CUDA counts none, or cannot count them, which comes to the same for a program that needs one.
  */
 size_t gpusAccordingToCuda() {
     int count = 0;
     const cudaError_t result = cudaGetDeviceCount(&count);
-    if (saysNoGpuIsUsable(result)) return 0;
-    CHECK_CUDA_ERROR(result);
+    if (result != cudaSuccess || count < 1) throw std::runtime_error(noGpuMessage(result));
     return static_cast<size_t>(count);
 }
 
@@ -78,10 +80,7 @@ size_t GpuSystem::count() const { return names_.size(); }
 
 bool GpuSystem::exists(GpuIndex gpu) const { return gpu.index() < count(); }
 
-std::optional<GpuIndex> GpuSystem::current() const {
-    if (count() == 0) return std::nullopt;
-    return GpuIndex::current();
-}
+GpuIndex GpuSystem::current() const { return GpuIndex::current(); }
 
 void GpuSystem::requireExists(GpuIndex gpu) const {
     if (!exists(gpu))

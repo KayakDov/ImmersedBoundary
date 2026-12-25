@@ -2,7 +2,8 @@
  * @file GpuSystemTest.cu
  * @brief Tests that GpuSystem says what CUDA says about the GPUs of the computer, leaves the calling thread on the GPU it was using, and leaves nothing in CUDA's error state.
  *
- * The tests ask CUDA directly for what GpuSystem is to say, because they check GpuSystem against CUDA. The tests that need one GPU or two skip on a computer that has fewer.
+ * The tests ask CUDA directly for what GpuSystem is to say, because they check GpuSystem against CUDA. The tests that need two GPUs skip on a computer that has fewer; the test
+ * program does not start on a computer that has none (NoGpuTest.cpp).
  * Enabling peer access is tested only where two GPUs of the computer can read each other, which is not so on every computer, and GeForce cards do not.
  */
 
@@ -72,15 +73,8 @@ std::vector<std::pair<int, int>> pairsAccordingToCuda(bool readable) {
     return pairs;
 }
 
-/// @brief The fixture of the tests that need a GPU, which they skip on a computer that has none.
-class GpuSystemOnOneGpu : public cfdtest::RestoresTheCurrentGpu {
-protected:
-    /// @brief Skips the test unless this computer has a GPU.
-    void SetUp() override {
-        cfdtest::RestoresTheCurrentGpu::SetUp();
-        if (gpusAccordingToCuda().size() < 1) GTEST_SKIP() << "Needs a GPU.";
-    }
-};
+/// @brief The fixture of the tests that need a GPU, which every computer that runs the tests has.
+class GpuSystemOnOneGpu : public cfdtest::RestoresTheCurrentGpu {};
 
 /// @brief The fixture of the tests that need two GPUs, which they skip on a computer that has fewer.
 class GpuSystemOnTwoGpus : public cfdtest::RestoresTheCurrentGpu {
@@ -113,9 +107,9 @@ TEST(GpuSystemAnywhere, EachGpuItCountsExistsAndTheNextOneDoesNot) {
     EXPECT_FALSE(gpus.exists(GpuIndex(gpus.count())));
 }
 
-/// @brief A thread is on a GPU exactly when the computer has one.
-TEST(GpuSystemAnywhere, ThreadIsOnAGpuExactlyWhenTheComputerHasOne) {
-    EXPECT_EQ(GpuSystem::instance().current().has_value(), !gpusAccordingToCuda().empty());
+/// @brief The instance is not made without a GPU, so it counts at least one.
+TEST(GpuSystemAnywhere, CountsAtLeastOneGpu) {
+    EXPECT_GE(GpuSystem::instance().count(), 1u);
 }
 
 /// @brief A GPU that the computer lacks has no name and no memory, reads nothing and is read by nothing.
@@ -140,8 +134,7 @@ TEST(GpuSystemAnywhere, AGpuTheComputerLacksCannotBeAllowedToReadOrBeRead) {
 TEST_F(GpuSystemOnOneGpu, SaysWhichGpuTheThreadIsOn) {
     for (int gpu : gpusAccordingToCuda()) {
         moveThreadTo(gpu);
-        ASSERT_TRUE(GpuSystem::instance().current().has_value());
-        EXPECT_EQ(GpuSystem::instance().current()->index(), static_cast<size_t>(gpu));
+        EXPECT_EQ(GpuSystem::instance().current().index(), static_cast<size_t>(gpu));
     }
 }
 
