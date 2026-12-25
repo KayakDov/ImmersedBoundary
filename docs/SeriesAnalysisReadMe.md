@@ -127,5 +127,5 @@ file in Fortran format the whole program gave D2 = 1.94 and 2.07 and λ = 0.886 
 | `util/ParallelFor.h` | chunks of work on threads | `ParallelForTest.cpp` |
 | `util/Moments.h`, `util/LeastSquares.h` | mean and deviation, and a straight line through points | used by the files above |
 
-`Tests/common/TestSignals.h` makes the signals with known answers; `Tests/common/SeriesTestSettings.h` holds the quick settings.
+`Tests/common/TestSignals.h` makes the signals with known answers; `Tests/common/SeriesTestSettings.h` holds the quick settings. The Lorenz and Roessler orbits are made in `Tests/common/TestSignals.cpp`, which CMake compiles with strict floating point: a chaotic orbit magnifies rounding, so with fast or fused arithmetic (the Intel compiler's default) it would be another orbit on another computer, and a bound that a test puts on what the analysis finds in it would hold on one and fail on the next.
 Run all of them with `bash Tests/run_tests_for.sh src/ODE/series`.

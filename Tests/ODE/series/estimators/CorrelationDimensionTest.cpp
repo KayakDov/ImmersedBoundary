@@ -201,7 +201,8 @@ TEST(CorrelationDimensionTest, LorenzHasDimensionTwoPointZeroFive) {
     EXPECT_LE(v.embeddingDimension, 4u);
 }
 
-/// The Roessler attractor has correlation dimension about 2.0, which the signal x shows too.
+/// The Roessler attractor has correlation dimension about 2.0, which the signal x shows too. The bound is for this orbit, which is the same on every computer (TestSignals.cpp): the estimate
+/// from another start is 1.87 on average, 1.48 to 2.08 in 200 starts near this one, and 32 of those 200 were not within 0.2 of 2.
 TEST(CorrelationDimensionTest, RoesslerHasDimensionAboutTwo) {
     const DimensionVerdict v = saturation(dimensionsOf(sharedRoessler(), 0, 3000), 0.2);
     ASSERT_TRUE(v.saturated);

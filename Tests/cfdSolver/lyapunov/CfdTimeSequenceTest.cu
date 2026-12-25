@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -30,6 +31,7 @@
 #include "lyapunov/CfdLyapunov.h"
 #include "CfdSimulation.h"
 #include "lyapunov/CfdTimeSequence.h"
+#include "lyapunov/EngineShares.h"
 #include "ODE/AttractorDim.h"
 #include "ODE/LyapunovExponent.h"
 #include "common/ArrayComparison.h"
@@ -57,6 +59,7 @@ using cfd_configs::runningAtTheSameTimeOn;
 using cfd_configs::sayingToDo;
 using resource_estimate::countGpus;
 using test_arrays::cellsThatDiffer;
+using test_arrays::largestRelativeDifference;
 using test_files::TemporaryFile;
 using test_files::TemporaryFolder;
 using test_errors::runtimeErrorOf;
@@ -167,10 +170,10 @@ public:
     void step(Vec<double> point, size_t times) { stepTimes(sequence, point, hand, times); }
 };
 
-/// Expects two arrays of numbers to be as long as each other and to agree, to a relative `tolerance` of the largest number in either.
+/// Expects two arrays of numbers to be as long as each other and to agree, to a relative `tolerance` of the largest number in either; if they do not, says how far apart they are.
 void expectSameNumbers(const std::vector<double>& a, const std::vector<double>& b, double tolerance) {
     ASSERT_EQ(a.size(), b.size());
-    EXPECT_EQ(cellsThatDiffer(a, b, tolerance), 0u);
+    EXPECT_EQ(cellsThatDiffer(a, b, tolerance), 0u) << "of " << a.size() << " numbers; the largest difference is " << largestRelativeDifference(a, b) << " of the largest number, and the tolerance is " << tolerance;
 }
 
 /// Expects the points `a` and `b` to hold the same numbers, to rounding.
@@ -435,6 +438,45 @@ void expectTogetherAgreesWithAlone(CfdEngines<double>& engines, Handle& hand, si
     std::vector<TimeSequence<double>::Iterator> paths = iteratorsOver(engines, together, hand);
     advanceTogetherTimes(engines, paths, calls, steps);
     expectEachToAgreeWithSteppingAlone(engines, together, alone, hand, calls * steps);
+}
+
+/// @return The numbers of each of the `points`, on the host.
+std::vector<std::vector<double>> hostCopiesOf(const std::vector<Vec<double>>& points, Handle& hand) {
+    std::vector<std::vector<double>> copies;
+    for (const Vec<double>& point : points) copies.push_back(hostCopyOf(point, hand));
+    return copies;
+}
+
+/// @return The numbers of the point that starts as `start`, after a solver of `config` with every field on GPU `gpu` has stepped it `steps` times. They pass through the host, so no copy between GPUs is involved.
+std::vector<double> steppedOnGpu(const SimulationConfig& config, int gpu, const std::vector<double>& start, size_t steps) {
+    CfdTimeSequence<double> sequence(config.withEveryFieldOn(gpu));
+    Handle hand{GpuIndex(gpu)};
+    Vec<double> point = deviceCopyOf(start, hand);
+    stepTimes(sequence, point, hand, steps);
+    return hostCopyOf(point, hand);
+}
+
+/// Expects the numbers `end` of the path called `which`, which an engine on GPU `gpu` stepped from `start`, to be those that a solver on that GPU gives when it steps `start` alone `steps` times.
+void expectSteppedAsOnGpu(const std::string& which, const SimulationConfig& config, int gpu, const std::vector<double>& start, const std::vector<double>& end, size_t steps) {
+    SCOPED_TRACE(which + ", which the engine on GPU " + std::to_string(gpu) + " stepped");
+    expectSameNumbers(end, steppedOnGpu(config, gpu, start, steps), 1e-12);
+}
+
+/// Expects each path of the engines of `config` to end at `ends`, where a solver on the GPU of the engine that stepped it ends when it steps the path's `starts` alone `steps` times.
+void expectEachToAgreeWithSteppingOnItsGpu(const SimulationConfig& config, const std::vector<std::vector<double>>& starts, const std::vector<std::vector<double>>& ends, size_t steps) {
+    const std::vector<int>& gpus = *config.lyapunov.gpuOfEachEngine;
+    const std::vector<std::vector<size_t>> shares = engine_shares::pathsOfEachEngine(ends.size(), gpus.size());
+    for (size_t engine = 0; engine < shares.size(); ++engine)
+        for (const size_t path : shares[engine]) expectSteppedAsOnGpu("path " + std::to_string(path), config, gpus[engine], starts[path], ends[path], steps);
+}
+
+/// Expects `count` distinct paths that `engines`, which `config` describes, advance together `calls` times by `steps` steps to end where a solver on the GPU of each path's engine ends when it steps the path alone.
+void expectTogetherAgreesWithSolversOnTheGpus(CfdEngines<double>& engines, const SimulationConfig& config, Handle& hand, size_t count, size_t calls, size_t steps) {
+    const std::vector<Vec<double>> together = distinctPaths(engines, hand, count);
+    const std::vector<std::vector<double>> starts = hostCopiesOf(together, hand);
+    std::vector<TimeSequence<double>::Iterator> paths = iteratorsOver(engines, together, hand);
+    advanceTogetherTimes(engines, paths, calls, steps);
+    expectEachToAgreeWithSteppingOnItsGpu(config, starts, hostCopiesOf(together, hand), calls * steps);
 }
 
 /// Expects the exponents and the dimension of `shared` to be those of `alone`, to far less than a different path or a stale state would change them.
@@ -858,13 +900,24 @@ TEST(CfdEnginesTest, AdvancingByNoStepsChangesNothing) {
     expectTogetherAgreesWithAlone(engines, hand, 3, 1, 0);
 }
 
-/// Engines on two GPUs step the paths as one solver does: each path of the second GPU's engine is copied across and back.
+/// Engines on two GPUs step the paths as one solver does: each path of the second GPU's engine is copied across and back. Each path is compared with a solver on the GPU of its own engine, to the last digits, since what two GPUs make of a step may differ by rounding, which the next test measures.
 TEST(CfdEnginesTest, EnginesOnTwoGpusStepThePathsAsOneSolverDoes) {
     if (countGpus() < 2) GTEST_SKIP() << "needs two CUDA devices";
     const TestSetting setting;
-    CfdEngines<double> engines(withEngines(setting.config, {0, 1}));
+    const SimulationConfig twoEngines = withEngines(setting.config, {0, 1});
+    CfdEngines<double> engines(twoEngines);
     Handle hand;
-    expectTogetherAgreesWithAlone(engines, hand, 3, 2, 4);
+    expectTogetherAgreesWithSolversOnTheGpus(engines, twoEngines, hand, 3, 2, 4);
+}
+
+/// Two GPUs step a flow to the same numbers to far less than a stale or a wrong state would change them, though not always to the last digit, since two GPUs may add in another order. The difference is printed.
+TEST(CfdEnginesTest, TwoGpusStepAFlowToTheSameNumbersToRounding) {
+    if (countGpus() < 2) GTEST_SKIP() << "needs two CUDA devices";
+    Cavity cavity;
+    const std::vector<double> start = cavity.onHost(distinctPaths(cavity.sequence, cavity.hand, 3).back());
+    const std::vector<double> first = steppedOnGpu(cavity.config, 0, start, 8), second = steppedOnGpu(cavity.config, 1, start, 8);
+    std::cout << "Two GPUs step a flow to numbers that differ by " << largestRelativeDifference(first, second) << " of the largest number.\n";
+    expectSameNumbers(first, second, 1e-9);
 }
 
 /// A measurement that two engines on one GPU share gives the exponents and the dimension that one solver gives.

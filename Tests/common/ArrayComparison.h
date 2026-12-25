@@ -41,6 +41,19 @@ inline size_t cellsThatDiffer(const std::vector<double>& a, const std::vector<do
     return differing;
 }
 
+/**
+ * @param a One array.
+ * @param b Another array of the same length.
+ * @return The largest difference between a cell of one array and the same cell of the other, as a fraction of the largest magnitude in either array: the smallest
+ * `tolerance` for which cellsThatDiffer() finds no cell. Zero if every cell of both arrays is zero.
+ */
+inline double largestRelativeDifference(const std::vector<double>& a, const std::vector<double>& b) {
+    double largest = 0.0;
+    for (size_t cell = 0; cell < a.size(); ++cell) largest = std::max(largest, std::fabs(a[cell] - b[cell]));
+    const double scale = largestMagnitude(a, b);
+    return scale > 0.0 ? largest / scale : 0.0;
+}
+
 }  // namespace test_arrays
 
 #endif  // CUDABANDED_ARRAYCOMPARISON_H

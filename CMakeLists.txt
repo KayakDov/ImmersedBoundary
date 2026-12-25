@@ -439,12 +439,25 @@ target_link_libraries(seriesAnalysis
 # The analysis is arithmetic on millions of numbers, and without optimisation, which is what a Debug build gives, it takes about four
 # times as long. Its sources and its tests are therefore built with -O2 in a Debug build; other build types optimise already. Delete
 # these lines to step through the analysis in a debugger.
-file(GLOB SERIES_SOURCES CONFIGURE_DEPENDS
+file(GLOB_RECURSE SERIES_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ODE/series/*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ODE/series/*.cpp"
 )
-set_source_files_properties(${SERIES_SOURCES} PROPERTIES
+set(SERIES_SIGNALS "${CMAKE_CURRENT_SOURCE_DIR}/Tests/common/TestSignals.cpp")
+set_source_files_properties(${SERIES_SOURCES} ${SERIES_SIGNALS} PROPERTIES
         COMPILE_OPTIONS "$<$<AND:$<CONFIG:Debug>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-O2>"
+)
+
+# The tests of the analysis check it against orbits of the Lorenz and Roessler systems, which are chaotic: they grow the smallest rounding
+# difference until it is another orbit. Fast or fused arithmetic, which is the default of the Intel compiler and of any compiler that is
+# given -march=native, rounds differently from strict arithmetic, so the same code made one orbit on one computer and another on the next,
+# and a test that bounds what the analysis finds in an orbit passed on one and failed on the other. The orbits are made in this one file,
+# which is compiled with strict arithmetic. These options come after every other option of the file, so they have the last word.
+# Tests/common/TestSignalsTest.cpp says so if a compiler does not do as it is asked.
+set_property(SOURCE ${SERIES_SIGNALS} APPEND PROPERTY COMPILE_OPTIONS
+        "$<$<CXX_COMPILER_ID:GNU>:-ffp-contract=off;-fno-fast-math>"
+        "$<$<CXX_COMPILER_ID:Clang,AppleClang,IntelLLVM>:-ffp-model=strict;-ffp-contract=off>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/fp:strict>"
 )
 
 # =========================
