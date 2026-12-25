@@ -274,7 +274,7 @@ TEST(FieldSnapshotsSettingTest, ItIsZeroWhenTheFileLeavesItOutAndTheNumberTheFil
     EXPECT_EQ(configOf(folder, fromRest(250, false, kSixSteps)).snapshotEvery, 250);
 }
 
-/// A negative number of steps makes no sense and is refused by naming the setting and the smallest number it takes.
+/// A negative number of steps makes no sense and is refused by naming the setting and the smallest number it takes, which is 1 because 0 is written as false.
 TEST(FieldSnapshotsSettingTest, ANegativeNumberIsRefusedBySayingWhatTheSettingTakes) {
     const TemporaryFolder folders(kFolderName);
     try {
@@ -282,7 +282,7 @@ TEST(FieldSnapshotsSettingTest, ANegativeNumberIsRefusedBySayingWhatTheSettingTa
         FAIL() << "a negative number of steps was accepted";
     } catch (const std::exception& refusal) {
         EXPECT_TRUE(contains(refusal.what(), "output.write_tecplot_field_snapshots_every_this_many_time_steps")) << refusal.what();
-        EXPECT_TRUE(contains(refusal.what(), "at least 0")) << refusal.what();
+        EXPECT_TRUE(contains(refusal.what(), "must be at least 1, but the file gives -1.")) << refusal.what();
     }
 }
 

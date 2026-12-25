@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares the run time that program.what_to_do_with_this_file = "measure_speed" predicts with the time that the real run takes.
+"""Compares the run time that program.what_to_do_with_this_file = "check_settings" predicts with the time that the real run takes.
 
 usage: check_speed_prediction.py CFDSOLVER EXAMPLE.json WORKFOLDER CASE [CASE ...]
 
@@ -7,7 +7,7 @@ A CASE is a grid and a length of run, written N:LENGTH. The grid is N x N x N in
 time that the run should take, a number followed by s, m or h (128:90s, 192:20m): the script then rehearses the run once and takes as many steps as
 the rehearsal says fill that time.
 
-For every case the program is given the file twice, once saying "measure_speed" and once saying "run". The prediction is set beside what the run
+For every case the program is given the file twice, once saying "check_settings" and once saying "run". The prediction is set beside what the run
 took, in two ways: the seconds of the time loop, which the run prints itself, against the predicted stepping; and the wall-clock seconds of the whole
 program against the predicted total. The prediction leaves out the files that the run writes, so the second figure is longer by their time.
 While a run goes, the clock and the temperature of the first GPU are read with nvidia-smi, because a laptop GPU that heats up slows down, and a rehearsal
@@ -63,13 +63,13 @@ def run_folder(folder, grid, steps):
 
 
 def rehearse(program, path):
-    """Returns what a file that says "measure_speed" reports, as seconds: the steps, the time of one step, of the setting up, of the stepping and in all."""
+    """Returns what a file that says "check_settings" reports of the time it takes, as seconds: the steps, the time of one step, of the setting up, of the stepping and in all."""
     result = subprocess.run([program, path], capture_output=True, text=True)
     text = " ".join(result.stdout.split())
     run = re.search(r"at most (\d+) steps, so about ([\d.]+ \S+) of stepping and ([\d.]+ \S+) of setting up, ([\d.]+ \S+) in all", text)
     step = re.search(r"Stepping: ([\d.]+ \S+) a step", text)
     if result.returncode != 0 or not run or not step:
-        raise RuntimeError("measure_speed failed:\n" + result.stdout + result.stderr)
+        raise RuntimeError("check_settings failed:\n" + result.stdout + result.stderr)
     return {"steps": int(run.group(1)), "step": seconds_of(step.group(1)), "stepping": seconds_of(run.group(2)),
             "setup": seconds_of(run.group(3)), "total": seconds_of(run.group(4))}
 
@@ -79,7 +79,7 @@ def steps_for(program, base, folder, grid, length, precision):
     if length[-1].isdigit():
         return int(length)
     seconds = float(length[:-1]) * LENGTH_UNITS[length[-1]]
-    first = rehearse(program, write_case(base, folder, grid, 10, "measure_speed", precision))
+    first = rehearse(program, write_case(base, folder, grid, 10, "check_settings", precision))
     return max(1, round((seconds - first["setup"]) / first["step"]))
 
 
@@ -140,7 +140,7 @@ def ratio(actual, predicted):
 def run_case(program, base, folder, grid, length, precision):
     """Rehearses and runs one case, prints its line of the table and the state of the GPU, and returns nothing."""
     steps = steps_for(program, base, folder, grid, length, precision)
-    guess = rehearse(program, write_case(base, folder, grid, steps, "measure_speed", precision))
+    guess = rehearse(program, write_case(base, folder, grid, steps, "check_settings", precision))
     where = run_folder(folder, grid, steps)
     os.makedirs(where, exist_ok=True)
     seconds, output, samples = run_watched(program, write_case(base, folder, grid, steps, "run", precision), where)

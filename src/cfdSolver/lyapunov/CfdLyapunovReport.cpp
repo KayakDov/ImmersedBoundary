@@ -262,8 +262,13 @@ std::string sharedBetweenEngines(const LyapunovPlan& plan, size_t engines) {
 std::string announceLyapunov(const LyapunovPlan& plan, size_t engines) {
     std::ostringstream out;
     out << "Measuring " << plan.numExponents << " exponents takes " << plan.solverSteps() << " steps of the solver" << sharedBetweenEngines(plan, engines)
-        << ", each as long as a step that \"measure_speed\" times. Nothing is printed until they are done.\n";
+        << ", each as long as a step that \"check_settings\" times.\n";
     return out.str();
+}
+
+std::string tellingWhileMeasuring(const std::string& progressFile, size_t everyIntervals) {
+    if (progressFile.empty()) return "Nothing is printed until they are done.\n";
+    return "Its progress is written to " + progressFile + " after every " + std::to_string(everyIntervals) + " intervals, and nothing else is printed until it is done.\n";
 }
 
 std::string renderLyapunovRuns(const std::vector<LyapunovResult>& results, const SimulationConfig& config, const std::string& configPath) {

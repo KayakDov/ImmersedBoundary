@@ -43,7 +43,7 @@ std::string howTheyGo(const RunsAsked& asked) {
 
 /// @return The settings that say how many runs there are and how they go, in brackets and after a space.
 std::string settingsThatSayIt(const RunsAsked& asked) {
-    return asked.gpus.empty() ? " (program.number_of_runs)" : std::string(" (program.number_of_runs and ") + kRunGpusSetting + ")";
+    return asked.gpus.empty() ? " (program.what_to_do_with_this_file)" : std::string(" (program.what_to_do_with_this_file and ") + kUseGpusSetting + ")";
 }
 
 } // namespace

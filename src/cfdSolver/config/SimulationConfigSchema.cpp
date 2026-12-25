@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <sstream>
@@ -44,6 +45,17 @@ std::string Range::describe() const {
     return "";
 }
 
+std::string nameBeforeTheBrackets(const std::string& value) { return plain_text::trimmed(value.substr(0, value.find('('))); }
+
+int runCountOf(const std::string& value) {
+    if (value.find('(') == std::string::npos) return 1;
+    const std::string count = plain_text::insideTheBrackets(plain_text::trimmed(value), nameBeforeTheBrackets(value) + "(8)");
+    const std::optional<double> number = plain_text::numberOf(count.data(), count.data() + count.size());
+    if (!number || *number < 1 || *number != std::floor(*number) || *number > (double)std::numeric_limits<int>::max())
+        throw std::invalid_argument("the number of runs in the brackets, \"" + count + "\", must be a whole number of at least 1");
+    return (int)*number;
+}
+
 namespace {
 
 template<typename T>
@@ -63,6 +75,16 @@ json jsonOf(const StartingValue& start) { return start.isNumber() ? json(start.n
 json rangeOrNumber(const SimulationConfig& config, const std::string& path, double number) {
     const ValueRange* range = config.sweep.find(path);
     return range ? json(range->text()) : json(number);
+}
+
+/// @return The type of the member that `Access`, a generic lambda that returns a member of a configuration, gives.
+template<typename Access>
+using MemberOf = std::decay_t<decltype(std::declval<Access>()(std::declval<SimulationConfig&>()))>;
+
+/// @return The kind of a setting that is false or a number of type `Member`.
+template<typename Member>
+constexpr ValueKind kindOfNumberOrOff() {
+    return std::is_integral_v<Member> ? ValueKind::WholeNumberOrOff : ValueKind::RealNumberOrOff;
 }
 
 /// @return The JSON kind a member of type `T` holds.
@@ -218,6 +240,12 @@ public:
         return *this;
     }
 
+    /// @brief Adds one legal value to a choice that a number of runs may follow in brackets, as in run(8), with what choosing it does.
+    Entry& optionWithRunCount(std::string name, std::string meaning) {
+        setting_.choices.push_back({std::move(name), std::move(meaning), true});
+        return *this;
+    }
+
     /**
      * @brief Finishes a setting whose member is a number, switch, text, list of numbers, or an optional of one.
      * @param access Generic lambda `[](auto& config) -> auto& { return config.member; }`.
@@ -269,8 +297,7 @@ public:
     template<typename Enum, typename Access>
     Setting bindChoice(Access access, std::vector<Enum> values) {
         setting_.kind = ValueKind::Choice;
-        const std::vector<std::string> names = optionNames();
-        if (names.size() != values.size()) throw std::logic_error("choice " + setting_.path() + " has options and values that differ in number");
+        const std::vector<std::string> names = namesOfOptionsMatching(values.size());
         setting_.assign = [access, names, values](SimulationConfig& config, const json& value) {
             const std::string name = value.get<std::string>();
             access(config) = values[positionIn(names, name, "choice \"" + name + "\" is not in the table")];
@@ -281,12 +308,107 @@ public:
         return finish();
     }
 
+    /**
+     * @brief Finishes a setting whose members are an enum and a number of runs: the setting is the name of an option, and an option that takes a count may be followed by it in brackets.
+     * @param what Generic lambda returning the enum member.
+     * @param runs Generic lambda returning the member that holds the number of runs, which a name with no count sets to 1.
+     * @param values The enum value of each option added, in the order added.
+     * @return The setting.
+     */
+    template<typename Enum, typename What, typename Runs>
+    Setting bindChoiceWithRunCount(What what, Runs runs, std::vector<Enum> values) {
+        setting_.kind = ValueKind::Choice;
+        const std::vector<std::string> names = namesOfOptionsMatching(values.size());
+        setting_.assign = [what, runs, names, values](SimulationConfig& config, const json& value) {
+            const std::string text = value.get<std::string>();
+            what(config) = values[positionIn(names, nameBeforeTheBrackets(text), "choice \"" + text + "\" is not in the table")];
+            runs(config) = runCountOf(text);
+        };
+        setting_.valueOf = [what, runs, names, values, counted = optionsThatTakeARunCount()](const SimulationConfig& config) -> json {
+            const size_t at = positionIn(values, what(config), "the configuration holds a choice that is not in the table");
+            return json(names[at] + (counted[at] && runs(config) != 1 ? "(" + std::to_string(runs(config)) + ")" : ""));
+        };
+        return finish();
+    }
+
+    /**
+     * @brief Finishes a setting that is false or a number, held in a configuration by a switch and the number that goes with it: false switches the thing off and leaves the number
+     * as it was, and a number switches it on and is the number.
+     * @param isOn Generic lambda returning the switch.
+     * @param number Generic lambda returning the number.
+     * @return The setting.
+     */
+    template<typename IsOn, typename Number>
+    Setting bindNumberOrOff(IsOn isOn, Number number) {
+        using Member = MemberOf<Number>;
+        setting_.kind = kindOfNumberOrOff<Member>();
+        setting_.assign = [isOn, number](SimulationConfig& config, const json& value) {
+            isOn(config) = !value.is_boolean();
+            if (!value.is_boolean()) number(config) = value.get<Member>();
+        };
+        setting_.valueOf = [isOn, number](const SimulationConfig& config) -> json { return isOn(config) ? json(number(config)) : json(false); };
+        return finish();
+    }
+
+    /**
+     * @brief Finishes a setting that is false or a number, held in a configuration by one number that stands for false when it has the value `whenOff`.
+     * @param number Generic lambda returning the number.
+     * @param whenOff What the number holds when the setting is false.
+     * @return The setting.
+     */
+    template<typename Number>
+    Setting bindNumberOrOffAs(Number number, MemberOf<Number> whenOff) {
+        using Member = MemberOf<Number>;
+        setting_.kind = kindOfNumberOrOff<Member>();
+        setting_.assign = [number, whenOff](SimulationConfig& config, const json& value) { number(config) = value.is_boolean() ? whenOff : value.get<Member>(); };
+        setting_.valueOf = [number, whenOff](const SimulationConfig& config) -> json { return number(config) == whenOff ? json(false) : json(number(config)); };
+        return finish();
+    }
+
+    /**
+     * @brief Finishes a setting that is a list of GPUs, or null, which a configuration holds as the GPUs of the runs that go at the same time and as the GPUs of the engines of one
+     * measurement. The list is put with the runs; the loader moves it to the engines when the file asks for one measurement.
+     * @param runs Generic lambda returning the optional list of the GPUs of the runs.
+     * @param engines Generic lambda returning the optional list of the GPUs of the engines.
+     * @return The setting.
+     */
+    template<typename Runs, typename Engines>
+    Setting bindGpuList(Runs runs, Engines engines) {
+        setting_.kind = ValueKind::WholeNumberList;
+        setting_.mayBeNull = true;
+        setting_.assign = [runs, engines](SimulationConfig& config, const json& value) {
+            engines(config).reset();
+            if (value.is_null()) runs(config).reset();
+            else runs(config) = value.get<std::vector<int>>();
+        };
+        setting_.valueOf = [runs, engines](const SimulationConfig& config) -> json {
+            if (runs(config)) return json(*runs(config));
+            return engines(config) ? json(*engines(config)) : json(nullptr);
+        };
+        return finish();
+    }
+
 private:
     /// @return The name of each option added so far, in the order added.
     std::vector<std::string> optionNames() const {
         std::vector<std::string> names;
         for (const ChoiceOption& option : setting_.choices) names.push_back(option.name);
         return names;
+    }
+
+    /// @return The name of each option added so far, in the order added.
+    /// @throws std::logic_error if `valueCount`, the number of values that the options are bound to, is not their number.
+    std::vector<std::string> namesOfOptionsMatching(size_t valueCount) const {
+        const std::vector<std::string> names = optionNames();
+        if (names.size() != valueCount) throw std::logic_error("choice " + setting_.path() + " has options and values that differ in number");
+        return names;
+    }
+
+    /// @return Whether each option added so far, in the order added, may be followed by a number of runs in brackets.
+    std::vector<bool> optionsThatTakeARunCount() const {
+        std::vector<bool> counted;
+        for (const ChoiceOption& option : setting_.choices) counted.push_back(option.takesARunCount);
+        return counted;
     }
 
     /// @return The setting, its example value filled in from the default if the setting did not choose one.
@@ -343,7 +465,7 @@ std::string temperatureDetails() {
            "pressure, in any case of letters. The original's variable names are accepted too (tmpr, vmx, vmy, vmz and prs), and so are velocity.x, velocity.y and "
            "velocity.z. A setting that names such a file takes its own field's section, so one file can serve several settings; a setting whose field has no section in it "
            "is an error. The sections come in any order, each at most once.\n\n"
-           "The program reads each file when it loads the configuration, so \"check\" (program.what_to_do_with_this_file) reports a word that is neither a number nor a "
+           "The program reads each file when it loads the configuration, so \"check_settings\" (program.what_to_do_with_this_file) reports a word that is neither a number nor a "
            "field's name, a value that is not a finite number, a field that is given twice, and a field with too many or too few values, naming the number that the grid "
            "needs and the line the trouble is on. In single precision (numerics.floating_point_precision) the values are rounded to 32 bits as they are read, and a number "
            "too large for 32 bits is refused.\n\n"
@@ -372,8 +494,8 @@ std::string randomSeedDetails() {
            "be named by a starting value.\n\n"
            "The values are drawn so that a run can be repeated, which is why this setting has no default: it must be a whole number whenever a starting value is random, and "
            "is ignored when none is. The same seed, grid and settings give the same values in every run of the same build of the program, however the fields are placed on "
-           "the GPUs, and another seed gives other values, which is how to start one flow from several different starts: program.number_of_runs does it in one go, "
-           "run n drawing with this seed plus n - 1. Each field draws from a stream of its own, so two fields given the same distribution do not get the same values. The values are drawn on the host before any of them goes to a GPU, in the precision of the run, "
+           "the GPUs, and another seed gives other values, which is how to start one flow from several different starts: run(n) in program.what_to_do_with_this_file does it in one go, "
+           "run number i drawing with this seed plus i - 1. Each field draws from a stream of its own, so two fields given the same distribution do not get the same values. The values are drawn on the host before any of them goes to a GPU, in the precision of the run, "
            "and a different compiler or math library can change their last digits.\n\n"
            "Example, which starts the temperature deviation from a bell curve around 0 and the pressure from values anywhere between -1e-06 and 1e-06, each cell with its "
            "own value, and every cell of each velocity component from the number given for it:\n\n"
@@ -386,21 +508,22 @@ std::string randomSeedDetails() {
            "A run that resumes from a restart file takes every field from it, so it cannot have a random start either.";
 }
 
-/// @return The documentation of the number of runs, which is also where the seeds of the runs are described.
-std::string numberOfRunsDetails() {
-    return "With \"run\", the program makes this many runs at each point of the sweep over the constants of the physics (a file whose physics settings are all numbers has one "
-           "point, and so this many runs in all), each in a folder of its own, output_<i>, with a copy of this file. They go one after the other, or at the same time on several "
-           "GPUs (program.gpu_of_each_run_at_the_same_time). If the file gives the settings of lyapunov_exponents, \"run\" measures the Lyapunov exponents this many times at each point "
-           "instead, prints the exponents and the dimension of each run, and then their mean and deviation over the runs of each point, the deviation dividing by the number of "
-           "runs. The other values of program.what_to_do_with_this_file do not make the runs, but \"check\" and \"measure_speed\" count them in what they report.\n\n"
-           "The runs differ in the values that the starting values of the initial section draw at random: run n at a point draws with the seed initial.random_seed + n - 1, so the "
-           "first run draws with the seed itself, every point draws the same starts, and a file that makes one run does what it always did. The seed of the last run, "
-           "initial.random_seed + program.number_of_runs - 1, must not exceed 2147483647. Conv.out of each run says which run it is and which seed it drew with, and giving that "
-           "seed as initial.random_seed, with this setting left out, repeats that run alone.\n\n"
+/// @return The documentation of what to do with the file, which is also where the number of runs and the seeds of the runs are described.
+std::string whatToDoDetails() {
+    return "A number in brackets after \"run\" or \"check_settings\" is the number of runs: run(8) makes eight runs at each point of the sweep over the constants of the "
+           "physics (a file whose physics settings are all numbers has one point, and so eight runs in all), each in a folder of its own, output_<i>, with a copy of this file. They "
+           "go one after the other, or at the same time on several GPUs (program.use_gpus). If the file gives the settings of lyapunov_exponents, run(8) measures the Lyapunov "
+           "exponents eight times at each point instead, prints the exponents and the dimension of each run, and then their mean and deviation over the runs of each point, the "
+           "deviation dividing by the number of runs. \"run\" alone is run(1). \"check_settings(8)\" does not make the runs, but reports what eight runs need and how "
+           "long they take; \"check_settings\" alone reports one run. \"find_largest_grid\" takes no number.\n\n"
+           "The runs differ in the values that the starting values of the initial section draw at random: run number i at a point draws with the seed initial.random_seed + i - 1, so "
+           "the first run draws with the seed itself, every point draws the same starts, and a file that makes one run does what it always did. The seed of the last run, "
+           "initial.random_seed + the number of runs - 1, must not exceed 2147483647. Conv.out of each run says which run it is and which seed it drew with, and giving that seed as "
+           "initial.random_seed, with \"run\" alone, repeats that run alone.\n\n"
            "If no starting value is random, every run starts from the same state, and the program says so. initial.random_seed may then be left out, as it may when only one run "
            "is made; it is needed only when a starting value is random.\n\n"
            "Example, which makes ten runs from ten different random starts of the temperature deviation, with the seeds 100 to 109:\n\n"
-           "    \"program\": { \"number_of_runs\": 10 },\n"
+           "    \"program\": { \"what_to_do_with_this_file\": \"run(10)\" },\n"
            "    \"initial\": { \"temperature_deviation\": \"gaussian(0, 1e-05)\", \"random_seed\": 100 }";
 }
 
@@ -413,43 +536,40 @@ Setting randomSeed() {
         .bind([](auto& config) -> auto& { return config.initialRandomSeed; });
 }
 
-/// @return The setting of the number of runs that the program makes.
-Setting numberOfRuns() {
-    return Entry("program", "number_of_runs").atLeast(1)
-        .summary("How many runs to make, each drawing its random starting values with a seed of its own; with ranges in the physics section, this many at every point of them.")
-        .details(numberOfRunsDetails())
-        .cost("The time of one run, once for every run and every point of the sweep, one after the other unless program.gpu_of_each_run_at_the_same_time lists GPUs. "
-              "With \"run\", each run's folder takes the disk space of one run.")
-        .fortran("None. The original makes one run.")
-        .bind([](auto& config) -> auto& { return config.numberOfRuns; });
+
+/// @return The documentation of the list of GPUs that the program uses.
+std::string useGpusDetails() {
+    return "Null makes one run at a time, with the fields where the gpu settings put them. A list such as [0, 1] makes the program use each GPU that it names, and what each does "
+           "depends on what the file asks for. While the list is given, the gpu settings that place fields are not used and the file may not give them: every GPU that is used holds "
+           "a complete solver, with every field on it.\n\n"
+           "With several runs (run(8), or a range in the physics section), each GPU makes one run at a time, and takes the next run that has not begun when it has finished one, "
+           "so the GPUs are all busy until the runs run out; the runs begin in the order of their numbers. Each run is the run that it would be one after the other, with the same "
+           "constants and the same seed, so the results do not depend on how many GPUs there are. The terminal prints the report of a measurement of the Lyapunov exponents when its "
+           "run ends, so the reports are not in the order of the runs, and each says which run it is; the table after the last run is in the order of the runs. With \"run\", the "
+           "lines that the runs print while they go are mixed, and the Conv.out of each run holds its own; the folders output_<i> follow the numbers of the runs, so run 7 is in the "
+           "folder numbered 7 more than the largest that was there before, whichever run began first, and the list that ends the output says which run is in which.\n\n"
+           "With one measurement of the Lyapunov exponents (the lyapunov_exponents settings given, and one run), each GPU holds an engine, and the engines take the paths of the "
+           "measurement between them. A measurement follows number_of_exponents_to_find + 1 paths: the flow, and a perturbed copy of it for each exponent. The engines take them in "
+           "turn, so that none has more than one path more than another, and step them at the same time, each on a thread of its own. At the end of every interval the paths are "
+           "gathered on the first GPU of the list, made orthonormal again, and sent back; that takes little beside the steps of an interval. The warm-up is one path, and the first "
+           "engine takes it alone. The measurement is quickest when number_of_exponents_to_find + 1 is a multiple of the number of GPUs: with two GPUs, an odd number of exponents. "
+           "A list with more GPUs than paths is refused, because an engine without a path does nothing and holds a solver's memory.\n\n"
+           "A GPU may be listed twice, which puts two solvers on it. That is for trying this setting on a computer with one GPU, and it is no quicker than one at a time unless the "
+           "grid is too small to keep the GPU busy. With several runs, more GPUs than runs are listed for nothing: a GPU without a run does nothing. A list is refused for one run "
+           "that is not a measurement of the Lyapunov exponents, where it would do nothing.";
 }
 
-/// @return The documentation of the list of GPUs that runs are made on at the same time.
-std::string gpuOfEachRunDetails() {
-    return "Null makes the runs one after the other, each with the fields where the gpu settings put them. A list such as [0, 1] makes two runs at the same time, one on each "
-           "GPU that it names, each a complete solver with every field on its GPU, so that the gpu settings that place fields are not used. When a GPU has finished its run it "
-           "takes the next run that has not begun, so the GPUs are all busy until the runs run out; the runs begin in the order of their numbers. Each run is the run that it would "
-           "be one after the other, with the same constants and the same seed, so the results do not depend on how many GPUs there are.\n\n"
-           "The terminal prints the report of a measurement of the Lyapunov exponents when its run ends, so the reports are not in the order of the runs, and each says which run "
-           "it is; the table after the last run is in the order of the runs. With \"run\", the lines that the runs print while they go are mixed, and the Conv.out of each run "
-           "holds its own; the folders output_<i> follow the numbers of the runs, so run 7 is in the folder numbered 7 more than the largest that was there before, whichever run began first, "
-           "and the list that ends the output says which run is in which.\n\n"
-           "A GPU may be listed twice, which makes two runs at the same time on it. That is for trying this setting on a computer with one GPU, and it is no quicker than one run "
-           "at a time unless the grid is too small to keep the GPU busy. More GPUs than runs are listed for nothing: a GPU without a run does nothing. This setting and "
-           "lyapunov_exponents.gpu_of_each_engine are two ways to use several GPUs for a measurement: the engines share one measurement between the GPUs, and this setting gives "
-           "each GPU a measurement of its own, which is quicker when there are at least as many runs as GPUs, because the GPUs never wait for each other. Give one of them, not both.";
-}
-
-/// @return The setting of which GPUs make runs at the same time.
-Setting gpuOfEachRunAtTheSameTime() {
-    return Entry("program", "gpu_of_each_run_at_the_same_time").atLeast(0)
-        .summary("The GPU of each run that is made at the same time as the others; null makes the runs one after the other.")
-        .details(gpuOfEachRunDetails())
-        .cost("Every run that goes at the same time holds a whole solver on its GPU, as a run on one GPU does, and for a measurement the states of the measurement (see "
-              "lyapunov_exponents.number_of_exponents_to_find), so a GPU that is listed twice holds two. The runs take the time of the runs of the busiest GPU, which has as many "
-              "as the runs divided between the GPUs, and which takes longer for each run if it is listed more than once.")
+/// @return The setting of which GPUs the program uses.
+Setting useGpus() {
+    return Entry("program", "use_gpus").atLeast(0)
+        .summary("The GPUs to use: for several runs, one run on each at the same time; for one measurement of the Lyapunov exponents, one engine on each. Null uses the GPUs that the gpu settings name.")
+        .details(useGpusDetails())
+        .cost("Every GPU that is used holds a whole solver, as a run on one GPU does, and for a measurement the states of the measurement (see "
+              "lyapunov_exponents.number_of_exponents_to_find), so a GPU that is listed twice holds two. With several runs the time is that of the busiest GPU, which has as many runs "
+              "as the runs divided between the GPUs, and which takes longer for each run if it is listed more than once. With one measurement the first GPU of the list also holds the "
+              "states of the measurement, and each other GPU one state to step a path in.")
         .fortran("None.")
-        .bind([](auto& config) -> auto& { return config.gpuOfEachRunAtTheSameTime; });
+        .bindGpuList([](auto& config) -> auto& { return config.gpuOfEachRunAtTheSameTime; }, [](auto& config) -> auto& { return config.lyapunov.gpuOfEachEngine; });
 }
 
 /**
@@ -475,7 +595,7 @@ std::string physicsDescription() {
            "prandtl \"range(0.01, 0.04, 0.01)\" (3 values: 0.01, 0.02 and 0.03) and hartmann \"range(100, 400, 100)\" (3 values: 100, 200 and 300) make 5 x 3 x 3 = 45 points. "
            "They come in this order: grashof 1 with prandtl 0.01 and hartmann 100, then 200, then 300; then grashof 1 with prandtl 0.02 and hartmann 100, 200, 300; then prandtl "
            "0.03; then grashof 3 with the same nine; and so on to grashof 9. A constant that is one number has that number at every point. At each point the program makes "
-           "program.number_of_runs runs from different random starts, so a file makes that many times 45 runs in all, and the report of a measurement of the Lyapunov exponents "
+           "the number of runs of program.what_to_do_with_this_file runs from different random starts, so a file makes that many times 45 runs in all, and the report of a measurement of the Lyapunov exponents "
            "gives the mean and the deviation over the runs at each point.\n\n"
            "The cavity's shape, aspect_ratio and width_ratio, is always one number, because the mesh, the history probes and the files of grid lines depend on it. Every number of "
            "a range must be one that the setting allows, and a range that has no number, such as \"range(5, 1, 2)\", is refused.";
@@ -563,7 +683,7 @@ std::vector<SectionInfo> buildSections() {
          "4.1 s for {temperature, velocity.y, electric_potential} against {velocity.x, velocity.z, pressure} in either order: avoid that "
          "split. "
          "`bash Tests/cfdSolver/gpu_placement_trial.sh` times the twelve placements on your machine, and program.what_to_do_with_this_file set to "
-         "\"measure_speed\" times any one. At small grids a run that fits on one GPU is faster there (the split took 1.07 to 1.10 times as long "
+         "\"check_settings\" times any one. At small grids a run that fits on one GPU is faster there (the split took 1.07 to 1.10 times as long "
          "at 100 x 100 x 100): split only a large grid or one that does not fit."},
         {"gpu.temperature", "GPU: temperature", ""},
         {"gpu.velocity", "GPU: velocity", ""},
@@ -574,15 +694,17 @@ std::vector<SectionInfo> buildSections() {
         {"gpu.electric_potential", "GPU: electric potential", ""},
         {"lyapunov_exponents", "Lyapunov exponents and the attractor dimension",
          "A file that gives number_of_exponents_to_find, number_of_intervals, time_steps_per_interval, perturbation_length and warm_up_time_steps_before_measuring, and not null, "
-         "measures the Lyapunov exponents of the flow that the rest of the file describes: \"run\" makes the measurement in place of a run and writes no file, and \"check\" and "
-         "\"measure_speed\" say what the measurement needs and how long it takes. A file that leaves those five null, as they are, does not measure anything, and one that gives some "
-         "and not all of them is refused. gpu_of_each_engine says where to measure and may stay null. A solver of the measurement needs every field on one GPU: the gpu settings "
-         "put them there, or gpu_of_each_engine puts a complete solver on each of several GPUs. "
+         "measures the Lyapunov exponents of the flow that the rest of the file describes: \"run\" makes the measurement in place of a run, and \"check_settings\" says what the measurement "
+         "needs and how long it takes. A file that leaves those five null, as they are, does not measure anything, and one that gives some "
+         "and not all of them is refused. program.use_gpus says where to measure and may stay null. A solver of the measurement needs every field on one GPU: the gpu settings "
+         "put them there, or program.use_gpus puts a complete solver on each of several GPUs. A measurement writes no file of a run and prints nothing while it goes, so a file that measures "
+         "may not switch on any setting that writes or prints: leave those out, or give them as false. The one setting of output that a measurement uses is "
+         "write_lyapunov_progress_every_this_many_intervals, which has it write a file of its progress that can be read while it goes. "
          "The program steps the flow, from its restart file if restart.resume_from_this_restart_file names one, "
          "together with one perturbed copy of it for each exponent. After every interval the perturbations are made orthonormal again, and an exponent is the average growth "
          "rate of its perturbation, per unit of simulated time. The Kaplan-Yorke dimension is found from the exponents in decreasing order; if their sum is not negative it is "
          "only a lower bound, printed with >=, and more exponents are needed. A measurement takes (number_of_exponents_to_find + 1) * number_of_intervals * "
-         "time_steps_per_interval steps of the solver, and the warm-up steps, and prints nothing until it is done. Each setting is null until the file gives it, because how "
+         "time_steps_per_interval steps of the solver, and the warm-up steps, and prints nothing until it is done, unless a progress file is asked for. Each setting is null until the file gives it, because how "
          "long a measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows."},
     };
 }
@@ -642,29 +764,12 @@ Setting warmUpTimeSteps() {
         .bind([](auto& config) -> auto& { return config.lyapunov.warmupSteps; });
 }
 
-/// @return The setting of which GPUs the solvers of a measurement are on.
-Setting gpuOfEachEngine() {
-    return Entry("lyapunov_exponents", "gpu_of_each_engine").atLeast(0)
-        .summary("The GPU of each engine, where an engine is a complete solver; the engines take the paths of the measurement between them.")
-        .details("Null measures with one solver, on the GPU that the gpu settings name. A list such as [0, 1] puts a complete solver on each GPU it names, with every field "
-                 "on that GPU, and then the gpu settings that place fields are not used. A measurement follows number_of_exponents_to_find + 1 paths: the flow, and a perturbed "
-                 "copy of it for each exponent. The engines take them in turn, so that none has more than one path more than another, and step them at the same time, each "
-                 "on a thread of its own. At the end of every interval the paths are gathered on the first GPU of the list, made orthonormal again, and sent back; that "
-                 "takes little beside the steps of an interval. The warm-up is one path, and the first engine takes it alone.\n\n"
-                 "The measurement is quickest when number_of_exponents_to_find + 1 is a multiple of the number of engines: with two engines, an odd number of exponents. "
-                 "A GPU may be listed twice, which puts two solvers on it; that is slower than one, and is for trying the engines on a computer with one GPU. A list with "
-                 "more engines than paths is refused, because an engine without a path does nothing and holds a solver's memory.")
-        .cost("Every engine holds a whole solver, as a run on one GPU does, so a grid that one GPU cannot hold cannot be measured this way. The first GPU of the list "
-              "also holds the states of the measurement (see number_of_exponents_to_find), and each other engine one state to step a path in.")
-        .fortran("None.")
-        .bind([](auto& config) -> auto& { return config.lyapunov.gpuOfEachEngine; });
-}
 
 /**
- * @brief Adds the settings of lyapunov_exponents: what a file that gives them measures in place of running, and where. Each is null until the file gives it.
+ * @brief Adds the settings of lyapunov_exponents: what a file that gives them measures in place of running. Each is null until the file gives it.
  */
 void addLyapunovSettings(std::vector<Setting>& settings) {
-    settings.insert(settings.end(), {numberOfExponentsToFind(), numberOfIntervals(), timeStepsPerInterval(), perturbationLength(), warmUpTimeSteps(), gpuOfEachEngine()});
+    settings.insert(settings.end(), {numberOfExponentsToFind(), numberOfIntervals(), timeStepsPerInterval(), perturbationLength(), warmUpTimeSteps()});
 }
 
 /**
@@ -682,7 +787,7 @@ void addFieldSharingSetting(std::vector<Setting>& settings) {
                      "and something else, such as CNS (chipset not supported), between two that cannot.\n\n"
                      "With \"copy\", and with \"automatic\" on such a machine, each field a GPU needs is copied into that GPU's own memory just "
                      "before it is read and dropped when the step no longer needs it; the results are the same either way. The copies cost GPU "
-                     "memory, about three fields' worth on GPU 0 and two on GPU 1 in the default placement (\"check\" counts it), and time, about "
+                     "memory, about three fields' worth on GPU 0 and two on GPU 1 in the default placement (\"check_settings\" counts it), and time, about "
                      "eight copies through the computer's memory in each step.")
             .fortran("None.")
             .bindChoice<FieldSharing>([](auto& config) -> auto& { return config.fieldSharing; },
@@ -716,7 +821,7 @@ template<typename DeviceAccess, typename ThomasAccess>
 void addGpuSettings(std::vector<Setting>& settings, const std::string& section, const std::string& fieldName, const std::string& fortranSolver,
                     bool originalUsesThomas, const std::string& originalCall, DeviceAccess device, ThomasAccess thomas) {
     settings.push_back(
-        Entry(section, "gpu_index_that_holds_and_solves_this_field")
+        Entry(section, kFieldGpuSettingName)
             .atLeast(0)
             .exampleShowsOnOneGpu(0, "A computer with one GPU needs every field on GPU 0.")
             .summary("Numbered as nvidia-smi numbers them.")
@@ -733,21 +838,24 @@ void addGpuSettings(std::vector<Setting>& settings, const std::string& section, 
 /// @return The setting `program.what_to_do_with_this_file`.
 Setting whatToDoWithThisFile() {
     return Entry("program", "what_to_do_with_this_file")
-        .option("run", "Runs the simulation that the file describes. A file that gives the settings of lyapunov_exponents measures the Lyapunov exponents of "
-                       "that flow instead and writes no file.")
-        .option("check", "Lists every setting's value and every mistake in the file at once, and says what the run, or the measurement of the Lyapunov exponents, will "
-                         "need (memory on each GPU and of the computer, disk space, time steps) beside what this computer has. Runs nothing.")
-        .option("measure_speed", "Times a few steps on this computer and says how long the whole run, or the measurement of the Lyapunov exponents, will take. "
-                                 "Needs the GPUs that the file names. Writes nothing.")
+        .summary("What to do with this file. A number in brackets after \"run\" or \"check_settings\" is the number of runs: run(8) makes eight.")
+        .details(whatToDoDetails())
+        .optionWithRunCount("run", "Runs the simulation that the file describes. A file that gives the settings of lyapunov_exponents measures the Lyapunov exponents of "
+                                   "that flow instead, and writes a file only if output.write_lyapunov_progress_every_this_many_intervals asks for one.")
+        .optionWithRunCount("check_settings", "Lists every setting's value and every mistake in the file at once. If the file has no mistake, it also says what the run, or the "
+                                              "measurement of the Lyapunov exponents, will need (memory on each GPU and of the computer, disk space, time steps) beside what this "
+                                              "computer has, and times a few steps here to say how long the whole of it will take; where it cannot time them, because this "
+                                              "computer lacks a GPU that the file names or a GPU lacks the room, it says why. Runs nothing and writes nothing.")
         .option("find_largest_grid", "Says the largest grid that this computer's GPUs hold with this file's settings, in the proportions of "
                                      "grid_length.x, .y and .z and leaving a tenth of each GPU's memory free. Writes nothing.")
-        .cost("\"check\" takes no time to speak of. \"measure_speed\" takes as long as a few steps and the setting up that every run does. "
-              "A file that gives the settings of lyapunov_exponents takes, for \"run\", lyapunov_exponents.warm_up_time_steps_before_measuring steps of the solver, and then "
-              "lyapunov_exponents.number_of_exponents_to_find + 1 times lyapunov_exponents.number_of_intervals times "
-              "lyapunov_exponents.time_steps_per_interval more, and prints nothing until they are done; \"measure_speed\" says how long that takes.")
+        .cost("\"check_settings\" takes no time to speak of for a file with a mistake or a computer that cannot time the run; otherwise it takes as long as a few steps and the "
+              "setting up that every run does. A file that gives the settings of lyapunov_exponents takes, for \"run\", lyapunov_exponents.warm_up_time_steps_before_measuring steps "
+              "of the solver, and then lyapunov_exponents.number_of_exponents_to_find + 1 times lyapunov_exponents.number_of_intervals times "
+              "lyapunov_exponents.time_steps_per_interval more, and prints nothing until they are done unless output.write_lyapunov_progress_every_this_many_intervals asks for a "
+              "progress file; \"check_settings\" says how long that takes.")
         .fortran("None.")
-        .bindChoice<WhatToDo>([](auto& config) -> auto& { return config.whatToDo; },
-                              {WhatToDo::Run, WhatToDo::Check, WhatToDo::MeasureSpeed, WhatToDo::FindLargestGrid});
+        .bindChoiceWithRunCount<WhatToDo>([](auto& config) -> auto& { return config.whatToDo; }, [](auto& config) -> auto& { return config.numberOfRuns; },
+                                          {WhatToDo::Run, WhatToDo::CheckSettings, WhatToDo::FindLargestGrid});
 }
 
 /// @return The setting `physics.divide_gravitational_scale_by_hartmann_number`.
@@ -763,13 +871,13 @@ Setting divideGravitationalScaleByHartmannNumber() {
 
 /// @return The setting `numerics.stop_early_when_largest_residual_is_below`.
 Setting stopEarlyWhenLargestResidualIsBelow() {
-    return Entry("numerics", "stop_early_when_largest_residual_is_below").atLeast(0)
+    return Entry("numerics", "stop_early_when_largest_residual_is_below").above(0)
         .details("The residuals are the relative change of a field over a step: RNSx, RNSy and RNSz for the three velocity components and RTmpr for "
-                 "the temperature. The run ends once the largest is below this value. 0 never stops early.")
-        .cost("Five reductions over the fields, and the copy of their results to the host, at every step while this is above 0. At 0 they "
+                 "the temperature. The run ends once the largest is below this value. false never stops early.")
+        .cost("Five reductions over the fields, and the copy of their results to the host, at every step while this is a number. With false they "
               "are made only at the steps that print a progress report.")
         .fortran("EpsCnv, Conv.dat")
-        .bind([](auto& config) -> auto& { return config.epsConvergence; });
+        .bindNumberOrOffAs([](auto& config) -> auto& { return config.epsConvergence; }, 0.0);
 }
 
 /// @return The setting `numerics.floating_point_precision`.
@@ -802,7 +910,7 @@ Setting readGridLinePositionsFromThisFile() {
                  "follow, in increasing order, separated by spaces, commas or line ends: the original's X, Y or Z, which are the cell corners "
                  "including both walls. The first is 0, the last is the length of the axis (physics.aspect_ratio along x, physics.width_ratio "
                  "along y, 1 along z), and there are intervals + 2 of them, where the intervals are grid_length.x, grid_length.y or "
-                 "grid_length.z. A # begins a comment. The program checks all of this when it reads the file, and \"check\" "
+                 "grid_length.z. A # begins a comment. The program checks all of this when it reads the file, and \"check_settings\" "
                  "(program.what_to_do_with_this_file) does so too.\n\n"
                  "Restarting with another grid (restart.interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs) is not available with "
                  "this setting, because the lines of the file's own grid are not known.")
@@ -837,10 +945,11 @@ Setting fourierAngularFrequencies() {
         .bind([](auto& config) -> auto& { return config.fourierFrequencies; });
 }
 
-/// @return The setting `diagnostics.print_conservation_checks_to_terminal`.
-Setting printConservationChecksToTerminal() {
-    return Entry("diagnostics", "print_conservation_checks_to_terminal")
-        .details("The program runs the original's Check routine in each step, after the velocity has been corrected and the pressure updated, and "
+/// @return The setting `diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps`.
+Setting printConservationChecksToTerminalEveryThisManyTimeSteps() {
+    return Entry("diagnostics", "print_conservation_checks_to_terminal_every_this_many_time_steps").atLeast(1)
+        .summary("Print the original's conservation checks every this many time steps; false prints none.")
+        .details("The program runs the original's Check routine, after the velocity has been corrected and the pressure updated, and "
                  "before the step's results become the current flow, and prints its six groups of lines to the terminal. Like the original, it "
                  "does not write them to Conv.out. Everything except the divergence is measured on the level the step started from (its velocity "
                  "and temperature) together with the pressure after this step's update; the divergence is that of the new velocity, as in the "
@@ -849,23 +958,14 @@ Setting printConservationChecksToTerminal() {
                  "there depends on the Fortran compiler; the other lines use the original's own formats (G15.8). Where several cells tie for the "
                  "largest divergence, the first in the order of i, then j, then k is reported, and if the divergence is zero everywhere the cell "
                  "is printed as 0 0 0 (the original prints whatever its unset variables hold). If a value in the flow is NaN, the divergence "
-                 "lines and the sums show NaN.")
-        .cost("A handful of passes over the grid on the GPU that holds the temperature, and a wait for the GPU, at each check. "
-              "conservation_check_every_this_many_time_steps checks less often.")
-        .fortran("Icheck, Conv.dat (inverted: Icheck = 0 is true here); the Check subroutine of check_3D.f90 and the routines it calls "
-                 "(FDdiv, GradPx/y/z, VgrTmp, VgrdVx/y/z)")
-        .bind([](auto& config) -> auto& { return config.runConservationChecks; });
-}
-
-/// @return The setting `diagnostics.conservation_check_every_this_many_time_steps`.
-Setting conservationCheckEveryThisManyTimeSteps() {
-    return Entry("diagnostics", "conservation_check_every_this_many_time_steps").atLeast(1)
-        .summary("Used only when the checks are on.")
-        .details("With n, the checks run at the steps whose number is a multiple of n, counting from 1 at the first step of this run and not from "
+                 "lines and the sums show NaN.\n\n"
+                 "With n, the checks run at the steps whose number is a multiple of n, counting from 1 at the first step of this run and not from "
                  "the clock of a restart file: 10 checks steps 10, 20, 30 and so on. A larger n prints fewer lines and saves the wait for the "
-                 "GPU that each check makes.")
-        .fortran("None. The original checks at every step.")
-        .bind([](auto& config) -> auto& { return config.conservationCheckEvery; });
+                 "GPU that each check makes. The original checks at every step, which is 1.")
+        .cost("A handful of passes over the grid on the GPU that holds the temperature, and a wait for the GPU, at each check.")
+        .fortran("Icheck, Conv.dat (inverted: Icheck = 0 is true here); the Check subroutine of check_3D.f90 and the routines it calls "
+                 "(FDdiv, GradPx/y/z, VgrTmp, VgrdVx/y/z); the original checks at every step")
+        .bindNumberOrOff([](auto& config) -> auto& { return config.runConservationChecks; }, [](auto& config) -> auto& { return config.conservationCheckEvery; });
 }
 
 /// @return The setting `restart.resume_from_this_restart_file`.
@@ -920,12 +1020,13 @@ Setting interpolateRestartFileOntoThisRunsGridIfItsGridDiffers() {
 /// @return The setting `restart.write_checkpoint_every_this_many_time_steps`.
 Setting writeCheckpointEveryThisManyTimeSteps() {
     return Entry("restart", "write_checkpoint_every_this_many_time_steps").atLeast(1)
-        .details("A checkpoint is the file checkpoint.cfdc of the output folder; one is also written when the run ends. Each replaces the last, "
+        .summary("A checkpoint every this many time steps, and one when the run ends; false writes only the one at the end.")
+        .details("A checkpoint is the file checkpoint.cfdc of the output folder. Each replaces the last, "
                  "and is moved into place only when it is complete, so a power cut or a full disk during the write leaves the previous one as "
                  "it was. Conv.ddd, if it is on, is written at the same moments.")
         .cost("One copy of every field from the GPUs to the host, and about nine arrays of the grid written to disk, per checkpoint.")
         .fortran("Iprint, Conv.dat: the original rewrites Conv.ddd every Iprint steps")
-        .bind([](auto& config) -> auto& { return config.checkpointEvery; });
+        .bindNumberOrOffAs([](auto& config) -> auto& { return config.checkpointEvery; }, kNoCheckpointsWhileRunning);
 }
 
 /// @return The setting `restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint`.
@@ -971,8 +1072,8 @@ Setting writeTecplotFieldSnapshotsAtEndOfRun() {
 
 /// @return The setting `output.write_tecplot_field_snapshots_every_this_many_time_steps`.
 Setting writeTecplotFieldSnapshotsEveryThisManyTimeSteps() {
-    return Entry("output", "write_tecplot_field_snapshots_every_this_many_time_steps").atLeast(0)
-        .summary("The six files of write_tecplot_field_snapshots_at_end_of_run into a new folder every this many steps; 0 writes none.")
+    return Entry("output", "write_tecplot_field_snapshots_every_this_many_time_steps").atLeast(1)
+        .summary("The six files of write_tecplot_field_snapshots_at_end_of_run into a new folder every this many steps; false writes none.")
         .details("A snapshot follows each step whose number is a multiple of this setting. The folders are named snapshot_step_ and the "
                  "number in eight digits, such as snapshot_step_00000500, and are in the run's output folder. Steps are numbered as the Istp of "
                  "the progress lines is: a run from rest counts from 1, and a run that resumes continues the count from its file's clock "
@@ -983,7 +1084,26 @@ Setting writeTecplotFieldSnapshotsEveryThisManyTimeSteps() {
               "each of the six fields: about 350 MB for a 100 x 100 x 100 grid. A snapshot every 100 steps of a run of 100000 steps on that grid "
               "is about 350 GB. If the disk fills, the run stops with a message that names the file that could not be written completely.")
         .fortran("None. The original writes these files only after the time loop.")
-        .bind([](auto& config) -> auto& { return config.snapshotEvery; });
+        .bindNumberOrOffAs([](auto& config) -> auto& { return config.snapshotEvery; }, 0);
+}
+
+/// @return The setting `output.write_lyapunov_progress_every_this_many_intervals`.
+Setting writeLyapunovProgressEveryThisManyIntervals() {
+    return Entry("output", "write_lyapunov_progress_every_this_many_intervals").atLeast(1)
+        .summary("A measurement of the Lyapunov exponents writes Lyapunov.dat, a line every this many intervals, in a folder of its own; false writes no file and makes no folder.")
+        .details("A measurement prints nothing until it is done, which for a long one is days. With this setting each measurement goes into a folder of its own, output_<i>, with a "
+                 "copy of this file, as a run does, and the folder holds Lyapunov.dat, which can be read while the measurement goes, for example with "
+                 "`tail -n 3 output_*/Lyapunov.dat`.\n\n"
+                 "The warm-up comes first, and takes most of a long measurement: it writes a line after as many steps as this many intervals take, with the flow time that it has "
+                 "reached. The measurement then writes a line after every this many intervals, with the exponents and the Kaplan-Yorke dimension that the intervals so far give, and the "
+                 "seconds since it began. Found from some of the intervals, an exponent is their average, so it moves a good deal at first and settles as the intervals add up. The last "
+                 "line holds the exponents that the program prints when the measurement is done. A measurement that is stopped leaves the file as far as it got; it does not resume "
+                 "from it.\n\n"
+                 "A file that gives a number here must give the settings of lyapunov_exponents, since only a measurement has progress to write.")
+        .cost("Each line makes the program wait for the GPU to finish the steps before it, reads a few numbers from it, and writes about 100 bytes for each exponent: nothing next to the "
+              "steps between the lines, unless this is 1 and the intervals are short.")
+        .fortran("None.")
+        .bindNumberOrOffAs([](auto& config) -> auto& { return config.lyapunovProgressEvery; }, 0);
 }
 
 /// @return The setting `output.write_steady_state_ddd_at_end_of_run`.
@@ -1038,11 +1158,10 @@ Setting printMeshTablesToConvOut() {
         .bind([](auto& config) -> auto& { return config.printMeshTables; });
 }
 
-/// @brief Adds the settings of the section program: what to do with the file, how many runs it makes, and where.
+/// @brief Adds the settings of the section program: what to do with the file, with how many runs, and on which GPUs.
 void addProgramSettings(std::vector<Setting>& settings) {
     settings.push_back(whatToDoWithThisFile());
-    settings.push_back(numberOfRuns());
-    settings.push_back(gpuOfEachRunAtTheSameTime());
+    settings.push_back(useGpus());
 }
 
 /// @brief Adds grid_length.x, grid_length.y and grid_length.z.
@@ -1222,8 +1341,7 @@ void addTimeAveragingSettings(std::vector<Setting>& settings) {
 
 /// @brief Adds the settings of the section diagnostics.
 void addDiagnosticsSettings(std::vector<Setting>& settings) {
-    settings.push_back(printConservationChecksToTerminal());
-    settings.push_back(conservationCheckEveryThisManyTimeSteps());
+    settings.push_back(printConservationChecksToTerminalEveryThisManyTimeSteps());
 }
 
 /// @return The explanation, given with the x list of history_probe_extra_positions, of what the extra probes do and how many there can be.
@@ -1233,8 +1351,7 @@ std::string extraProbesDetails() {
         "For example, history_probe_extra_positions.x = [0.2, 0.5] with history_probe_extra_positions.z = [0.1, 0.9] puts probe 1 at x = 0.2, "
         "z = 0.1 and probe 2 at x = 0.5, z = 0.9, both at the middle of y, because the list for y is empty. Each probe is found and read as "
         "history_probe_position.x, .y and .z describe, and must lie inside the cavity. The files are written exactly when History.dat is: "
-        "while output.write_serie_dat_and_history_dat is on, and at the steps that "
-        "output.write_serie_dat_and_history_dat_every_this_many_time_steps chooses. At the start of a run the terminal and Conv.out say which "
+        "while output.write_serie_dat_and_history_dat_every_this_many_time_steps is a number, and at the steps that it names. At the start of a run the terminal and Conv.out say which "
         "cell every probe, History.dat's too, reads, and where its centre is.\n\n"
         "At most " + maxExtraProbes + " extra probes are allowed, because each keeps its file open for the whole run and an operating "
         "system allows a program only so many open files. Every file is opened at the start of the run, so a mistake shows then and not after "
@@ -1278,16 +1395,15 @@ void addRestartSettings(std::vector<Setting>& settings) {
 
 /// @brief Adds the settings of the section output.
 void addOutputSettings(std::vector<Setting>& settings) {
-    settings.push_back(Entry("output", "write_serie_dat_and_history_dat")
-            .cost("Two reductions and two probe reads, then a wait for the GPU, every step.")
-            .fortran("Write (25) and Write (26) in Solution_time_Q2D.f90")
-            .bind([](auto& config) -> auto& { return config.writeSerieAndHistory; }));
     settings.push_back(Entry("output", "write_serie_dat_and_history_dat_every_this_many_time_steps").atLeast(1)
+            .summary("A line of Serie.dat and History.dat every this many time steps; false writes neither file.")
             .details("The original's guard would also have skipped the time-average sums on the steps it skips, which makes the averages wrong; "
                      "this program keeps summing at every step.")
-            .fortran("Nwrite = 1 and the commented guard in Solution_time_Q2D.f90")
-            .bind([](auto& config) -> auto& { return config.serieEvery; }));
+            .cost("Two reductions and two probe reads, then a wait for the GPU, at every step that is written.")
+            .fortran("Write (25) and Write (26), Nwrite = 1 and the commented guard in Solution_time_Q2D.f90")
+            .bindNumberOrOff([](auto& config) -> auto& { return config.writeSerieAndHistory; }, [](auto& config) -> auto& { return config.serieEvery; }));
     settings.push_back(writeWallClockSecondsToCpuDat());
+    settings.push_back(writeLyapunovProgressEveryThisManyIntervals());
     settings.push_back(Entry("output", "print_initial_nusselt_and_kinetic_energy")
             .cost("Two reductions and a wait for the GPU, once.")
             .fortran("`Write (*,*) ' Initial: Nu=', Nusselt(), '   Ekin=', Ekinem()` in Solution_time_Q2D.f90")
@@ -1447,6 +1563,26 @@ std::vector<const Setting*> settingsInSection(const std::string& section) {
     for (const Setting& setting : allSettings())
         if (setting.section == section) settings.push_back(&setting);
     return settings;
+}
+
+const std::vector<std::string>& settingsAMeasurementDoesNotUse() {
+    static const std::vector<std::string> paths = {"output.write_serie_dat_and_history_dat_every_this_many_time_steps", "output.write_wall_clock_seconds_to_cpu_dat",
+        "output.print_initial_nusselt_and_kinetic_energy", "output.write_tecplot_field_snapshots_at_end_of_run", "output.write_tecplot_field_snapshots_every_this_many_time_steps",
+        "output.write_steady_state_ddd_at_end_of_run", "output.write_pres_av_dat_pressure_average", "output.print_mesh_tables_to_conv_out",
+        "diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps", "time_averaging.accumulate_time_averages_and_fourier_modes",
+        "restart.write_checkpoint_every_this_many_time_steps", "restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint"};
+    return paths;
+}
+
+const ChoiceOption* Setting::optionNamed(const std::string& typed) const {
+    const std::string wanted = plain_text::lowerCase(typed);
+    for (const ChoiceOption& option : choices)
+        if (plain_text::lowerCase(option.name) == wanted) return &option;
+    return nullptr;
+}
+
+bool readsAsFalse(const json& value) {
+    return value == json(false) || (value.is_number() && value.get<double>() == 0.0);
 }
 
 const Setting* findSettingByPath(const std::string& path) {

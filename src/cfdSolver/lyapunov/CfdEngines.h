@@ -16,7 +16,7 @@
 
 /**
  * @ingroup cfd_solver
- * @brief A CfdTimeSequence whose paths are stepped by several solvers at once, an engine on each GPU that lyapunov_exponents.gpu_of_each_engine lists.
+ * @brief A CfdTimeSequence whose paths are stepped by several solvers at once, an engine on each GPU that program.use_gpus lists.
  *
  * An engine is a complete solver with every field on its GPU, set up as the configuration says in everything but where its fields are. A measurement follows the unperturbed path
  * and a perturbed path for each exponent, and engine_shares gives each engine some of them: path p goes to engine p % engines. The first engine is this object, which is where the
@@ -34,7 +34,7 @@ public:
     using Iterator = typename TimeSequence<Real>::Iterator;
 
     /**
-     * @brief Builds an engine on each GPU of lyapunov_exponents.gpu_of_each_engine, each a complete solver, and starts the flow in each as a run does.
+     * @brief Builds an engine on each GPU of program.use_gpus, each a complete solver, and starts the flow in each as a run does.
      * @param config The run's configuration, which must list the GPUs of the engines. Where its fields are placed is not used.
      * @throws std::invalid_argument if the configuration lists no GPU for the engines.
      * @throws std::runtime_error, which says what to change, if this computer lacks a GPU that is listed; or if a restart file or an initial fields file cannot be read.

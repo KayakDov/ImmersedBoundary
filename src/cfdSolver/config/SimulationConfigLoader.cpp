@@ -17,6 +17,7 @@
 #include "ValueRange.h"
 #include "backwardCompatible/OldInitialSettings.h"
 #include "backwardCompatible/OldLyapunovAction.h"
+#include "backwardCompatible/OldRunSettings.h"
 #include "src/cfdSolver/setup/ConvDdd.h"
 #include "src/cfdSolver/setup/GridLineFile.h"
 #include "src/cfdSolver/setup/StartingFields.h"
@@ -229,14 +230,6 @@ void walk(const json& object, const std::string& path, Walk& result, Problems& p
         if (item.key().empty() || item.key()[0] != '_') walkEntry(item.key(), item.value(), path, result, problems);
 }
 
-/// @return The option a choice's value names, ignoring the case of the letters, or nullptr.
-const ChoiceOption* matchOption(const Setting& setting, const std::string& typed) {
-    const std::string wanted = lowerCase(typed);
-    for (const ChoiceOption& option : setting.choices)
-        if (lowerCase(option.name) == wanted) return &option;
-    return nullptr;
-}
-
 /// @brief Stores the value of `found`; notes the reason if its setting refuses it, as a starting value does a text that is written as a random start and is not a good one.
 void assignNotingRefusal(const Found& found, SimulationConfig& config, Problems& problems) {
     try {
@@ -413,12 +406,55 @@ std::vector<std::string> optionNamesOf(const Setting& setting) {
     return names;
 }
 
-/// @brief Stores the option that the text `typed` names, however its letters are cased; notes the problem, with the names it is close to, if it names none.
+/// @return The sentence that says which options of `setting` may be followed by a number of runs in brackets, and how; nothing if none may.
+std::string runCountHint(const Setting& setting) {
+    std::vector<std::string> counted;
+    for (const ChoiceOption& option : setting.choices)
+        if (option.takesARunCount) counted.push_back(option.name);
+    if (counted.empty()) return "";
+    return " " + plain_text::listedWithAnd(counted) + " may be followed by a number of runs in brackets, as in " + counted.front() + "(8).";
+}
+
+/// @brief Stores the option, and the number of runs in brackets after it, that `typed` gives; notes the problem if the option takes no number, or the number is no good.
+void applyOptionWithRunCount(const Setting& setting, const ChoiceOption& option, const std::string& typed, SimulationConfig& config, Problems& problems) {
+    try {
+        setting.assign(config, json(option.name + "(" + std::to_string(runCountOf(typed)) + ")"));
+    } catch (const std::invalid_argument& error) {
+        problems.add(setting.path() + " = \"" + typed + "\": " + error.what() + ".");
+    }
+}
+
+/// @brief Stores the option that the text `typed` names, with the number of runs that it may carry in brackets, however the letters are cased; notes the problem, with the names it is close to, if it names none.
 void applyChoiceNamed(const Setting& setting, const std::string& typed, SimulationConfig& config, Problems& problems) {
-    const ChoiceOption* option = matchOption(setting, typed);
+    const std::string name = nameBeforeTheBrackets(typed);
+    const ChoiceOption* option = setting.optionNamed(name);
     const std::vector<std::string> names = optionNamesOf(setting);
-    if (option) setting.assign(config, json(option->name));
-    else problems.add(setting.path() + " = \"" + typed + "\" is not valid; it must be one of " + quoted(names) + "." + didYouMean(closestNames(typed, names)));
+    if (!option) problems.add(setting.path() + " = \"" + typed + "\" is not valid; it must be one of " + quoted(names) + "." + runCountHint(setting) + didYouMean(closestNames(name, names)));
+    else if (typed.find('(') == std::string::npos) setting.assign(config, json(option->name));
+    else if (!option->takesARunCount) problems.add(setting.path() + " = \"" + typed + "\": \"" + option->name + "\" takes no number of runs." + runCountHint(setting));
+    else applyOptionWithRunCount(setting, *option, typed, config, problems);
+}
+
+/// @return What a setting that is false or a number takes, in words: "false, or a whole number that is at least 1".
+std::string falseOrNumberWords(const Setting& setting) {
+    const std::string range = setting.range.describe();
+    return std::string("false, or ") + (setting.kind == ValueKind::WholeNumberOrOff ? "a whole number" : "a number") + (range.empty() ? "" : " that is " + range);
+}
+
+/// @return Whether the number of `found` is one that its setting takes; if not, the problem is noted, in the words that a setting that takes a number alone uses.
+bool isANumberTheSettingTakes(const Found& found, Problems& problems) {
+    const Setting& setting = *found.setting;
+    if (setting.kind == ValueKind::WholeNumberOrOff) return wholeNumberOf(*found.value, setting.path(), setting, problems).has_value();
+    return !outsideRange(setting, setting.path(), found.value->get<double>(), problems);
+}
+
+/// @brief Stores the false or the number that `found` gives, 0 being false; notes the problem if it is true, or no number, or a number that the setting does not take.
+void applyFalseOrNumber(const Found& found, SimulationConfig& config, Problems& problems) {
+    const json& value = *found.value;
+    if (readsAsFalse(value)) found.setting->assign(config, json(false));
+    else if (value.is_number() && isANumberTheSettingTakes(found, problems)) found.setting->assign(config, value);
+    else if (!value.is_number())
+        problems.add(found.setting->path() + " must be " + falseOrNumberWords(*found.setting) + ", but the file gives " + shown(value) + (value.is_boolean() ? "" : " (" + typeName(value) + ")") + ".");
 }
 
 /// @brief Stores the option that `found` names; notes the problem if it is no text, or names no option.
@@ -438,6 +474,8 @@ void apply(const Found& found, SimulationConfig& config, Problems& problems) {
         case ValueKind::WholeNumber: applyWholeNumber(found, config, problems); break;
         case ValueKind::WholeNumberList: applyWholeNumberList(*found.value, *found.setting, config, problems); break;
         case ValueKind::RealNumber: applyRealNumber(found, config, problems); break;
+        case ValueKind::WholeNumberOrOff:
+        case ValueKind::RealNumberOrOff: applyFalseOrNumber(found, config, problems); break;
         case ValueKind::Switch: applySwitch(found, config, problems); break;
         case ValueKind::Text: applyText(found, config, problems); break;
         case ValueKind::StartingValue: applyStartingValue(found, config, problems); break;
@@ -496,11 +534,11 @@ void applyInTableOrder(const Walk& walked, LoadedConfig& loaded, Problems& probl
     }
 }
 
-/// @return The settings of the lyapunov_exponents section that ask for a measurement, which are all but the list of engines, that `config` gives as null, if `nullOnes`, and the ones that it gives otherwise, each as a path.
+/// @return The settings of the lyapunov_exponents section, which all ask for a measurement, that `config` gives as null, if `nullOnes`, and the ones that it gives otherwise, each as a path.
 std::vector<std::string> lyapunovSettingsGiven(const SimulationConfig& config, bool nullOnes) {
     std::vector<std::string> paths;
     for (const Setting& setting : allSettings())
-        if (setting.section == "lyapunov_exponents" && setting.path() != kEngineGpusSetting && setting.valueOf(config).is_null() == nullOnes) paths.push_back(setting.path());
+        if (setting.section == "lyapunov_exponents" && setting.valueOf(config).is_null() == nullOnes) paths.push_back(setting.path());
     return paths;
 }
 
@@ -514,34 +552,26 @@ std::vector<std::string> partlyGivenLyapunovProblems(const SimulationConfig& con
             plain_text::commaSeparated(lyapunovSettingsGiven(config, true)) + ". A measurement of the Lyapunov exponents needs every one of them, and a file that gives none of them measures nothing."};
 }
 
-/// @return What is wrong with the GPUs of `config`, which gives the settings that ask to measure the exponents: fields on more than one, where the file does not list the GPU of each engine, which puts every field of an engine on its GPU; or nothing.
+/// @return What is wrong with the GPUs of `config`, which gives the settings that ask to measure the exponents: fields on more than one, where the file does not list the GPUs to use, which puts every field of a solver on its GPU; or nothing.
 std::vector<std::string> severalGpuProblems(const SimulationConfig& config) {
     if (!config.measuresLyapunovExponents() || config.lyapunov.gpuOfEachEngine || config.gpuOfEachRunAtTheSameTime || config.fieldDevices().size() < 2) return {};
     return {kAskingToMeasure + "needs every field on one GPU, but the gpu settings put them on GPUs " + plain_text::commaSeparated(plain_text::numbersAsText(config.fieldDevices())) +
-            ". Give each gpu_index_that_holds_and_solves_this_field the same value. Or give " + kEngineGpusSetting + ", which puts a complete solver on each GPU that it lists. Or give " +
-            kRunGpusSetting + ", which makes each run on one GPU."};
+            ". Give each " + kFieldGpuSettingName + " the same value. Or give " + kUseGpusSetting + ", which puts a complete solver on each GPU that it lists."};
 }
 
-/// @return What is wrong with a file that gives the GPUs of the engines and the GPUs of the runs that go at the same time, which are two ways to use several GPUs that do not combine; or nothing.
-std::vector<std::string> runsAndEnginesProblems(const SimulationConfig& config) {
-    if (!config.gpuOfEachRunAtTheSameTime || !config.lyapunov.gpuOfEachEngine) return {};
-    return {std::string("The file gives both ") + kRunGpusSetting + " and " + kEngineGpusSetting + ", which are two ways to use several GPUs for a measurement of the Lyapunov exponents: "
-            "the first gives each GPU a run of its own, and the second shares each run between GPUs. Give one of them, and null for the other."};
-}
-
-/// @return What is wrong with a file that gives the list of engines and does not give the settings that ask for a measurement, which the list is of no use without; or nothing.
-std::vector<std::string> enginesWithoutAMeasurementProblems(const SimulationConfig& config) {
-    if (!config.lyapunov.gpuOfEachEngine || config.lyapunov.isAsked()) return {};
-    return {std::string("The file gives ") + kEngineGpusSetting + ", which only a measurement of the Lyapunov exponents uses, but null for " + plain_text::commaSeparated(lyapunovSettingsGiven(config, true)) +
-            ", which ask for one. Give them, or set " + kEngineGpusSetting + " to null."};
+/// @return What is wrong with a file that lists the GPUs to use and asks for one run that is not a measurement of the Lyapunov exponents, which the list does nothing for; or nothing.
+std::vector<std::string> useGpusForOneRunProblems(const SimulationConfig& config) {
+    if (!config.gpuOfEachRunAtTheSameTime || config.totalRuns() != 1 || config.lyapunov.isAsked()) return {};
+    return {std::string("The file gives ") + kUseGpusSetting + ", which makes several runs at the same time, one on each GPU, or shares one measurement of the Lyapunov exponents between GPUs, "
+            "but it asks for one run that does not measure the exponents. Ask for several runs, as in run(8), or give the settings of lyapunov_exponents, or set " + kUseGpusSetting + " to null."};
 }
 
 /// @return The problem of a list of `engines` engines for a measurement of `exponents` exponents, which follows one path more than that.
 std::string tooManyEnginesMessage(size_t engines, size_t exponents) {
     const std::string paths = std::to_string(exponents + 1);
-    return std::string(kEngineGpusSetting) + " lists " + std::to_string(engines) + " engines, but a measurement of " + std::to_string(exponents) + " exponents has " + paths +
+    return std::string(kUseGpusSetting) + " lists " + std::to_string(engines) + " GPUs for the engines of the measurement, but a measurement of " + std::to_string(exponents) + " exponents has " + paths +
            " paths (the flow, and a perturbed copy of it for each exponent), and an engine that takes no path does nothing and holds a solver's memory. List at most " + paths +
-           " engines, or ask for more exponents.";
+           " GPUs, or ask for more exponents.";
 }
 
 /// @return What is wrong with a list of engines that is longer than the paths of the measurement it is given: an engine without a path does nothing and holds a solver; or nothing.
@@ -551,10 +581,20 @@ std::vector<std::string> moreEnginesThanPathsProblems(const SimulationConfig& co
     return {tooManyEnginesMessage(config.lyapunov.engines(), (size_t)*config.lyapunov.numExponents)};
 }
 
-/// @return What is wrong with the Lyapunov settings of `config`: some given and not all, fields on more than one GPU where all are given, and a list of engines that does not fit the measurement. Nothing is wrong with a file that gives none.
+/// The setting that has a measurement of the Lyapunov exponents write its progress.
+constexpr const char* kLyapunovProgressSetting = "output.write_lyapunov_progress_every_this_many_intervals";
+
+/// @return What is wrong with a file that has the progress of a measurement written and gives no settings of lyapunov_exponents, so that it makes no measurement; or nothing.
+std::vector<std::string> progressWithoutAMeasurementProblems(const SimulationConfig& config) {
+    if (config.lyapunovProgressEvery <= 0 || config.measuresLyapunovExponents()) return {};
+    return {std::string(kLyapunovProgressSetting) + " is " + std::to_string(config.lyapunovProgressEvery) + ", but the file does not give the settings of lyapunov_exponents, so it makes no "
+            "measurement and has no progress to write. Set it to false, or give the settings of lyapunov_exponents."};
+}
+
+/// @return What is wrong with the Lyapunov settings and the GPUs to use of `config`: some Lyapunov settings given and not all, fields on more than one GPU where all are given, GPUs to use for one run that is no measurement, a list of engines that does not fit the measurement, and the progress of a measurement that the file does not make. Nothing is wrong with a file that gives none.
 std::vector<std::string> lyapunovProblems(const SimulationConfig& config) {
-    return plain_text::concatenated({partlyGivenLyapunovProblems(config), severalGpuProblems(config), runsAndEnginesProblems(config),
-                                     enginesWithoutAMeasurementProblems(config), moreEnginesThanPathsProblems(config)});
+    return plain_text::concatenated({partlyGivenLyapunovProblems(config), severalGpuProblems(config), useGpusForOneRunProblems(config), moreEnginesThanPathsProblems(config),
+                                     progressWithoutAMeasurementProblems(config)});
 }
 
 /// @return What is wrong with a file that says "measure_lyapunov_exponents", which earlier versions took for a measurement, and gives no setting of lyapunov_exponents; or nothing.
@@ -586,7 +626,7 @@ std::vector<std::string> divisionByAZeroHartmannProblems(const SimulationConfig&
 std::vector<std::string> tooManyRunsProblems(const SimulationConfig& config) {
     if (config.totalRuns() <= (size_t)std::numeric_limits<int>::max()) return {};
     return {"The ranges " + config.sweep.describeAxes() + " make more runs than the program can count: at most " + std::to_string(std::numeric_limits<int>::max()) +
-            " runs can be made, and program.number_of_runs = " + std::to_string(config.numberOfRuns) + " adds that many runs at each point. Give the ranges fewer values, or program.number_of_runs a smaller number."};
+            " runs can be made, and " + std::to_string(config.numberOfRuns) + " runs at each point (program.what_to_do_with_this_file) make that many in all. Give the ranges fewer values, or fewer runs."};
 }
 
 /// @return Whether `position` lies in a cavity of length `length`, which spans 0 to `length`.
@@ -677,7 +717,7 @@ std::vector<std::string> extraProbesWithoutHistoryProblems(const SimulationConfi
     const size_t extraProbes = config.extraHistoryProbeCount();
     if (extraProbes == 0 || config.writeSerieAndHistory) return {};
     return {"The lists of extra history probe positions give " + std::to_string(extraProbes) + (extraProbes == 1 ? " extra probe" : " extra probes") +
-            ", but output.write_serie_dat_and_history_dat is off, and the History files of the extra probes are written only while it is on."};
+            ", but output.write_serie_dat_and_history_dat_every_this_many_time_steps is false, and the History files of the extra probes are written only while it is a number."};
 }
 
 /// @return What is wrong with the file of grid line positions, which is found when the file is read; or nothing.
@@ -737,17 +777,84 @@ std::vector<std::string> crossCheck(const SimulationConfig& config) {
 
 namespace {
 
+/// @brief What the translators of earlier versions found in a file.
+struct EarlierForm {
+    bool saidTheEarlierAction = false;     ///< The file gave the earlier value of program.what_to_do_with_this_file that asked for a measurement of the Lyapunov exponents, which is now "run".
+    bool gaveEarlierRunSettings = false;   ///< The file gave a setting of earlier versions for the number of runs, the GPUs to use, or what is on or off and has a number.
+
+    /// @return Whether the file was written for an earlier version, which ignored what a measurement does not use.
+    bool any() const { return saidTheEarlierAction || gaveEarlierRunSettings; }
+};
+
 /// @brief Rewrites the settings of earlier versions in `root` as the settings that took their place, and notes what cannot be carried over in `problems`.
-/// @return Whether the file gave the earlier value of program.what_to_do_with_this_file that asked for a measurement of the Lyapunov exponents, which is now "run".
-bool translateEarlierSettings(json& root, Problems& problems) {
+/// @return What the file gave of the earlier forms.
+EarlierForm translateEarlierSettings(json& root, Problems& problems) {
+    EarlierForm earlier;
     for (const std::string& problem : backward_compatible::OldInitialSettings(root).translate()) problems.add(problem);
-    return backward_compatible::OldLyapunovAction(root).translate();
+    earlier.saidTheEarlierAction = backward_compatible::OldLyapunovAction(root).translate();
+    backward_compatible::OldRunSettings runSettings(root);
+    for (const std::string& problem : runSettings.translate()) problems.add(problem);
+    earlier.gaveEarlierRunSettings = runSettings.foundEarlierSettings();
+    return earlier;
 }
 
-/// @brief Notes in `problems` what is wrong with settings that were all read: what the settings together say, and a file that asks, in the way of earlier versions, to measure without giving the settings.
-void addProblemsOfTheSettingsTogether(const SimulationConfig& config, bool saidTheEarlierAction, Problems& problems) {
-    for (const std::string& problem : crossCheck(config)) problems.add(problem);
-    for (const std::string& problem : earlierActionWithoutSettingsProblems(config, saidTheEarlierAction)) problems.add(problem);
+/// @brief Gives the GPUs that program.use_gpus lists to the engines of the measurement, where the file asks for one measurement of the Lyapunov exponents; they stay with the runs otherwise.
+void putUseGpusWhereTheFileUsesThem(SimulationConfig& config) {
+    if (!config.gpuOfEachRunAtTheSameTime || config.totalRuns() != 1 || !config.lyapunov.isAsked()) return;
+    config.lyapunov.gpuOfEachEngine = config.gpuOfEachRunAtTheSameTime;
+    config.gpuOfEachRunAtTheSameTime.reset();
+}
+
+/// @return What is wrong with a file that lists the GPUs to use and also gives where fields go, which the list makes of no use: the fields of every solver are on its GPU; or nothing.
+std::vector<std::string> fieldPlacementWithUseGpusProblems(const LoadedConfig& loaded) {
+    if (!loaded.config.gpuOfEachRunAtTheSameTime && !loaded.config.lyapunov.gpuOfEachEngine) return {};
+    std::vector<std::string> placements;
+    for (const Setting& setting : allSettings())
+        if (setting.name == kFieldGpuSettingName && loaded.settingsGivenByFile.count(setting.path())) placements.push_back(setting.path());
+    if (placements.empty()) return {};
+    return {std::string("The file gives ") + kUseGpusSetting + ", which puts a complete solver with every field on each GPU that it lists, and also gives " + plain_text::commaSeparated(placements) +
+            ", which place fields on GPUs and would do nothing. Leave them out."};
+}
+
+/// @return Whether a setting that is a switch, or false or a number, is on in `config`: the switch is true, or it is a number.
+bool isOn(const Setting& setting, const SimulationConfig& config) {
+    const json value = setting.valueOf(config);
+    return value.is_boolean() ? value.get<bool>() : value.is_number();
+}
+
+/// @brief Switches off the settings that write or print in a file that measures the Lyapunov exponents, which leaves them out or gives them as false; one that it gives as on is noted.
+/// @return The paths of the settings that the file gave as on, which it may not; none for a file that does not measure.
+std::vector<std::string> switchOffWhatAMeasurementDoesNotDo(LoadedConfig& loaded) {
+    std::vector<std::string> givenOn;
+    if (!loaded.config.measuresLyapunovExponents()) return givenOn;
+    for (const std::string& path : settingsAMeasurementDoesNotUse()) {
+        const Setting& setting = *findSettingByPath(path);
+        if (loaded.settingsGivenByFile.count(path) && isOn(setting, loaded.config)) givenOn.push_back(path);
+        setting.assign(loaded.config, json(false));
+    }
+    return givenOn;
+}
+
+/// @return What is wrong with a file that measures the Lyapunov exponents and switches on settings that write or print, `givenOn`, which a measurement never does; or nothing.
+std::vector<std::string> outputsOfAMeasurementProblems(const std::vector<std::string>& givenOn) {
+    if (givenOn.empty()) return {};
+    return {kAskingToMeasure + "writes only its progress file and prints nothing while it goes, but the file switches on " + plain_text::commaSeparated(givenOn) + ". Leave them out, or give them as false."};
+}
+
+/// @brief Switches off what a measurement does not do, and notes in `problems` the settings that the file switched on, unless it is one of earlier versions, which ignored them.
+void addProblemsOfWhatAMeasurementDoesNot(LoadedConfig& loaded, const EarlierForm& earlier, Problems& problems) {
+    const std::vector<std::string> givenOn = switchOffWhatAMeasurementDoesNotDo(loaded);
+    if (earlier.any()) return;
+    for (const std::string& problem : outputsOfAMeasurementProblems(givenOn)) problems.add(problem);
+}
+
+/// @brief Notes in `problems` what is wrong with settings that were all read: where the GPUs to use go, what a measurement does not do, what the settings together say, and a file that asks, in the way of earlier versions, to measure without giving the settings.
+void addProblemsOfTheSettingsTogether(LoadedConfig& loaded, const EarlierForm& earlier, Problems& problems) {
+    putUseGpusWhereTheFileUsesThem(loaded.config);
+    addProblemsOfWhatAMeasurementDoesNot(loaded, earlier, problems);
+    for (const std::string& problem : fieldPlacementWithUseGpusProblems(loaded)) problems.add(problem);
+    for (const std::string& problem : crossCheck(loaded.config)) problems.add(problem);
+    for (const std::string& problem : earlierActionWithoutSettingsProblems(loaded.config, earlier.saidTheEarlierAction)) problems.add(problem);
 }
 
 /// @return The configuration that the entries of `root`, which is the parse of `text`, give; the problems with them, and with the settings that are missing, are noted in `problems`.
@@ -767,9 +874,9 @@ LoadedConfig loadedFromEntries(const std::string& text, const json& root, Proble
 LoadedConfig loadedNotingProblems(const std::string& text, const std::string& source, Problems& problems) {
     json root = parseText(text, source, problems);
     if (!root.is_object()) throw std::runtime_error(source + " must hold one JSON object whose entries are the sections of the configuration.");
-    const bool saidTheEarlierAction = translateEarlierSettings(root, problems);
+    const EarlierForm earlier = translateEarlierSettings(root, problems);
     LoadedConfig loaded = loadedFromEntries(text, root, problems);
-    if (!problems.any()) addProblemsOfTheSettingsTogether(loaded.config, saidTheEarlierAction, problems);
+    if (!problems.any()) addProblemsOfTheSettingsTogether(loaded, earlier, problems);
     return loaded;
 }
 

@@ -38,7 +38,7 @@ TEST(OldLyapunovActionTest, TheEarlierValueBecomesRunAndIsReported) {
 
 /// Every value of today is left as it is, and is not reported.
 TEST(OldLyapunovActionTest, TheValuesOfTodayAreLeftAsTheyAre) {
-    for (const char* what : {"run", "check", "measure_speed", "find_largest_grid"}) expectLeftAsItIs(fileSaying(what));
+    for (const char* what : {"run", "check_settings", "find_largest_grid"}) expectLeftAsItIs(fileSaying(what));
 }
 
 /// A value that is no value at all is the loader's business, and the translation leaves it for the loader to refuse.

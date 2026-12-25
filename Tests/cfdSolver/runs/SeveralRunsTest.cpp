@@ -1,6 +1,6 @@
 /**
  * @file SeveralRunsTest.cpp
- * @brief GoogleTest verification, without a GPU, of the runs that a file asks for with program.number_of_runs: how the setting is read, the seed that each run draws its random
+ * @brief GoogleTest verification, without a GPU, of the runs that a file asks for with a number in brackets after program.what_to_do_with_this_file, as in run(8): how the setting is read, the seed that each run draws its random
  * starting values with, what Conv.out and the terminal say of each run, the loop that makes the runs, and the list of the runs' folders.
  *
  * The grid of the tests is 2 x 3 x 4 intervals (StartingValueFiles.h). Whole runs, and the reports that ask the computer about its GPUs, are tested with the solver, in
@@ -43,7 +43,7 @@ using test_text::contains;
 constexpr int kLargestSeed = std::numeric_limits<int>::max(); ///< 2147483647, the largest whole number that a seed can be.
 
 /// @return The text of the program section that asks for `runs` runs.
-std::string programAsking(int runs) { return sectionText("program", "{ \"number_of_runs\": " + std::to_string(runs) + " }"); }
+std::string programAsking(int runs) { return sectionText("program", "{ \"what_to_do_with_this_file\": \"run(" + std::to_string(runs) + ")\" }"); }
 
 /// @return The text of the initial section that starts the pressure at random, and gives `seed`, which is the text of a number or "null".
 std::string initialDrawingWith(const std::string& seed) { return sectionText("initial", "{ \"pressure\": \"uniform(0, 1)\", \"random_seed\": " + seed + " }"); }
@@ -66,16 +66,18 @@ std::vector<double> pressureOf(const SimulationConfig& config) { return starting
 // The setting
 // ------------------------------------------------------------------------------------------------------------------
 
-TEST(SeveralRunsTest, TheSettingIsAWholeNumberAtLeastOneThatIsNeverNullAndDefaultsToOne) {
-    const config_schema::Setting* setting = config_schema::findSetting("program", "number_of_runs");
+TEST(SeveralRunsTest, TheNumberOfRunsIsInBracketsAfterTheActionsThatMakeOrRehearseRunsAndIsOneWhereTheFileGivesNone) {
+    const config_schema::Setting* setting = config_schema::findSetting("program", "what_to_do_with_this_file");
     ASSERT_NE(setting, nullptr);
-    EXPECT_EQ(setting->kind, config_schema::ValueKind::WholeNumber);
-    EXPECT_FALSE(setting->isRequired);
-    EXPECT_FALSE(setting->mayBeNull);
-    EXPECT_EQ(setting->range.lowest, std::optional<double>(1.0));
-    EXPECT_EQ(setting->valueOf(SimulationConfig{}), json(1));
+    for (const char* name : {"run", "check_settings"}) EXPECT_TRUE(setting->optionNamed(name)->takesARunCount) << name;
+    EXPECT_FALSE(setting->optionNamed("find_largest_grid")->takesARunCount);
+    EXPECT_EQ(setting->valueOf(SimulationConfig{}), json("run"));
     EXPECT_EQ(SimulationConfig{}.numberOfRuns, 1);
     EXPECT_EQ(SimulationConfig{}.runNumber, 1);
+}
+
+TEST(SeveralRunsTest, TheEarlierSettingForTheNumberOfRunsIsNoSettingAnyMore) {
+    EXPECT_EQ(config_schema::findSetting("program", "number_of_runs"), nullptr);
 }
 
 TEST(SeveralRunsTest, AFileThatDoesNotSayHowManyRunsMakesOneAndAFileCanAskForSeveral) {
@@ -84,24 +86,44 @@ TEST(SeveralRunsTest, AFileThatDoesNotSayHowManyRunsMakesOneAndAFileCanAskForSev
     EXPECT_EQ(loaded({programAsking(5)}, "double").runNumber, 1) << "the runs are numbered by the program, not by the file";
 }
 
-TEST(SeveralRunsTest, TheNumberOfRunsReadsBackAsTheNumberTheFileGave) {
+TEST(SeveralRunsTest, TheNumberOfRunsReadsBackInBracketsAfterTheActionAndOneRunReadsBackAsTheActionAlone) {
     const config_schema::LoadedConfig loadedConfig = config_schema::loadConfig(configWith({programAsking(7)}, "double"), "the test");
-    EXPECT_EQ(config_schema::findSetting("program", "number_of_runs")->valueOf(loadedConfig.config), json(7));
-    EXPECT_TRUE(contains(config_schema::renderResolvedSettings(loadedConfig), "  number_of_runs = 7\n"));
+    const config_schema::Setting* setting = config_schema::findSetting("program", "what_to_do_with_this_file");
+    EXPECT_EQ(setting->valueOf(loadedConfig.config), json("run(7)"));
+    EXPECT_TRUE(contains(config_schema::renderResolvedSettings(loadedConfig), "what_to_do_with_this_file = \"run(7)\"")) << config_schema::renderResolvedSettings(loadedConfig);
+    EXPECT_EQ(setting->valueOf(loaded({programAsking(1)}, "double")), json("run"));
 }
 
+/// @return What loading a file whose program.what_to_do_with_this_file is the text `action` says is wrong with it; empty if it loads.
+std::string problemsOfAction(const std::string& action) { return problemsOf({sectionText("program", "{ \"what_to_do_with_this_file\": \"" + action + "\" }")}, "double"); }
+
 TEST(SeveralRunsTest, FewerThanOneRunAndANumberThatIsNotWholeAreRefused) {
-    EXPECT_TRUE(contains(problemsOf({programAsking(0)}, "double"), "program.number_of_runs must be at least 1, but the file gives 0."));
-    EXPECT_TRUE(contains(problemsOf({programAsking(-3)}, "double"), "program.number_of_runs must be at least 1, but the file gives -3."));
-    EXPECT_TRUE(contains(problemsOf({sectionText("program", R"({ "number_of_runs": 2.5 })")}, "double"), "program.number_of_runs must be a whole number, but the file gives 2.5"));
-    EXPECT_TRUE(contains(problemsOf({sectionText("program", R"({ "number_of_runs": "3" })")}, "double"), "program.number_of_runs must be a whole number"));
-    EXPECT_TRUE(contains(problemsOf({sectionText("program", R"({ "number_of_runs": null })")}, "double"), "program.number_of_runs"));
-    EXPECT_EQ(problemsOf({programAsking(1)}, "double"), "");
+    const std::string tail = "\", must be a whole number of at least 1";
+    EXPECT_TRUE(contains(problemsOfAction("run(0)"), "the number of runs in the brackets, \"0" + tail)) << problemsOfAction("run(0)");
+    EXPECT_TRUE(contains(problemsOfAction("run(-3)"), "the number of runs in the brackets, \"-3" + tail));
+    EXPECT_TRUE(contains(problemsOfAction("run(2.5)"), "the number of runs in the brackets, \"2.5" + tail));
+    EXPECT_TRUE(contains(problemsOfAction("run(many)"), "the number of runs in the brackets, \"many" + tail));
+    EXPECT_TRUE(contains(problemsOfAction("run(8"), "program.what_to_do_with_this_file")) << problemsOfAction("run(8");
+    EXPECT_EQ(problemsOfAction("run(1)"), "");
+}
+
+TEST(SeveralRunsTest, AnActionThatTakesNoNumberOfRunsIsRefusedWithOneAndSaysWhichActionsTakeOne) {
+    const std::string problems = problemsOfAction("find_largest_grid(3)");
+    EXPECT_TRUE(contains(problems, "\"find_largest_grid\" takes no number of runs.")) << problems;
+    EXPECT_TRUE(contains(problems, "run and check_settings may be followed by a number of runs in brackets, as in run(8).")) << problems;
+}
+
+TEST(SeveralRunsTest, TheActionAndTheNumberOfRunsMayBeWrittenInAnyCaseAndWithSpaces) {
+    EXPECT_EQ(loaded({programAsking(4)}, "double").numberOfRuns, 4);
+    for (const char* action : {"RUN(4)", "Run( 4 )", "run (4)", "run(4.0)"}) {
+        SCOPED_TRACE(action);
+        EXPECT_EQ(problemsOfAction(action), "");
+    }
 }
 
 /// The example of the documentation loads, and asks for what the text around it says.
 TEST(SeveralRunsTest, TheExampleOfTheDocumentationLoadsAndAsksForTenRunsFromTheSeedsOneHundredToOneHundredAndNine) {
-    const config_schema::Setting* setting = config_schema::findSetting("program", "number_of_runs");
+    const config_schema::Setting* setting = config_schema::findSetting("program", "what_to_do_with_this_file");
     ASSERT_NE(setting, nullptr);
     const size_t begin = setting->details.find("    \"program\": {");
     ASSERT_NE(begin, std::string::npos) << "the example is missing from the documentation";
@@ -169,7 +191,7 @@ TEST(SeveralRunsTest, TheSeedOfTheLastRunMustBeASeed) {
     const std::string message = problemsOfRuns(2, initialDrawingWith(std::to_string(kLargestSeed)));
     EXPECT_TRUE(contains(message, "has 1 problem")) << message;
     EXPECT_TRUE(contains(message, "The seed of run 2 is initial.random_seed (2147483647) plus 1, which is 2147483648, and a seed must not exceed 2147483647.")) << message;
-    EXPECT_TRUE(contains(message, "Give initial.random_seed a smaller number, or program.number_of_runs fewer runs.")) << message;
+    EXPECT_TRUE(contains(message, "Give initial.random_seed a smaller number, or ask program.what_to_do_with_this_file for fewer runs.")) << message;
     EXPECT_NE(problemsOfRuns(10, initialDrawingWith(std::to_string(kLargestSeed - 8))), "") << "the tenth run would be seed 2147483648";
     EXPECT_EQ(problemsOfRuns(10, initialDrawingWith(std::to_string(kLargestSeed - 9))), "") << "the tenth run is exactly the largest seed";
     EXPECT_EQ(problemsOfRuns(1, initialDrawingWith(std::to_string(kLargestSeed))), "") << "a single run draws with the seed itself";
@@ -194,7 +216,7 @@ TEST(SeveralRunsTest, ARunWhoseSeedIsTooLargeIsRefusedWhereItIsDrawnToo) {
 TEST(SeveralRunsTest, TheNotesOfOneOfSeveralRunsSayWhichRunItIsAndWhichSeedItDrewWith) {
     const std::vector<std::string> notes = starting_fields::notesOnTheStart(several_runs::configOfRun(drawingInRuns(10, 100), 3));
     ASSERT_EQ(notes.size(), 3u);
-    EXPECT_EQ(notes[0], " This is run 3 of 10 (program.number_of_runs).");
+    EXPECT_EQ(notes[0], " This is run 3 of 10 (program.what_to_do_with_this_file).");
     EXPECT_EQ(notes[1], " Starting values are drawn at random, with the seed 102 (initial.random_seed = 100 plus 2): pressure from uniform(0, 1).");
     EXPECT_EQ(notes[2], " The other fields start from the numbers of the initial section: temperature_deviation = 1e-06, x_velocity = 1e-05, y_velocity = 1e-06, z_velocity = 1e-06.");
 }
@@ -202,14 +224,14 @@ TEST(SeveralRunsTest, TheNotesOfOneOfSeveralRunsSayWhichRunItIsAndWhichSeedItDre
 TEST(SeveralRunsTest, TheNotesOfTheFirstOfSeveralRunsGiveTheSeedOfTheFileAsThatSeedPlusZero) {
     const std::vector<std::string> notes = starting_fields::notesOnTheStart(several_runs::configOfRun(drawingInRuns(2, 7), 1));
     ASSERT_EQ(notes.size(), 3u);
-    EXPECT_EQ(notes[0], " This is run 1 of 2 (program.number_of_runs).");
+    EXPECT_EQ(notes[0], " This is run 1 of 2 (program.what_to_do_with_this_file).");
     EXPECT_TRUE(contains(notes[1], "with the seed 7 (initial.random_seed = 7 plus 0)")) << notes[1];
 }
 
 TEST(SeveralRunsTest, TheNotesOfARunThatStartsFromNumbersOnlySayJustWhichRunItIs) {
     const std::vector<std::string> notes = starting_fields::notesOnTheStart(several_runs::configOfRun(loaded({programAsking(3)}, "double"), 2));
     ASSERT_EQ(notes.size(), 1u);
-    EXPECT_EQ(notes[0], " This is run 2 of 3 (program.number_of_runs).");
+    EXPECT_EQ(notes[0], " This is run 2 of 3 (program.what_to_do_with_this_file).");
 }
 
 TEST(SeveralRunsTest, AFileThatMakesOneRunHasTheNotesItAlwaysHadAndNoLineOnRuns) {
@@ -252,19 +274,19 @@ TEST(SeveralRunsTest, AFileThatMakesOneRunPrintsNoLineOnRuns) {
 
 TEST(SeveralRunsTest, TheNoteOnTheRunsGivesTheSeedsOfTheFirstAndTheLastRun) {
     EXPECT_EQ(several_runs::noteOnTheRuns(drawingInRuns(10, 100)),
-              "The file asks for 10 runs, one after the other (program.number_of_runs): run n draws its random starting values with the seed initial.random_seed + n - 1, "
+              "The file asks for 10 runs, one after the other (program.what_to_do_with_this_file): run n draws its random starting values with the seed initial.random_seed + n - 1, "
               "which is 100 for the first run and 109 for the last.");
 }
 
 TEST(SeveralRunsTest, TheNoteOnTheRunsSaysThatTheRunsAreTheSameWhenNothingIsRandom) {
     EXPECT_EQ(several_runs::noteOnTheRuns(loaded({programAsking(4)}, "double")),
-              "The file asks for 4 runs, one after the other (program.number_of_runs), but no starting value is random, so every run starts from the same state.");
+              "The file asks for 4 runs, one after the other (program.what_to_do_with_this_file), but no starting value is random, so every run starts from the same state.");
 }
 
 TEST(SeveralRunsTest, EverySettingTheLinesOnTheRunsNameExists) {
-    for (const std::string& path : {std::string("program.number_of_runs"), std::string("initial.random_seed")})
+    for (const std::string& path : {std::string("program.what_to_do_with_this_file"), std::string("initial.random_seed")})
         EXPECT_NE(config_schema::findSetting(path.substr(0, path.find('.')), path.substr(path.find('.') + 1)), nullptr) << path;
-    EXPECT_TRUE(contains(several_runs::noteOnTheRuns(drawingInRuns(2, 1)), "program.number_of_runs"));
+    EXPECT_TRUE(contains(several_runs::noteOnTheRuns(drawingInRuns(2, 1)), "program.what_to_do_with_this_file"));
     EXPECT_TRUE(contains(several_runs::noteOnTheRuns(drawingInRuns(2, 1)), "initial.random_seed"));
 }
 
@@ -330,5 +352,5 @@ TEST(SeveralRunsTest, TheFailureOfASingleRunIsPassedOnAsItWasThrown) {
 TEST(SeveralRunsTest, FewerThanOneRunIsRefusedByTheLoopToo) {
     SimulationConfig config;
     config.numberOfRuns = 0;
-    EXPECT_EQ(invalidArgumentOf([&] { several_runs::forEachRun(config, [](const SimulationConfig&) {}); }), "program.number_of_runs is 0, and must be at least 1");
+    EXPECT_EQ(invalidArgumentOf([&] { several_runs::forEachRun(config, [](const SimulationConfig&) {}); }), "the number of runs in program.what_to_do_with_this_file is 0, and must be at least 1");
 }

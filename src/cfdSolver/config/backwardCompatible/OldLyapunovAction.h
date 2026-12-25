@@ -4,7 +4,7 @@
  * @brief Lets a configuration file that says "measure_lyapunov_exponents" load as it always did.
  *
  * Earlier versions measured the Lyapunov exponents when program.what_to_do_with_this_file was "measure_lyapunov_exponents". Now a file measures them when it gives the settings of
- * lyapunov_exponents, and "run" is what makes the measurement, so that "check" and "measure_speed" can say what it takes. This class rewrites the earlier value as "run" in place,
+ * lyapunov_exponents, and "run" is what makes the measurement, so that "check_settings" can say what it takes. This class rewrites the earlier value as "run" in place,
  * before the loader looks at it, so that only the values of today are known to the rest of the program. The earlier value asked for a measurement, so the loader refuses a file that
  * says it and does not give the settings, as the earlier versions did, in place of letting it run the flow.
  */

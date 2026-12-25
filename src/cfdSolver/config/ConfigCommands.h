@@ -25,7 +25,7 @@ std::string usageText();
 int runConfigCommand(int argc, char** argv);
 
 /**
- * @brief The report that a file gets when it says to check it (program.what_to_do_with_this_file).
+ * @brief The report that a file gets when it says "check_settings" (program.what_to_do_with_this_file), before the steps are timed.
  * @param loaded The configuration that the file gave.
  * @param path The file's path.
  * @return Every setting with its effective value and where the value came from, then what the run will need beside what this computer has, and, when the file asks for several runs,

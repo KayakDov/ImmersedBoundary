@@ -92,6 +92,104 @@ TEST(ODELyapunov, EveryIntervalAdvancesAllItsPathsThroughOneCallOfAdvanceTogethe
     for (size_t index = 0; index < found.size(); ++index) EXPECT_DOUBLE_EQ(found[index], expected[index]);
 }
 
+/// @brief What an observer was told: the warm-up steps taken after each stretch, and the intervals done with the exponents they gave.
+struct WhatWasTold {
+    std::vector<size_t> warmUps;                    ///< The steps of the warm-up taken, each time that the warm-up was told.
+    std::vector<size_t> intervalsDone;              ///< The intervals done, each time that the exponents were told.
+    std::vector<std::vector<double>> exponents;     ///< The exponents told each time, in the order of the tellings.
+};
+
+/// @return An observer that tells every `every` intervals and keeps in `told` what it is told.
+LyapunovObserver<double> observerKeepingIn(WhatWasTold& told, size_t every) {
+    return {every, [&told](size_t taken) { told.warmUps.push_back(taken); },
+            [&told](size_t done, const std::vector<double>& exponents) { told.intervalsDone.push_back(done); told.exponents.push_back(exponents); }};
+}
+
+/// @return The two exponents of Lorenz's system that `lyapunov` gives over `intervals` intervals of `steps` steps after `warmup` steps, from (1, 1, 1), told to `observer` if there is one.
+std::vector<double> twoExponentsAfterAWarmUp(LyapunovExponent<double>& lyapunov, Handle& handle, size_t intervals, size_t steps, size_t warmup, const LyapunovObserver<double>* observer) {
+    const auto start = Vec<double>::create(std::vector<double>{1.0, 1.0, 1.0}, handle);
+    if (!observer) return lyapunov.compute(start, intervals, steps, 1e-8, 0.005, warmup, euclideanNorm<double>());
+    return lyapunov.compute(start, intervals, steps, 1e-8, 0.005, warmup, euclideanNorm<double>(), *observer);
+}
+
+/// @brief What the tests of the observer share: Lorenz's system and the LyapunovExponent of its two exponents on two handles.
+struct ObservedLorenz {
+    ObservedLorenz()
+        : handles(2), equation(0.005, handles[0]), buffer(Mat<double>::create(3, LyapunovExponent<double>::bufferColumns(equation, 2), handles[0])),
+          singletons(Vec<double>::create(LyapunovExponent<double>::numSingletons(2), handles[0])), lyapunov(equation, buffer, singletons, handles) {}
+
+    Handles handles;                  ///< Two handles, one for each exponent.
+    Lorenz<double> equation;          ///< The system.
+    Mat<double> buffer;               ///< The workspace of the exponents.
+    Vec<double> singletons;           ///< The scalars of the exponents.
+    LyapunovExponent<double> lyapunov; ///< What the tests ask.
+};
+
+/**
+ * @brief Verifies that an observer is told the warm-up in stretches of as many steps as `every` intervals take, with the last stretch the remainder, and told the intervals after every
+ *        `every` of them, and that the exponents of the last telling are those that compute() returns when the last interval is one that is told.
+ */
+TEST(ODELyapunov, AnObserverIsToldTheWarmUpInStretchesAndTheIntervalsAtTheStepsItAsksFor) {
+    constexpr size_t intervals = 40, steps = 20, every = 8, warmup = 250;
+    ObservedLorenz lorenz;
+    WhatWasTold told;
+    const LyapunovObserver<double> observer = observerKeepingIn(told, every);
+
+    const std::vector<double> found = twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], intervals, steps, warmup, &observer);
+
+    EXPECT_EQ(told.warmUps, (std::vector<size_t>{every * steps, warmup}));
+    EXPECT_EQ(told.intervalsDone, (std::vector<size_t>{8, 16, 24, 32, 40}));
+    ASSERT_EQ(told.exponents.back().size(), found.size());
+    for (size_t index = 0; index < found.size(); ++index) EXPECT_DOUBLE_EQ(told.exponents.back()[index], found[index]);
+}
+
+/**
+ * @brief Verifies that telling changes no exponent: a measurement that is told how it goes returns what the same measurement returns without an observer.
+ */
+TEST(ODELyapunov, TellingAnObserverChangesNoExponent) {
+    constexpr size_t intervals = 30, steps = 20, warmup = 100;
+    ObservedLorenz lorenz;
+    WhatWasTold told;
+    const LyapunovObserver<double> observer = observerKeepingIn(told, 7);
+
+    const std::vector<double> silent = twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], intervals, steps, warmup, nullptr);
+    const std::vector<double> observed = twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], intervals, steps, warmup, &observer);
+
+    ASSERT_EQ(observed.size(), silent.size());
+    for (size_t index = 0; index < silent.size(); ++index) EXPECT_DOUBLE_EQ(observed[index], silent[index]);
+}
+
+/**
+ * @brief Verifies that the exponents told after k intervals of a longer measurement are those of a measurement that is k intervals long, from the same start and warm-up: the running
+ *        products of the longer one hold their growth to the power 1/T of the whole, and the telling undoes that.
+ */
+TEST(ODELyapunov, TheExponentsToldAfterSomeIntervalsAreThoseOfAMeasurementThatLong) {
+    constexpr size_t intervals = 40, steps = 20, every = 10, warmup = 100;
+    ObservedLorenz lorenz;
+    WhatWasTold told;
+    const LyapunovObserver<double> observer = observerKeepingIn(told, every);
+    twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], intervals, steps, warmup, &observer);
+    ASSERT_EQ(told.intervalsDone.size(), intervals / every);
+
+    for (size_t telling = 0; telling < told.intervalsDone.size(); ++telling) {
+        SCOPED_TRACE("after " + std::to_string(told.intervalsDone[telling]) + " intervals");
+        const std::vector<double> shorter = twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], told.intervalsDone[telling], steps, warmup, nullptr);
+        for (size_t index = 0; index < shorter.size(); ++index) EXPECT_NEAR(told.exponents[telling][index], shorter[index], 1e-9 * (1.0 + std::abs(shorter[index])));
+    }
+}
+
+/// @brief Verifies that an observer that is to be told every zero intervals is refused, and a measurement of no interval is refused with an observer too.
+TEST(ODELyapunov, AnObserverToldEveryZeroIntervalsIsRefused) {
+    ObservedLorenz lorenz;
+    WhatWasTold told;
+    const LyapunovObserver<double> never = observerKeepingIn(told, 0);
+    const LyapunovObserver<double> fine = observerKeepingIn(told, 1);
+
+    EXPECT_THROW(twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], 10, 5, 0, &never), std::invalid_argument);
+    EXPECT_THROW(twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], 0, 5, 0, &fine), std::invalid_argument);
+    EXPECT_TRUE(told.intervalsDone.empty());
+}
+
 /**
  * @brief Verifies that LyapunovExponent computes the maximal exponent for
  *        the Lorenz system, on a single handle, under two norms.

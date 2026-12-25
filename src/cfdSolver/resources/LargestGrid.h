@@ -1,7 +1,7 @@
 /**
  * @file LargestGrid.h
  * @ingroup cfd_solver
- * @brief The largest grid that a computer's GPUs can hold for a run, found from the same memory estimate that "check" prints.
+ * @brief The largest grid that a computer's GPUs can hold for a run, found from the same memory estimate that "check_settings" prints.
  *
  * A file that says "find_largest_grid" (program.what_to_do_with_this_file) gets this: the file's grid is scaled, keeping the proportions of its three
  * numbers, until the estimate of ResourceEstimate.h no longer fits the free memory of the GPUs the file names. The precision, the placement of the fields
@@ -34,7 +34,7 @@ enum class GridLimit {
  * @brief The answer.
  */
 struct LargestGrid {
-    bool answered = false;          ///< False when this computer cannot say: it lacks a GPU that the file names, or did not report its memory.
+    bool answered = false;          ///< False when this computer cannot say: it lacks a GPU that the file names.
     std::string whyNot;             ///< When `answered` is false, what to do about it.
     bool anyFits = false;           ///< Whether even the smallest grid, 2 x 2 x 2, fits.
     XYZ<int> intervals = XYZ<int>::fill(0); ///< The largest grid that fits, with the proportions of the file's.
@@ -44,7 +44,7 @@ struct LargestGrid {
     uint64_t freeBytesOnLimitingGpu = 0; ///< What that GPU has free.
 };
 
-/// The share of a GPU's free memory that a run may use: the rest is left for CUDA's own memory, which the estimate does not count. "check" warns at the same point.
+/// The share of a GPU's free memory that a run may use: the rest is left for CUDA's own memory, which the estimate does not count. "check_settings" warns at the same point.
 constexpr uint64_t kUsableTenths = 9;
 
 /**

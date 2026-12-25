@@ -10,6 +10,7 @@
 #include <stdexcept>
 
 #include "../PlainText.h"
+#include "EarlierFile.h"
 
 namespace backward_compatible {
 
@@ -52,9 +53,6 @@ const std::string& fileName() {
     return name;
 }
 
-/// @return The dotted path of the earlier setting `name` of the section `section`.
-std::string pathOf(const std::string& section, const std::string& name) { return section + "." + name; }
-
 /// @return The earlier number of the field.
 const EarlierNumber& earlierNumberOf(Field field) {
     for (const EarlierNumber& number : earlierNumbers())
@@ -73,19 +71,10 @@ std::vector<std::string> OldInitialSettings::translate() {
     return problems_;
 }
 
-json* OldInitialSettings::settingNamed(const std::string& section, const std::string& name) {
-    const auto found = root_.find(section);
-    if (found == root_.end() || !found->is_object()) return nullptr;
-    const auto setting = found->find(name);
-    return setting == found->end() ? nullptr : &*setting;
-}
-
 json* OldInitialSettings::childSection(json& parent, const std::string& name) {
-    json& child = parent[name];
-    if (child.is_null()) child = json::object();
-    if (child.is_object()) return &child;
-    problems_.push_back("\"" + name + "\" must be a section, written between braces, but the file gives " + child.dump() + ", so the earlier starting-value settings cannot be moved into it.");
-    return nullptr;
+    json* child = sectionMadeIn(parent, name);
+    if (!child) problems_.push_back("\"" + name + "\" must be a section, written between braces, but the file gives " + parent[name].dump() + ", so the earlier starting-value settings cannot be moved into it.");
+    return child;
 }
 
 json* OldInitialSettings::sectionNamed(const std::string& path) {
@@ -96,7 +85,7 @@ json* OldInitialSettings::sectionNamed(const std::string& path) {
 }
 
 void OldInitialSettings::carryOverTheFile() {
-    const json* file = settingNamed(fileSection(), fileName());
+    const json* file = settingIn(root_, fileSection(), fileName());
     if (!file) return;
     if (file->is_string()) carryOverTheFieldsOf(file->get<std::string>());
     else if (!file->is_null()) problems_.push_back(pathOf(fileSection(), fileName()) + " must be text in quotes, or null, but the file gives " + file->dump() + ".");
@@ -116,7 +105,7 @@ void OldInitialSettings::carryOverTheFieldsOf(const std::string& file) {
 
 void OldInitialSettings::carryOverTheNumbers() {
     for (const EarlierNumber& number : earlierNumbers()) {
-        const json* value = settingNamed(number.section, number.name);
+        const json* value = settingIn(root_, number.section, number.name);
         if (!value) continue;
         carryOver(number.field, *value, pathOf(number.section, number.name));
         dropTheEarlierNumberOf(number.field);

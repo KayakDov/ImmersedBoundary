@@ -1,7 +1,7 @@
 /**
  * @file SeveralRuns.h
  * @ingroup cfd_solver
- * @brief The runs that a file asks for: program.number_of_runs runs at each point of the ranges that the constants of the physics may be. The configuration that each run gets, the words
+ * @brief The runs that a file asks for: the number of runs of program.what_to_do_with_this_file at each point of the ranges that the constants of the physics may be. The configuration that each run gets, the words
  * that say which run is under way and how the runs differ, and the loops that make them, one after the other or at the same time on several GPUs.
  *
  * The runs are numbered from 1 across the whole file: all the runs of the first point come first, then those of the second point, and so on. The runs at one point differ in the seed

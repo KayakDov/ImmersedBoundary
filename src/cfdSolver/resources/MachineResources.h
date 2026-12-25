@@ -36,7 +36,7 @@ struct GpuMemory {
  * tells how much computer memory is available.
  */
 struct MachineResources {
-    int gpuCount;                                  ///< How many CUDA GPUs this computer has; 0 if it has none or CUDA could not be asked.
+    int gpuCount;                                  ///< How many CUDA GPUs this computer has; 0 if it has none that a program can use.
     std::vector<GpuMemory> gpus;                   ///< The memory of the GPUs that the configuration uses and this computer has, by index.
     std::optional<uint64_t> hostAvailableBytes;    ///< Computer memory that a program can use without pushing others out; unknown if the system does not say.
     std::string diskFolder;                        ///< The folder whose disk was measured: the output directory, or the nearest folder above it that exists.
@@ -55,7 +55,7 @@ struct MachineResources {
  * @brief Asks how many CUDA GPUs this computer has.
  *
  * Sets nothing up on any GPU, and leaves the GPU that the calling thread uses as it was.
- * @return The number of GPUs, which the CUDA_VISIBLE_DEVICES environment variable limits; 0 if there are none or CUDA could not be asked.
+ * @return The number of GPUs, which the CUDA_VISIBLE_DEVICES environment variable limits; 0 if there are none that a program can use.
  */
 int countGpus();
 

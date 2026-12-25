@@ -100,10 +100,12 @@ TEST(RestartConfigTest, RestartOptionsWithoutARestartFileAreRefusedAndEachProble
     EXPECT_TRUE(contains(all, "3 problems")) << all;
 }
 
-TEST(RestartConfigTest, TheCheckpointIntervalMustBeAtLeastOneStep) {
-    const std::string problems = problemsOf(R"({ "write_checkpoint_every_this_many_time_steps": 0 })");
+TEST(RestartConfigTest, TheCheckpointIntervalIsAtLeastOneStepOrFalseWhichIsZero) {
+    const std::string problems = problemsOf(R"({ "write_checkpoint_every_this_many_time_steps": -1 })");
     EXPECT_TRUE(contains(problems, "write_checkpoint_every_this_many_time_steps")) << problems;
     EXPECT_EQ(load(R"({ "write_checkpoint_every_this_many_time_steps": 1 })").checkpointEvery, 1);
+    EXPECT_EQ(load(R"({ "write_checkpoint_every_this_many_time_steps": 0 })").checkpointEvery, kNoCheckpointsWhileRunning);
+    EXPECT_EQ(load(R"({ "write_checkpoint_every_this_many_time_steps": false })").checkpointEvery, kNoCheckpointsWhileRunning);
 }
 
 TEST(RestartConfigTest, ARestartFileMayBeNamedWithAnyOfTheOptionsTogether) {

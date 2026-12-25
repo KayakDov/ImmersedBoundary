@@ -32,12 +32,13 @@ SimulationConfig smallConfigWithAllFieldsOn(int device) {
     return config;
 }
 
-/// @return `count` values read back from device memory, on the GPU that holds them.
+/// @return `count` values read back from device memory, on the GPU that holds them; the thread stays on the GPU it was using.
 template<typename Real>
 std::vector<Real> download(const Real* devicePointer, size_t count) {
     std::vector<Real> host(count);
-    EXPECT_EQ(cudaSuccess, cudaSetDevice(gpuHolding(devicePointer)));
-    EXPECT_EQ(cudaSuccess, cudaMemcpy(host.data(), devicePointer, count * sizeof(Real), cudaMemcpyDeviceToHost));
+    GpuIndex::switchDevice(GpuIndex(gpuHolding(devicePointer)), [&] {
+        EXPECT_EQ(cudaSuccess, cudaMemcpy(host.data(), devicePointer, count * sizeof(Real), cudaMemcpyDeviceToHost));
+    });
     return host;
 }
 

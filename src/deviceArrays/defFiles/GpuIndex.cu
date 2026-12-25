@@ -1,6 +1,6 @@
 /**
  * @file GpuIndex.cu
- * @brief Implementation of GpuIndex::ensureDevice().
+ * @brief Implementation of GpuIndex::switchDevice() and GpuIndex::current().
  */
 
 #include "../headers/Support/GpuIndex.cuh"
@@ -12,4 +12,10 @@ void GpuIndex::switchDevice() const {
         CHECK_CUDA_ERROR(cudaSetDevice(index_));
         cached_device = index_;
     }
+}
+
+GpuIndex GpuIndex::current() {
+    int device = 0;
+    CHECK_CUDA_ERROR(cudaGetDevice(&device));
+    return GpuIndex(static_cast<size_t>(device));
 }

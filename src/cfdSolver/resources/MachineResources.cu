@@ -1,17 +1,19 @@
 /**
  * @file MachineResources.cu
  * @ingroup cfd_solver
- * @brief Implementation of readMachineResources.
+ * @brief Implementation of readMachineResources, which is where the solver asks the computer what it has.
+ *
+ * The GPUs are asked about through GpuSystem, which leaves the calling thread on the GPU that it was using, and which ends the program if CUDA refuses to answer.
  */
 
 #include "MachineResources.h"
-
-#include <cuda_runtime.h>
 
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <set>
+
+#include "deviceArrays/headers/Support/GpuSystem.h"
 
 namespace resource_estimate {
 
@@ -45,57 +47,24 @@ std::optional<uint64_t> availableHostBytes() {
     return std::nullopt;
 }
 
-/// @return The name of the GPU, or nothing if the GPU does not say.
-std::string nameOfGpu(int device) {
-    cudaDeviceProp properties;
-    return cudaGetDeviceProperties(&properties, device) == cudaSuccess ? properties.name : "";
+/// @return The memory of the GPU, with its name.
+GpuMemory memoryOfGpu(int device) {
+    const GpuIndex gpu(device);
+    const GpuSystem::Memory memory = GpuSystem::instance().memoryOf(gpu);
+    return GpuMemory{device, GpuSystem::instance().nameOf(gpu), memory.freeBytes, memory.totalBytes};
 }
-
-/// @return The memory of the GPU, with its name, if the GPU answers; nothing if it does not. Leaves the calling thread on that GPU.
-std::optional<GpuMemory> memoryOfGpu(int device) {
-    size_t freeBytes = 0, totalBytes = 0;
-    if (cudaSetDevice(device) != cudaSuccess || cudaMemGetInfo(&freeBytes, &totalBytes) != cudaSuccess) {
-        cudaGetLastError();
-        return std::nullopt;
-    }
-    return GpuMemory{device, nameOfGpu(device), (uint64_t)freeBytes, (uint64_t)totalBytes};
-}
-
-/// @brief Puts the calling thread back on the GPU that it was on when this was made, once the thread has finished asking the other GPUs.
-class BackOnTheSameGpu {
-public:
-    /// @brief Remembers the GPU that the calling thread is on now.
-    BackOnTheSameGpu() : knowsPrevious_(cudaGetDevice(&previous_) == cudaSuccess) {}
-
-    /// @brief A guard is not copied, because only one guard may put the thread back.
-    BackOnTheSameGpu(const BackOnTheSameGpu&) = delete;
-
-    /// @brief A guard is not assigned, because only one guard may put the thread back.
-    BackOnTheSameGpu& operator=(const BackOnTheSameGpu&) = delete;
-
-    /// @brief Switches the calling thread back to the GPU that it was on.
-    ~BackOnTheSameGpu() { if (knowsPrevious_) cudaSetDevice(previous_); }
-
-private:
-    int previous_ = 0;
-    bool knowsPrevious_;
-};
 
 /**
  * @brief Asks each wanted GPU that exists for its memory.
  * @param wanted The indices of the GPUs to ask about.
- * @param count Receives how many GPUs the computer has, 0 if CUDA cannot say.
- * @return The memory of each wanted GPU that exists and answered, by index.
+ * @param count Receives how many GPUs the computer has, 0 if it has none to use.
+ * @return The memory of each wanted GPU that exists, by index.
  */
 std::vector<GpuMemory> gpuMemory(const std::set<int>& wanted, int& count) {
     std::vector<GpuMemory> found;
     count = countGpus();
-    if (count == 0) return found;
-    const BackOnTheSameGpu backOnTheSameGpu;
-    for (int device : wanted) {
-        const std::optional<GpuMemory> memory = device >= 0 && device < count ? memoryOfGpu(device) : std::nullopt;
-        if (memory) found.push_back(*memory);
-    }
+    for (int device : wanted)
+        if (device >= 0 && device < count) found.push_back(memoryOfGpu(device));
     return found;
 }
 
@@ -108,24 +77,13 @@ std::optional<bool> peerAccessOf(const SimulationConfig& config, int gpuCount) {
 
 } // namespace
 
-int countGpus() {
-    int count = 0;
-    if (cudaGetDeviceCount(&count) != cudaSuccess) {
-        cudaGetLastError();
-        return 0;
-    }
-    return count;
-}
+int countGpus() { return static_cast<int>(GpuSystem::instance().count()); }
 
 bool gpusCanReadEachOther(const std::set<int>& gpus) {
-    for (int user : gpus)
-        for (int owner : gpus) {
-            int possible = 0;
-            if (user != owner && (cudaDeviceCanAccessPeer(&possible, user, owner) != cudaSuccess || !possible)) {
-                cudaGetLastError();
-                return false;
-            }
-        }
+    const GpuSystem& system = GpuSystem::instance();
+    for (int reader : gpus)
+        for (int owner : gpus)
+            if (reader != owner && !system.canRead(GpuIndex(reader), GpuIndex(owner))) return false;
     return true;
 }
 

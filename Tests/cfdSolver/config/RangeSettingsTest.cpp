@@ -256,7 +256,7 @@ TEST(RangeSettingsTest, RangesThatMakeMoreRunsThanAWholeNumberCountsAreRefusedAn
 }
 
 TEST(RangeSettingsTest, TheRunsAtEachPointCountTowardsTheMostThatCanBeMade) {
-    const std::vector<std::string> sections = {sectionText("program", "{ \"number_of_runs\": 100000 }")};
+    const std::vector<std::string> sections = {sectionText("program", "{ \"what_to_do_with_this_file\": \"run(100000)\" }")};
     EXPECT_NE(problemsWith({{"grashof", "range(1, 30000, 1)"}}, sections), "") << "29999 points of 100000 runs are 2999900000 runs";
     EXPECT_EQ(problemsWith({{"grashof", "range(1, 20000, 1)"}}, sections), "") << "19999 points of 100000 runs are 1999900000 runs";
 }

@@ -5,7 +5,7 @@
  *
  * The five fields are the ones that InitialFieldsFile.h reads. A setting of the `initial` section gives each of them a StartingValue: a number that every cell takes, the name of
  * a file that gives each cell its own value, or a random start that each cell draws its own value from, with the seed that initial.random_seed gives. When the program makes
- * several runs (program.number_of_runs), run n draws with that seed plus n - 1.
+ * several runs (program.what_to_do_with_this_file), run n draws with that seed plus n - 1.
  */
 
 #ifndef CFDSOLVER_STARTINGFIELDS_H

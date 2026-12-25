@@ -16,11 +16,27 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "deviceArrays/headers/Support/Streamable.h"
+
+/**
+ * @brief What a measurement tells while it goes, so that a person who waits for it can read how far it has got before it is done.
+ *
+ * The warm-up is told in stretches of as many steps as `everyIntervals` intervals take, and the intervals are told after every `everyIntervals` of them, with the exponents that the
+ * intervals done give: each is the average growth rate over those intervals, as the exponents that the measurement returns are over all of them. Telling makes the host wait for the
+ * GPUs, so `everyIntervals` should not be 1 for a measurement of many short intervals.
+ * @tparam Real Floating-point type.
+ */
+template<typename Real>
+struct LyapunovObserver {
+    size_t everyIntervals;                                          ///< How many intervals pass between tellings; at least 1.
+    std::function<void(size_t)> warmedUp;                           ///< Given the warm-up steps taken so far, after each stretch of the warm-up.
+    std::function<void(size_t, const std::vector<Real>&)> measured; ///< Given the intervals done and the exponents that they give, after every `everyIntervals` of them.
+};
 
 /**
  * @brief Estimates the n largest Lyapunov exponents of a TimeSequence with the deviation-vector method, orthonormalizing the deviations by
@@ -129,14 +145,24 @@ public:
      */
     std::vector<Real> compute(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps,
                               const Norm<Real>& norm) const {
-        requireSomeSteps(numIntervals, stepsPerInterval);
-        startReferenceAndDrawDeviations(initialPoint, warmupSteps);
-        uploadEpsilonAndInverseTotalTime(epsilon, numIntervals * stepsPerInterval * dt);
-        placeStartingPoints();
-        measureStartLengths(norm);
-        hands_.allWaitFor(0);
-        for (size_t intervalIndex = 0; intervalIndex < numIntervals; ++intervalIndex) interval(stepsPerInterval, norm);
-        return exponentsOfTheProducts();
+        return measure(initialPoint, numIntervals, stepsPerInterval, epsilon, dt, warmupSteps, norm, nullptr);
+    }
+
+    /**
+     * @brief Estimates the top n Lyapunov exponents as the other compute() does, and tells `observer` how far it has got while it goes.
+     *
+     * The steps, the paths and the exponents that are returned are those of the other compute(): telling adds a wait for the GPUs and a read of the running products to the end of every
+     * `observer.everyIntervals` intervals, and splits the warm-up into stretches, and changes nothing else.
+     * @param initialPoint,numIntervals,stepsPerInterval,epsilon,dt,warmupSteps,norm As in the other compute().
+     * @param observer Told how far the warm-up has got, and the exponents that the intervals done give.
+     * @return The exponents, as the other compute() returns them.
+     * @throws std::invalid_argument if numIntervals or stepsPerInterval is zero, or observer.everyIntervals is.
+     * @throws std::runtime_error if an exponent is not finite, which a norm that measures a deviation as zero length produces; a telling finds it as soon as it is made.
+     * @throws whatever a callback of the observer throws, unchanged.
+     */
+    std::vector<Real> compute(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps,
+                              const Norm<Real>& norm, const LyapunovObserver<Real>& observer) const {
+        return measure(initialPoint, numIntervals, stepsPerInterval, epsilon, dt, warmupSteps, norm, &observer);
     }
 
 private:
@@ -170,18 +196,55 @@ private:
         hands_.allWaitFor(0);
     }
 
-    /// @brief Throws unless there is at least one interval of at least one step.
-    static void requireSomeSteps(size_t numIntervals, size_t stepsPerInterval) {
-        if (numIntervals == 0 || stepsPerInterval == 0) throw std::invalid_argument("There must be at least one interval of at least one step.");
+    /// @brief Does what both compute() functions do, telling `observer` how it goes if there is one.
+    std::vector<Real> measure(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps, const Norm<Real>& norm,
+                              const LyapunovObserver<Real>* observer) const {
+        requireSomeSteps(numIntervals, stepsPerInterval, observer);
+        startReferenceAndDrawDeviations(initialPoint, warmupSteps, stepsPerInterval, observer);
+        uploadEpsilonAndInverseTotalTime(epsilon, numIntervals * stepsPerInterval * dt);
+        placeStartingPoints();
+        measureStartLengths(norm);
+        hands_.allWaitFor(0);
+        for (size_t intervalIndex = 0; intervalIndex < numIntervals; ++intervalIndex) intervalAndTell(intervalIndex, numIntervals, stepsPerInterval, norm, observer);
+        return exponentsOfTheProducts();
     }
 
-    /// @brief Starts the reference path at `initialPoint`, advances it `warmupSteps` steps, and draws random deviations and orthonormalizes them.
-    void startReferenceAndDrawDeviations(const Vec<Real>& initialPoint, size_t warmupSteps) const {
+    /// @brief Runs interval `intervalIndex`, counting from zero, and tells `observer`, if there is one, the exponents that the intervals done give when that is every `observer->everyIntervals`.
+    void intervalAndTell(size_t intervalIndex, size_t numIntervals, size_t stepsPerInterval, const Norm<Real>& norm, const LyapunovObserver<Real>* observer) const {
+        interval(stepsPerInterval, norm);
+        const size_t intervalsDone = intervalIndex + 1;
+        if (observer && intervalsDone % observer->everyIntervals == 0) observer->measured(intervalsDone, exponentsAfter(intervalsDone, numIntervals));
+    }
+
+    /// @brief Throws unless there is at least one interval of at least one step, and an observer, if there is one, is told at least every interval.
+    static void requireSomeSteps(size_t numIntervals, size_t stepsPerInterval, const LyapunovObserver<Real>* observer) {
+        if (numIntervals == 0 || stepsPerInterval == 0) throw std::invalid_argument("There must be at least one interval of at least one step.");
+        if (observer && observer->everyIntervals == 0) throw std::invalid_argument("An observer must be told at least every interval.");
+    }
+
+    /// @brief Starts the reference path at `initialPoint`, advances it `warmupSteps` steps, telling `observer` after each stretch of them if there is one, and draws random deviations and orthonormalizes them.
+    void startReferenceAndDrawDeviations(const Vec<Real>& initialPoint, size_t warmupSteps, size_t stepsPerInterval, const LyapunovObserver<Real>* observer) const {
         referencePoint_.set(initialPoint, hands_[0]);
-        referencePath().advance(warmupSteps);
+        warmUpInStretches(warmupSteps, observer ? observer->everyIntervals * stepsPerInterval : warmupSteps, observer);
         for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) deviations_.col(exponentIndex).fillRandom(&hands_[exponentIndex], exponentIndex);
         orthonormalize();
         hands_.waitForAll(0);
+    }
+
+    /// @brief Advances the reference path `warmupSteps` steps, `stretch` at a time, and tells `observer`, if there is one, the steps taken after each stretch.
+    void warmUpInStretches(size_t warmupSteps, size_t stretch, const LyapunovObserver<Real>* observer) const {
+        for (size_t taken = 0; taken < warmupSteps;) {
+            const size_t steps = std::min(stretch, warmupSteps - taken);
+            referencePath().advance(steps);
+            taken += steps;
+            if (observer) tellTheWarmUp(taken, *observer);
+        }
+    }
+
+    /// @brief Waits until the steps taken are done, which enqueued steps are not until the GPU has finished them, and tells `observer` that `taken` steps of the warm-up are done.
+    void tellTheWarmUp(size_t taken, const LyapunovObserver<Real>& observer) const {
+        hands_[0].synch();
+        observer.warmedUp(taken);
     }
 
     /// @brief Uploads epsilon, and 1/T for the whole run's elapsed time `totalTime`, which every interval reuses.
@@ -263,6 +326,15 @@ private:
         if (std::isfinite(exponent)) return exponent;
         throw std::runtime_error("Exponent " + std::to_string(exponentIndex) + " of " + std::to_string(numExponents) + " is not finite: its running product is " +
                                  std::to_string(product) + ". The norm may have measured a deviation as zero length.");
+    }
+
+    /// @return The exponents that the first `intervalsDone` of `numIntervals` intervals give. Each running product holds the growth of the intervals done to the power 1/T, with T the time of all
+    /// of them, so the logarithm of it is the exponent of those intervals times intervalsDone / numIntervals; this undoes that. Throws as exponentsOfTheProducts() does.
+    std::vector<Real> exponentsAfter(size_t intervalsDone, size_t numIntervals) const {
+        std::vector<Real> exponents = exponentsOfTheProducts();
+        const Real wholeOverPart = static_cast<Real>(numIntervals) / static_cast<Real>(intervalsDone);
+        for (Real& exponent : exponents) exponent *= wholeOverPart;
+        return exponents;
     }
 
     /// @return The exponents, which are the logarithms of the running products that the host reads, once, after every handle is done.

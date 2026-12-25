@@ -42,6 +42,7 @@ bool isPreformatted(const std::string& paragraph) {
 /// @return What joins the type of a setting to the range of its numbers: "each" for the entries of a list, "every number" where a range of numbers may stand in place of a number, and nothing more otherwise.
 std::string joinerOfRange(ValueKind kind) {
     if (kind == ValueKind::WholeNumberList) return ", each ";
+    if (isFalseOrANumber(kind)) return " that is ";
     return kind == ValueKind::NumberOrRange ? ", every number " : ", ";
 }
 
@@ -57,6 +58,8 @@ std::string kindInWords(ValueKind kind) {
     switch (kind) {
         case ValueKind::WholeNumber: return "whole number";
         case ValueKind::RealNumber: return "number";
+        case ValueKind::WholeNumberOrOff: return "false, or a whole number";
+        case ValueKind::RealNumberOrOff: return "false, or a number";
         case ValueKind::Switch: return "true or false";
         case ValueKind::Text: return "text in quotes";
         case ValueKind::RealNumberList: return "list of numbers";
@@ -73,6 +76,7 @@ std::string typeDescription(const Setting& setting) {
     std::string text = setting.kind == ValueKind::Choice ? choicesInWords(setting) : kindInWords(setting.kind);
     const std::string range = setting.range.describe();
     if (!range.empty()) text += joinerOfRange(setting.kind) + range;
+    if (isFalseOrANumber(setting.kind)) text += "; 0 means false";
     return setting.mayBeNull ? text + ", or null for \"not set\"" : text;
 }
 
@@ -146,8 +150,7 @@ std::string exampleReasonComment(const Setting& setting, ExampleFor machine, con
 /// @return A setting as the example file shows it: a blank line, its comments, and its name with the value that the example gives it.
 std::string settingItem(const Setting& setting, const std::string& pad, ExampleFor machine) {
     const std::string comment = pad + "// ";
-    const std::string fortran = setting.fortranOrigin.empty() ? "" : wrapText("Fortran: " + setting.fortranOrigin, 100, comment);
-    return "\n" + wrapText(setting.summary, 100, comment) + fortran + allowedComment(setting, comment) + exampleReasonComment(setting, machine, comment) + pad + "\"" +
+    return "\n" + wrapText(setting.summary, 100, comment) + allowedComment(setting, comment) + exampleReasonComment(setting, machine, comment) + pad + "\"" +
            setting.name + "\": " + setting.exampleValueFor(machine).dump();
 }
 
@@ -218,16 +221,15 @@ std::string exampleHeader(ExampleFor machine) {
     return rule + comment + exampleTitle(machine) + "\n" + rule + "//\n" + wrapText(exampleGpuParagraph(machine), 100, comment) + "//\n" +
            wrapText("This file gives every setting. Lines that begin with // are comments, and so is any entry whose name begins with an underscore, "
                     "which is a place for notes to yourself. Change what you want and leave the rest.\n\n"
-                    "To check this file without running it, time a few steps of it, or find the largest grid that fits, set the first setting, "
-                    "what_to_do_with_this_file, to \"check\", \"measure_speed\" or \"find_largest_grid\", run `cfdSolver <this file>`, and set it back to \"run\". "
+                    "To check this file's settings and have a few steps of it timed without running it, or to find the largest grid that fits, set the first setting, "
+                    "what_to_do_with_this_file, to \"check_settings\" or \"find_largest_grid\", run `cfdSolver <this file>`, and set it back to \"run\". "
                     "`cfdSolver --explain <word>` prints the full documentation of any setting.", 100, comment);
 }
 
 /// @return The lines that open the reference manual, which say how to read an entry.
 std::string referenceIntroduction() {
     return "The names are long on purpose: each says what the setting does. A setting that the file leaves out takes the default listed here, and a setting\n"
-           "marked required has none: the file must give it. \"Fortran\" says which variable or line of the original program a setting replaces. A setting\n"
-           "with no text of its own is explained by its name and its Fortran line.\n\n";
+           "marked required has none: the file must give it. A setting with no text of its own is explained by its name.\n\n";
 }
 
 /// @return The list of the sections, each linked to its place in the reference manual.
@@ -238,11 +240,11 @@ std::string referenceContents() {
     return contents;
 }
 
-/// @return The bulleted facts of a setting: its type, its default, its Fortran origin, its cost and its choices.
+/// @return The bulleted facts of a setting: its type, its default, its cost and its choices.
 std::string referenceFacts(const Setting& setting) {
     const std::string choices = choiceLines(setting, "  - ");
     return "- Type: " + typeDescription(setting) + "\n- Default: " + (setting.isRequired ? "none, required" : "`" + defaultDescription(setting) + "`") + "\n" +
-           (setting.fortranOrigin.empty() ? "" : "- Fortran: " + setting.fortranOrigin + "\n") + (setting.cost.empty() ? "" : "- Cost: " + setting.cost + "\n") +
+           (setting.cost.empty() ? "" : "- Cost: " + setting.cost + "\n") +
            (choices.empty() ? "" : "- Choices:\n" + choices);
 }
 
@@ -351,10 +353,9 @@ namespace {
 /// @return A blank line and then `text` filled after four spaces; nothing if `text` is empty.
 std::string paragraphAfterBlankLine(const std::string& text) { return text.empty() ? "" : "\n" + wrapText(text, 100, "    "); }
 
-/// @return The lines that head the help of a setting: its path, its type, its default and the Fortran line that it replaces.
+/// @return The lines that head the help of a setting: its path, its type and its default.
 std::string settingFacts(const Setting& setting) {
-    return setting.path() + "\n    Type:        " + typeDescription(setting) + "\n    Default:     " + defaultDescription(setting) + "\n" +
-           (setting.fortranOrigin.empty() ? "" : wrapText("Fortran: " + setting.fortranOrigin, 100, "    "));
+    return setting.path() + "\n    Type:        " + typeDescription(setting) + "\n    Default:     " + defaultDescription(setting) + "\n";
 }
 
 /// @return The paragraphs that explain a setting: its summary, the meaning of its choices, its details and its cost, each after a blank line; those that it has.
@@ -418,7 +419,7 @@ std::string renderSettingHelp(const Setting& setting) { return settingFacts(sett
 std::string renderSettingList() {
     std::string list;
     for (const SectionInfo& section : allSections()) list += listedSection(section);
-    return list + "\nRun `cfdSolver --explain <word>` for the full documentation of every setting whose name, Fortran variable or summary contains the word.\n";
+    return list + "\nRun `cfdSolver --explain <word>` for the full documentation of every setting whose name or summary contains the word.\n";
 }
 
 std::string renderSearch(const std::string& word) {

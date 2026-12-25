@@ -1,7 +1,8 @@
 /**
  * @file SpeedMeasurementTest.cu
- * @brief GoogleTest verification of what a file that says "measure_speed" (program.what_to_do_with_this_file) does: that a rehearsal takes the steps its plan asks for and
- * times each of them, that it writes nothing and creates no folder, that it fails where the run would fail, and that the program reports it and refuses what it cannot do.
+ * @brief GoogleTest verification of the rehearsal that a file that says "check_settings" (program.what_to_do_with_this_file) has after it has reported its settings and what the run
+ * needs: that a rehearsal takes the steps its plan asks for and times each of them, that it writes nothing and creates no folder, that it fails where the run would fail, that the
+ * program reports it, and that it says why it cannot be done where this computer cannot do it.
  *
  * What the rehearsal measures cannot be checked against a known time, so these tests check what can be known: how many steps were taken and timed, that the
  * times are positive and ordered, that the stopping rule of the plan is the rule that the plan states, and that the files and folders that a run would make
@@ -55,7 +56,7 @@ using test_text::contains;
 using test_text::flat;
 
 /// What the names of the folders that the tests of this file make start with.
-constexpr const char* kFolderName = "cfd_measure_speed_test_";
+constexpr const char* kFolderName = "cfd_check_settings_test_";
 
 /**
  * @param precision `single` or `double`.
@@ -107,11 +108,11 @@ namespace {
 
 class SpeedPlanTest : public RestoresTheCurrentGpu {};
 class MeasureSpeedTest : public RestoresTheCurrentGpu {};
-class MeasureSpeedFileTest : public RestoresTheCurrentGpu {};
+class CheckSettingsFileTest : public RestoresTheCurrentGpu {};
 
 } // namespace
 
-TEST_F(SpeedPlanTest, AFileThatSaysToMeasureTheSpeedRehearsesThreeWarmUpStepsThenThreeToTwentyTimedStepsForUpToTenSeconds) {
+TEST_F(SpeedPlanTest, AFileThatSaysToCheckItsSettingsRehearsesThreeWarmUpStepsThenThreeToTwentyTimedStepsForUpToTenSeconds) {
     const SpeedPlan plan = speedTrialPlan();
     EXPECT_EQ(plan.warmUpSteps, 3);
     EXPECT_EQ(plan.fewestTimedSteps, 3);
@@ -283,8 +284,8 @@ TEST_F(MeasureSpeedTest, EveryPartOfAStepIsRehearsedWhenTheRunIsSplitOverTwoGpus
 
 namespace {
 
-/// @return `text`, a configuration, with program.what_to_do_with_this_file given as "measure_speed".
-std::string sayingToMeasureTheSpeed(const std::string& text) { return sayingToDo(text, "measure_speed"); }
+/// @return `text`, a configuration, with program.what_to_do_with_this_file given as "check_settings".
+std::string sayingToCheckTheSettings(const std::string& text) { return sayingToDo(text, "check_settings"); }
 
 /// @brief Writes `text` to the file `path`.
 void writeFile(const std::filesystem::path& path, const std::string& text) {
@@ -294,53 +295,57 @@ void writeFile(const std::filesystem::path& path, const std::string& text) {
 
 } // namespace
 
-TEST_F(MeasureSpeedFileTest, AFileThatIsNotAcceptedIsAConfigurationErrorAndNothingIsTimed) {
+TEST_F(CheckSettingsFileTest, AFileThatIsNotAcceptedIsAConfigurationErrorAndNothingIsTimed) {
     const TemporaryFolder folders(kFolderName);
     const std::filesystem::path file = folders.inside("bad.json");
-    writeFile(file, sayingToMeasureTheSpeed(R"({ "grid_length": { "x": 4 } })"));
+    writeFile(file, sayingToCheckTheSettings(R"({ "grid_length": { "x": 4 } })"));
     const CommandResult result = runFile(file.string(), folders.inside("where_the_run_would_go"));
     EXPECT_EQ(result.status, 1);
     EXPECT_EQ(result.out, "");
     EXPECT_TRUE(contains(result.err, "Config error:")) << result.err;
 }
 
-TEST_F(MeasureSpeedFileTest, AFileThatIsAcceptedIsRehearsedAndTheReportSaysHowLongTheRunTakes) {
+/// A file that is accepted is told its settings and what the run needs, and then, on a computer with a GPU, how long the run takes from a rehearsal of a few steps; nothing is written.
+TEST_F(CheckSettingsFileTest, AFileThatIsAcceptedIsToldWhatTheRunNeedsAndThenHowLongItTakes) {
     if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
     const TemporaryFolder folders(kFolderName);
     const std::filesystem::path whereTheRunFolderWouldGo = folders.inside("never_made");
     const std::filesystem::path file = folders.inside("config.json");
-    writeFile(file, sayingToMeasureTheSpeed(configText("double", "")));
+    writeFile(file, sayingToCheckTheSettings(configText("double", "")));
     const CommandResult result = runFile(file.string(), whereTheRunFolderWouldGo);
     EXPECT_EQ(result.status, 0) << result.err;
     EXPECT_EQ(result.err, "");
-    EXPECT_EQ(result.out.rfind("Timing a few steps of " + file.string() + " on this computer. Nothing is written.\n", 0), 0u) << result.out;
-    for (const char* part : {"How long this run takes on this computer, from a rehearsal of a few steps (nothing was written):", "Setting up: ", "Stepping: ",
+    for (const std::string& part : std::vector<std::string>{"What this run will need, worked out from the settings alone (nothing was run):",
+                             "Timing a few steps of " + file.string() + " on this computer. Nothing is written.",
+                             "How long this run takes on this computer, from a rehearsal of a few steps (nothing was written):", "Setting up: ", "Stepping: ",
                              " a step in double precision, the mean of ", " steps timed after 3 warm-up steps", "The run: at most 6 steps, so about ",
                              "Not included, and added to this: writing the files",
-                             "The simulation was not run: program.what_to_do_with_this_file is \"measure_speed\" in this file. Set it to \"run\" to run it."})
+                             "The simulation was not run: program.what_to_do_with_this_file is \"check_settings\" in this file. Set it to \"run\" to run it."})
         EXPECT_TRUE(contains(flat(result.out), flat(part))) << part << "\n" << result.out;
+    EXPECT_LT(result.out.find("will need, worked out from the settings alone"), result.out.find("Timing a few steps of")) << "what it needs comes first, and then how long it takes";
+    EXPECT_FALSE(contains(result.out, "Not timed")) << result.out;
     EXPECT_FALSE(std::filesystem::exists(whereTheRunFolderWouldGo)) << "a rehearsal makes no output_<i> folder, nor the folder that would hold it";
     std::printf("%s\n", result.out.c_str());
 }
 
 /// A file that asks for several runs is told how long all of them take, from the rehearsal of one, and still makes no folder.
-TEST_F(MeasureSpeedFileTest, AFileThatAsksForSeveralRunsIsToldHowLongAllOfThemTake) {
+TEST_F(CheckSettingsFileTest, AFileThatAsksForSeveralRunsIsToldHowLongAllOfThemTake) {
     if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
     const TemporaryFolder folders(kFolderName);
     const std::filesystem::path whereTheRunFolderWouldGo = folders.inside("never_made");
     const std::filesystem::path file = folders.inside("config.json");
-    writeFile(file, askingForRuns(sayingToMeasureTheSpeed(configText("double", "")), 3));
+    writeFile(file, askingForRuns(sayingToCheckTheSettings(configText("double", "")), 3));
     const CommandResult result = runFile(file.string(), whereTheRunFolderWouldGo);
     EXPECT_EQ(result.status, 0) << result.err;
-    EXPECT_TRUE(contains(flat(result.out), "The file asks for 3 runs, one after the other (program.number_of_runs), so about ")) << result.out;
+    EXPECT_TRUE(contains(flat(result.out), "The file asks for 3 runs, one after the other (program.what_to_do_with_this_file), so about ")) << result.out;
     EXPECT_FALSE(std::filesystem::exists(whereTheRunFolderWouldGo)) << "a rehearsal makes no folder, however many runs the file asks for";
 }
 
-TEST_F(MeasureSpeedFileTest, ARehearsalThatFailsIsASimulationErrorAndTheReportIsNotPrinted) {
+TEST_F(CheckSettingsFileTest, ARehearsalThatFailsIsASimulationErrorAndTheReportIsNotPrinted) {
     if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
     const TemporaryFolder folders(kFolderName);
     const std::filesystem::path file = folders.inside("config.json");
-    writeFile(file, sayingToMeasureTheSpeed(configText("double",
+    writeFile(file, sayingToCheckTheSettings(configText("double",
                                R"(, "restart": { "resume_from_this_restart_file": ")" + folders.inside("there_is_no_such_file.cfdc").string() + R"(" })")));
     const CommandResult result = runFile(file.string(), folders.inside("out"));
     EXPECT_EQ(result.status, 2);
@@ -349,7 +354,9 @@ TEST_F(MeasureSpeedFileTest, ARehearsalThatFailsIsASimulationErrorAndTheReportIs
     EXPECT_TRUE(contains(result.out, "Timing a few steps of ")) << "it said what it was about to do";
 }
 
-TEST_F(MeasureSpeedFileTest, AGpuThatThisComputerLacksIsASimulationErrorThatNamesItAndTheFieldsOnIt) {
+/// A GPU that this computer lacks does not make the file wrong, since it is right for the computer that has it: the file is told what the run needs and why it cannot be timed here, and the
+/// reason names the GPU and the fields on it.
+TEST_F(CheckSettingsFileTest, AGpuThatThisComputerLacksIsReportedAsWhyTheRunCannotBeTimedAndIsNoError) {
     const TemporaryFolder folders(kFolderName);
     std::string text = configText("double", "");
     const std::string onDevice0 = R"("pressure": { "gpu_index_that_holds_and_solves_this_field": 0 })";
@@ -357,14 +364,34 @@ TEST_F(MeasureSpeedFileTest, AGpuThatThisComputerLacksIsASimulationErrorThatName
     ASSERT_NE(text.find(onDevice0), std::string::npos);
     text.replace(text.find(onDevice0), onDevice0.size(), onDevice99);
     const std::filesystem::path file = folders.inside("config.json");
-    writeFile(file, sayingToMeasureTheSpeed(text));
+    writeFile(file, sayingToCheckTheSettings(text));
     const CommandResult result = runFile(file.string(), folders.inside("out"));
-    EXPECT_EQ(result.status, 2) << result.err;
+    EXPECT_EQ(result.status, 0) << result.err;
+    EXPECT_EQ(result.err, "");
     const int count = countGpus();
     const std::string has = count == 0 ? "no CUDA GPU" : count == 1 ? "1 GPU, numbered 0" : std::to_string(count) + " GPUs, numbered 0 to " + std::to_string(count - 1);
-    EXPECT_EQ(result.err, "Simulation error: The configuration puts fields on GPU 99 (gpu.pressure), and this computer has " + has +
-                              ". Set gpu_index_that_holds_and_solves_this_field in each of those gpu sections to a GPU that this computer has.\n");
-    EXPECT_TRUE(contains(result.out, "Timing a few steps of ")) << "it said what it was about to do";
+    EXPECT_TRUE(contains(flat(result.out), flat("Not timed: this computer cannot take a few steps of this file as it stands. The configuration puts fields on GPU 99 (gpu.pressure), and this computer has " +
+                                                  has + ". Set gpu_index_that_holds_and_solves_this_field in each of those gpu sections to a GPU that this computer has."))) << result.out;
+    EXPECT_TRUE(contains(result.out, "What this run will need, worked out from the settings alone")) << "the settings are still checked and what the run needs is still said";
+    EXPECT_FALSE(contains(result.out, "Timing a few steps of ")) << "nothing was tried";
     EXPECT_FALSE(contains(result.out, "How long this run takes")) << "nothing was timed, so there is no report";
-    EXPECT_FALSE(std::filesystem::exists(folders.inside("out"))) << "no folder is made for a run that cannot start";
+    EXPECT_TRUE(contains(flat(result.out), "The simulation was not run: program.what_to_do_with_this_file is \"check_settings\" in this file.")) << result.out;
+    EXPECT_FALSE(std::filesystem::exists(folders.inside("out"))) << "no folder is made";
+}
+
+/// A grid that no GPU holds, 2000 intervals each way, which needs about a terabyte, is told that it cannot be timed, with how much the GPU has free and how much the run needs on it, and
+/// nothing is tried on the GPU. The copy of Conv.ddd is off, since the loader refuses it for a grid whose arrays one Fortran record cannot hold.
+TEST_F(CheckSettingsFileTest, AGridThatTheGpuCannotHoldIsReportedAsWhyTheRunCannotBeTimed) {
+    if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
+    const TemporaryFolder folders(kFolderName);
+    std::string text = configText("double", R"(, "restart": { "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint": false })");
+    text.replace(text.find(R"("x": 4, "y": 5, "z": 6)"), std::string(R"("x": 4, "y": 5, "z": 6)").size(), R"("x": 2000, "y": 2000, "z": 2000)");
+    const std::filesystem::path file = folders.inside("config.json");
+    writeFile(file, sayingToCheckTheSettings(text));
+    const CommandResult result = runFile(file.string(), folders.inside("out"));
+    EXPECT_EQ(result.status, 0) << result.err;
+    EXPECT_TRUE(contains(flat(result.out), "Not timed: this computer cannot take a few steps of this file as it stands. This computer's GPU 0 has ")) << result.out;
+    EXPECT_TRUE(contains(flat(result.out), "free, and the run needs ")) << result.out;
+    EXPECT_TRUE(contains(flat(result.out), "To make it fit: use a coarser grid")) << result.out;
+    EXPECT_FALSE(contains(result.out, "Timing a few steps of ")) << "nothing was tried";
 }

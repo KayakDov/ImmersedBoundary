@@ -1,6 +1,6 @@
 /**
  * @file ResourceEstimateRunsTest.cu
- * @brief GoogleTest verification that what a file that says to check it (program.what_to_do_with_this_file) gets told about what a run will need (ResourceEstimate.h) is what a real run takes: every file that a run
+ * @brief GoogleTest verification that what a file that says "check_settings" (program.what_to_do_with_this_file) gets told about what a run will need (ResourceEstimate.h) is what a real run takes: every file that a run
  * leaves is in the estimate, each file has the length the estimate gives it or stays under the ceiling that the estimate gives, the number of steps is the number
  * of lines the run writes, and the GPU memory of a simulation is not below what the estimate counts for its fields. Also that MachineResources.h reads what this
  * computer has, and that checking a file puts the estimate in its report and writes nothing.
@@ -53,6 +53,8 @@ using cfd_configs::configInFolder;
 using cfd_configs::sayingToDo;
 using cfdtest::RestoresTheCurrentGpu;
 using cfdtest::freeBytesOf;
+using cfdtest::gpuOfTheThread;
+using cfdtest::moveThreadTo;
 using test_files::TemporaryFolder;
 using test_files::lineCountOf;
 using test_streams::printedBy;
@@ -64,7 +66,7 @@ constexpr uint64_t kCudaOverheadBytes = 512ull << 20; ///< What CUDA and its lib
 /// The most of a GPU's free memory that the estimate of a grid may count for the grid to be run by the test of how the uncounted memory grows: the rest is for CUDA's own memory and the working space of the solvers.
 constexpr double kLargestShareOfFreeMemory = 0.4;
 
-/// How much of every further byte that the estimate counts may go uncounted. The report of a file that says to check it calls a run safe while what it counts is at most nine tenths of the free memory of the GPU, and the last tenth has to hold CUDA's own memory too:
+/// How much of every further byte that the estimate counts may go uncounted. The report of a file that says "check_settings" calls a run safe while what it counts is at most nine tenths of the free memory of the GPU, and the last tenth has to hold CUDA's own memory too:
 /// a larger share than this left uncounted would use that tenth up on a grid that nearly fills the GPU.
 constexpr double kUncountedShareOfGrowth = 0.05;
 
@@ -125,7 +127,7 @@ RunOptions everythingOn(const std::string& precision) {
 RunOptions everythingOff() {
     return {"double",
             R"(, "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint": false)",
-            R"("write_serie_dat_and_history_dat": false, "print_mesh_tables_to_conv_out": false)",
+            R"("write_serie_dat_and_history_dat_every_this_many_time_steps": false, "print_mesh_tables_to_conv_out": false)",
             R"("accumulate_time_averages_and_fourier_modes": false)",
             "",
             R"(, "stop_early_when_largest_residual_is_below": 0)",
@@ -429,7 +431,7 @@ TEST_F(ResourceEstimateRunTest, TheMemoryOfTimeAveragingIsOnTheGpusOfTheFieldsIt
 /**
  * What a GPU holds beside the arrays of a simulation is CUDA's own memory: its context, the handles of its libraries and their workspaces, and what the driver adds
  * by rounding. That is a fixed amount, about the same for a small grid and a large one. If the estimate left uncounted something that grows with the grid, such as an
- * array of the size of a field, the report of a file that says to check it would call a large grid safe that does not fit, although it is right for the small grids of the other
+ * array of the size of a field, the report of a file that says "check_settings" would call a large grid safe that does not fit, although it is right for the small grids of the other
  * tests. So the same simulation is built at 64, 128 and 192 intervals along each axis, as many of them as fit comfortably in the free memory, and what is taken beside
  * the estimate at each larger grid may exceed what is taken at the smallest by no more than a small share of the arrays that it counts more.
  */
@@ -476,21 +478,25 @@ TEST_F(ResourceEstimateRunTest, FieldsSplitOverTwoGpusTakeMemoryOnEachGpuAsTheEs
     expectMemoryToBeWhatTheEstimateSays(estimate, memoryTaken<double>(config, estimate.gpus));
 }
 
+namespace {
+
+/// @brief Moves the calling thread to the last of the `count` GPUs of this computer, if it has any.
+/// @return The GPU that CUDA says the thread is using afterwards; nothing if CUDA cannot say.
+std::optional<int> moveToTheLastGpu(int count) {
+    if (count > 0) moveThreadTo(count - 1);
+    return gpuOfTheThread();
+}
+
+} // namespace
+
 TEST_F(MachineResourcesTest, ReadsWhatThisComputerHasAndLeavesTheCurrentGpuAlone) {
     const TemporaryFolder folders(kFolderName);
     SimulationConfig config = configOf(folders.inside("not/made/yet").string(), everythingOff());
     const int count = countGpus();
-    int current = 0;
-    if (count > 0) {
-        ASSERT_EQ(cudaSetDevice(count - 1), cudaSuccess);
-        ASSERT_EQ(cudaGetDevice(&current), cudaSuccess);
-    }
+    const std::optional<int> before = moveToTheLastGpu(count);
+    if (count > 0) ASSERT_TRUE(before.has_value());
     const MachineResources machine = readMachineResources(config);
-    if (count > 0) {
-        int after = -1;
-        ASSERT_EQ(cudaGetDevice(&after), cudaSuccess);
-        EXPECT_EQ(after, current) << "asking about the GPUs must not move the calling thread to another one";
-    }
+    if (count > 0) EXPECT_EQ(gpuOfTheThread(), before) << "asking about the GPUs must not move the calling thread to another one";
     EXPECT_EQ(machine.gpuCount, count);
     std::set<int> listed;
     for (const GpuMemory& gpu : machine.gpus) {
@@ -553,17 +559,10 @@ TEST_F(MachineResourcesTest, TheDiskFolderIsNamedWithoutDotsAndWithoutAFinalSlas
 
 TEST_F(MachineResourcesTest, CountingTheGpusAgreesWithCudaAndMovesNoThread) {
     const int count = countGpus();
-    int current = 0;
-    if (count > 0) {
-        ASSERT_EQ(cudaSetDevice(count - 1), cudaSuccess);
-        ASSERT_EQ(cudaGetDevice(&current), cudaSuccess);
-    }
+    const std::optional<int> before = moveToTheLastGpu(count);
+    if (count > 0) ASSERT_TRUE(before.has_value());
     EXPECT_EQ(countGpus(), count);
-    if (count > 0) {
-        int after = -1;
-        ASSERT_EQ(cudaGetDevice(&after), cudaSuccess);
-        EXPECT_EQ(after, current);
-    }
+    if (count > 0) EXPECT_EQ(gpuOfTheThread(), before);
     const TemporaryFolder folders(kFolderName);
     EXPECT_EQ(readMachineResources(configOf(folders.inside("x").string(), everythingOff())).gpuCount, countGpus());
 }
@@ -628,7 +627,7 @@ TEST_F(MissingGpuTest, TheMessageNamesTheGpusThatRunsAtTheSameTimeAreMeantToBeOn
     SimulationConfig config = configOf(folders.inside("far").string(), everythingOff());
     config.gpuOfEachRunAtTheSameTime = std::vector<int>{0, count + 2};
     const std::string expected = "The configuration puts runs on GPU " + std::to_string(count + 2) + " (run worker 2), and this computer has " + whatTheComputerHas(count) +
-                                 ". Set program.gpu_of_each_run_at_the_same_time to GPUs that this computer has.";
+                                 ". Set program.use_gpus to GPUs that this computer has.";
     EXPECT_EQ(lackingGpusMessage(config), expected);
     EXPECT_EQ(lackingGpusMessage(resource_estimate::estimate(config), count), expected) << "the configuration's message is the estimate's message for the GPUs that CUDA reports";
 }
@@ -659,10 +658,10 @@ TEST_F(MissingGpuTest, ARunThatNeedsAMissingGpuIsRefusedBeforeAnythingIsMadeOrWr
     EXPECT_FALSE(std::filesystem::exists(output)) << "no folder is made for a run that cannot start";
 }
 
-/// @return `text`, a configuration, with program.what_to_do_with_this_file given as "check".
-std::string sayingToCheck(const std::string& text) { return sayingToDo(text, "check"); }
+/// @return `text`, a configuration, with program.what_to_do_with_this_file given as "check_settings".
+std::string sayingToCheck(const std::string& text) { return sayingToDo(text, "check_settings"); }
 
-TEST_F(CheckConfigEstimateTest, TheReportOfAFileThatSaysToCheckEndsWithWhatTheRunWillNeedAndWritesNothing) {
+TEST_F(CheckConfigEstimateTest, TheReportOfAFileThatSaysToCheckItsSettingsHasWhatTheRunWillNeedAfterTheSettingsAndWritesNothing) {
     const TemporaryFolder folders(kFolderName);
     const std::filesystem::path whereTheRunFolderWouldGo = folders.inside("never_made");
     const std::filesystem::path file = folders.inside("config.json");
@@ -682,12 +681,14 @@ TEST_F(CheckConfigEstimateTest, TheReportOfAFileThatSaysToCheckEndsWithWhatTheRu
     for (const char* heading : {"Time steps: at most 6 ", "GPU memory, in double precision on a grid of 4 x 5 x 6 intervals:", "Computer memory: at most", "Disk space for the files in ",
                                 "must be free."})
         EXPECT_TRUE(contains(flat(result.out), heading)) << heading << "\n" << result.out;
+    EXPECT_TRUE(contains(result.out, "Timing a few steps of " + file.string() + " on this computer. Nothing is written.") || contains(result.out, "Not timed: this computer cannot take a few steps of this file as it stands."))
+        << "it says how long the run takes, or why that cannot be said here\n" << result.out;
     EXPECT_FALSE(std::filesystem::exists(whereTheRunFolderWouldGo)) << "checking a file makes no output_<i> folder, nor the folder that would hold it";
-    EXPECT_TRUE(contains(result.out, "The simulation was not run: program.what_to_do_with_this_file is \"check\" in this file. Set it to \"run\" to run it.")) << result.out;
+    EXPECT_TRUE(contains(result.out, "The simulation was not run: program.what_to_do_with_this_file is \"check_settings\" in this file. Set it to \"run\" to run it.")) << result.out;
     std::printf("%s\n", result.out.substr(needs).c_str());
 }
 
-/// A file that says to check and asks for several runs is told what all of them take, and that they start from the same state when nothing is random; nothing is written.
+/// A file that says to check its settings and asks for several runs is told what all of them take, and that they start from the same state when nothing is random; nothing is written.
 TEST_F(CheckConfigEstimateTest, AFileThatAsksForSeveralRunsIsToldWhatAllOfThemTakeAndWritesNothing) {
     const TemporaryFolder folders(kFolderName);
     const std::filesystem::path whereTheRunFolderWouldGo = folders.inside("never_made");
@@ -699,7 +700,7 @@ TEST_F(CheckConfigEstimateTest, AFileThatAsksForSeveralRunsIsToldWhatAllOfThemTa
     const CommandResult result = runFile(file.string(), whereTheRunFolderWouldGo);
     EXPECT_EQ(result.status, 0) << result.err;
     for (const char* part : {"so the program takes up to 24 in all", "and those of the 4 runs, which have a folder each, take",
-                             "The file asks for 4 runs, one after the other (program.number_of_runs), but no starting value is random, so every run starts from the same state."})
+                             "The file asks for 4 runs, one after the other (program.what_to_do_with_this_file), but no starting value is random, so every run starts from the same state."})
         EXPECT_TRUE(contains(flat(result.out), part)) << part << "\n" << result.out;
     EXPECT_FALSE(std::filesystem::exists(whereTheRunFolderWouldGo)) << "checking a file makes no folder, however many runs it asks for";
 }

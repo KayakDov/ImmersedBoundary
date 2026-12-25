@@ -19,7 +19,7 @@ namespace {
 /// @return The GPUs of the engines.
 /// @throws std::invalid_argument if the configuration lists none.
 const std::vector<int>& gpusOfTheEngines(const SimulationConfig& config) {
-    if (!config.lyapunov.gpuOfEachEngine) throw std::invalid_argument(std::string("CfdEngines needs ") + kEngineGpusSetting + ", and the configuration gives null");
+    if (!config.lyapunov.gpuOfEachEngine) throw std::invalid_argument(std::string("CfdEngines needs ") + kUseGpusSetting + ", and the configuration gives null");
     return *config.lyapunov.gpuOfEachEngine;
 }
 

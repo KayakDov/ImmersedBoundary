@@ -168,15 +168,22 @@ TEST(CfdLyapunovReportTest, AUnusablePlanIsRefused) {
 TEST(CfdLyapunovReportTest, ASolverStepIsTakenByEveryPathInEveryInterval) {
     const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000};
     EXPECT_EQ(plan.solverSteps(), 10000u + 3u * 100u * 5000u);
-    EXPECT_TRUE(contains(announceLyapunov(plan, 1), "1510000 steps of the solver, each as long as a step that \"measure_speed\" times"));
+    EXPECT_TRUE(contains(announceLyapunov(plan, 1), "1510000 steps of the solver, each as long as a step that \"check_settings\" times"));
 }
 
 /// Several engines share the steps, and step at the same time, so the announcement says how long the measurement takes in steps, which is the busiest engine's.
 TEST(CfdLyapunovReportTest, ASharedMeasurementIsAnnouncedWithItsEnginesAndTheStepsOfTheBusiestOne) {
     const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000};
     expectContainsAll(announceLyapunov(plan, 2), {"1510000 steps of the solver in all. They are shared between 2 engines that step at the same time, so the measurement takes as long as 1010000 of them in a row, "
-                                                  "each as long as a step that \"measure_speed\" times. Nothing is printed until they are done."});
+                                                  "each as long as a step that \"check_settings\" times."});
     EXPECT_FALSE(contains(announceLyapunov(plan, 1), "engines")) << "one solver has nothing to share";
+}
+
+/// A measurement that writes its progress says where it goes and how often, and that nothing else is printed; one that does not says that nothing is printed until it is done.
+TEST(CfdLyapunovReportTest, TheAnnouncementSaysWhatIsTold) {
+    EXPECT_EQ(tellingWhileMeasuring("", 10), "Nothing is printed until they are done.\n");
+    EXPECT_EQ(tellingWhileMeasuring("output_3/Lyapunov.dat", 10),
+              "Its progress is written to output_3/Lyapunov.dat after every 10 intervals, and nothing else is printed until it is done.\n");
 }
 
 /// The report of a measurement that engines shared says how many there were and which GPUs they were on, and the report of one that they did not share says nothing of engines.
@@ -231,7 +238,7 @@ TEST(CfdLyapunovReportTest, ExponentsInOrderAreNotSaidToBeUnsettled) {
 TEST(CfdLyapunovReportTest, TheReportOverSeveralRunsSaysWhatItIsOfAndHowTheRunsDiffer) {
     const std::string report = reportOfRuns(threeRuns());
     expectContainsAll(flat(report), {"Lyapunov exponents of the flow in alex_case.json, from 3 runs, per unit of simulated time",
-                                     "The file asks for 3 runs, one after the other (program.number_of_runs)", "which is 100 for the first run and 102 for the last",
+                                     "The file asks for 3 runs, one after the other (program.what_to_do_with_this_file)", "which is 100 for the first run and 102 for the last",
                                      "The deviation divides by the number of runs."});
     EXPECT_FALSE(contains(report, ">=")) << report;
     EXPECT_FALSE(contains(report, "\n\n\n")) << "one blank line between the note and the table, not two\n" << report;
@@ -303,7 +310,7 @@ TEST(CfdLyapunovReportTest, NoLineOfTheReportOverSeveralRunsIsWiderThanAHundredC
 /// The report over runs at the points of ranges says what it is of, how many runs there are at each point, and over which constants.
 TEST(CfdLyapunovReportTest, TheReportOverRangesSaysTheRunsTheirPointsAndTheConstantsThatVary) {
     expectContainsAll(flat(reportOfRunsOverRanges(2)), {"Lyapunov exponents of the flow in alex_case.json, from 8 runs, per unit of simulated time",
-                                                         "The file asks for 8 runs, 2 at each of the 4 points of the ranges, one after the other (program.number_of_runs), over physics.grashof "
+                                                         "The file asks for 8 runs, 2 at each of the 4 points of the ranges, one after the other (program.what_to_do_with_this_file), over physics.grashof "
                                                          "(2 values: 1000, 2000) and physics.hartmann (2 values: 100, 200)",
                                                          "which is 100 for the first start and 101 for the last"});
 }

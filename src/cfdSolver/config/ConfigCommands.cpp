@@ -69,8 +69,8 @@ int printed(const std::string& text) {
 std::string usageText() {
     return "Usage:\n"
            "  cfdSolver <config.json>                  Does what the file says to do with it: runs the simulation, unless the file's\n"
-           "                                           program.what_to_do_with_this_file asks for it to be checked, for a few steps to be timed,\n"
-           "                                           or for the largest grid to be found. A file that gives the settings of\n"
+           "                                           program.what_to_do_with_this_file asks for its settings to be checked and a few steps\n"
+           "                                           timed, or for the largest grid to be found. A file that gives the settings of\n"
            "                                           lyapunov_exponents measures the Lyapunov exponents in place of a run.\n"
            "  cfdSolver --explain <word>               Documents every setting whose name, Fortran variable or summary contains the word.\n"
            "  cfdSolver --list-settings                Lists every setting with a one-line summary.\n"

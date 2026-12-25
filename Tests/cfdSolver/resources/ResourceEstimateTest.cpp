@@ -1,7 +1,7 @@
 /**
  * @file ResourceEstimateTest.cpp
  * @brief GoogleTest verification of what a file that says to check it (program.what_to_do_with_this_file) says a run will need (ResourceEstimate.h) and of how
- * a file that says "measure_speed" reports a rehearsal (SpeedMeasurement.h): the arithmetic of GPU memory, computer memory, disk space and
+ * a file that says "check_settings" reports a rehearsal (SpeedMeasurement.h): the arithmetic of GPU memory, computer memory, disk space and
  * time steps, and the words of the report that put those figures beside what the computer has.
  *
  * Nothing here needs a GPU. Every expected figure is worked out by hand from the layout of the arrays and of the files, as the comments say,
@@ -33,6 +33,7 @@
 #include "resources/ResourceTestConfigs.h"
 #include "config/ConfigCommands.h"
 #include "resources/ResourceEstimate.h"
+#include "lyapunov/LyapunovProgressFile.h"
 #include "config/SimulationConfig.h"
 #include "config/SimulationConfigSchema.h"
 #include "resources/SpeedMeasurement.h"
@@ -565,7 +566,7 @@ TEST(ResourceEstimateTest, TheReportSaysHowManyStepsAndHowMuchDiskSeveralRunsTak
     const Estimate estimate = resource_estimate::estimate(config);
     const std::string text = render(estimate, oneGpu(kPlentiful));
     EXPECT_TRUE(says(text, "Time steps: at most 1000 (numerics.total_time 0.1 divided by numerics.time_step_size 0.0001)")) << text;
-    EXPECT_TRUE(says(text, "The file asks for 4 runs, one after the other (program.number_of_runs), so the program takes up to 4000 in all.")) << text;
+    EXPECT_TRUE(says(text, "The file asks for 4 runs, one after the other (program.what_to_do_with_this_file), so the program takes up to 4000 in all.")) << text;
     EXPECT_TRUE(says(text, "At the end of each run the files take " + humanBytes(estimate.filesBytes()) + ", and those of the 4 runs, which have a folder each, take " +
                                humanBytes(estimate.allFilesBytes()) + ".")) << text;
     EXPECT_TRUE(says(text, humanBytes(estimate.diskBytes()) + " must be free.")) << text;
@@ -584,7 +585,7 @@ TEST(ResourceEstimateTest, TheReportOfSeveralRunsSaysWhetherTheDiskHasRoomForAll
 
 TEST(ResourceEstimateTest, TheReportOfOneRunSaysNothingOfRuns) {
     const std::string text = render(resource_estimate::estimate(configOf(XYZ<int>(4, 4, 4))), oneGpu(kPlentiful));
-    EXPECT_FALSE(says(text, "program.number_of_runs")) << text;
+    EXPECT_FALSE(says(text, "The file asks for")) << text;
     EXPECT_FALSE(says(text, "which have a folder each")) << text;
     EXPECT_TRUE(says(text, "At the end of the run the files take ")) << text;
 }
@@ -676,11 +677,60 @@ TEST(ResourceEstimateTest, TheReportOfAMeasurementNamesTheStatesItHoldsOnTheGpu)
 TEST(ResourceEstimateTest, TheReportOfAMeasurementSaysItWritesNoFileAndTakesNoDisk) {
     const std::string text = render(resource_estimate::estimate(measurementOfTwoExponents()), oneGpu(kPlentiful));
     EXPECT_TRUE(says(text, "Computer memory: nothing is counted, because a measurement writes no checkpoint")) << text;
-    EXPECT_TRUE(says(text, "Disk space: none. A measurement of the Lyapunov exponents writes no file and makes no folder.")) << text;
+    EXPECT_TRUE(says(text, "Disk space: none. A measurement of the Lyapunov exponents that writes no progress file writes no file and makes no folder.")) << text;
     EXPECT_FALSE(says(text, "must be free")) << text;
     EXPECT_FALSE(says(text, "checkpoint.cfdc")) << text;
     expectSettingNamesToExist(text);
     expectLinesToFit(text);
+}
+
+/// A measurement that writes its progress has the one file, Lyapunov.dat, of at most the length that LyapunovProgressFile says, and no second copy of a checkpoint.
+TEST(ResourceEstimateTest, AMeasurementThatWritesItsProgressHasTheOneFileAndNeedsThatMuchDisk) {
+    SimulationConfig config = measurementOfTwoExponents();
+    config.lyapunovProgressEvery = 2;
+    const Estimate estimate = resource_estimate::estimate(config);
+    ASSERT_EQ(estimate.files.size(), 1u);
+    EXPECT_EQ(estimate.files[0].name, "Lyapunov.dat");
+    EXPECT_EQ(estimate.files[0].bytesOfOne, lyapunov_progress::largestFileBytes(*estimate.measurement, 2));
+    EXPECT_EQ(estimate.files[0].howMany, 1u);
+    EXPECT_FALSE(estimate.files[0].isExact) << "the length is a ceiling";
+    EXPECT_EQ(estimate.replacementBytes, 0u);
+    EXPECT_EQ(estimate.diskBytes(), estimate.files[0].bytesOfOne);
+}
+
+/// The report of such a measurement lists the file and the disk that it takes, says whether the disk has room, and says nothing of a checkpoint.
+TEST(ResourceEstimateTest, TheReportOfAMeasurementThatWritesItsProgressListsTheFileAndTheDisk) {
+    SimulationConfig config = measurementOfTwoExponents();
+    config.lyapunovProgressEvery = 2;
+    const Estimate estimate = resource_estimate::estimate(config);
+    const std::string text = render(estimate, oneGpu(kPlentiful));
+    EXPECT_TRUE(says(text, "Disk space for the progress of each measurement, in a new folder, output_<i>, in the folder the program is run from:")) << text;
+    EXPECT_TRUE(says(text, "Lyapunov.dat (the progress of the measurement: at most " + std::to_string(lyapunov_progress::linesOfTheFile(*estimate.measurement, 2)) + " lines, one every 2 intervals)")) << text;
+    EXPECT_TRUE(says(text, "At the end of the measurement the files take " + humanBytes(estimate.filesBytes()) + ".")) << text;
+    EXPECT_TRUE(says(text, "The disk of /data/runs has")) << text;
+    EXPECT_FALSE(says(text, "checkpoint.cfdc")) << text;
+    EXPECT_FALSE(says(text, "A checkpoint is written beside the one it replaces")) << text;
+    EXPECT_FALSE(says(text, "writes no file")) << text;
+    expectSettingNamesToExist(text);
+    expectLinesToFit(text);
+}
+
+/// Several measurements that write their progress have a folder each, and the report says what all of them take.
+TEST(ResourceEstimateTest, SeveralMeasurementsThatWriteTheirProgressHaveAFolderEach) {
+    SimulationConfig config = measurementOfTwoExponents();
+    config.lyapunovProgressEvery = 2;
+    config.numberOfRuns = 3;
+    const Estimate estimate = resource_estimate::estimate(config);
+    EXPECT_EQ(estimate.allFilesBytes(), 3 * estimate.filesBytes());
+    EXPECT_TRUE(says(render(estimate, oneGpu(kPlentiful)), "At the end of each measurement the files take " + humanBytes(estimate.filesBytes()) + ", and those of the 3 measurements, which have a folder each, take " +
+                                                       humanBytes(estimate.allFilesBytes()) + ".")) << render(estimate, oneGpu(kPlentiful));
+}
+
+/// A run that has no progress to write is not given the setting's file, whatever the setting holds, because the setting is meant for a measurement.
+TEST(ResourceEstimateTest, ARunHasNoProgressFile) {
+    SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
+    config.lyapunovProgressEvery = 2;
+    for (const FileUse& file : resource_estimate::estimate(config).files) EXPECT_NE(file.name, "Lyapunov.dat");
 }
 
 /// The measurements follow one another as runs do, so several take the steps of one as many times, and a measurement takes exactly the steps that it says.
@@ -691,7 +741,7 @@ TEST(ResourceEstimateTest, SeveralMeasurementsTakeTheStepsOfOneAsManyTimes) {
     EXPECT_EQ(estimate.runs, 3);
     EXPECT_EQ(estimate.gpus[0].measurementBytes, 6u * 975u * 8u) << "they follow one another, so the memory is that of one";
     const std::string text = render(estimate, oneGpu(kPlentiful));
-    EXPECT_TRUE(says(text, "The file asks for 3 runs, one after the other (program.number_of_runs), so the program takes 156 in all.")) << text;
+    EXPECT_TRUE(says(text, "The file asks for 3 runs, one after the other (program.what_to_do_with_this_file), so the program takes 156 in all.")) << text;
 }
 
 /// A GPU that has less room than the fields and the states need is told that the measurement does not fit, and the advice names what holds states: fewer exponents, and every field on one GPU.
@@ -795,7 +845,7 @@ TEST(ResourceEstimateTest, ARunHasNoEngines) {
 TEST(ResourceEstimateTest, TheReportOfASharedMeasurementSaysHowTheEnginesShareThePaths) {
     const std::string text = render(resource_estimate::estimate(measurementSharedBetweenEnginesOn({0, 1})), twoGpus(kPlentiful));
     EXPECT_TRUE(says(text, "Time steps: 52 steps of the solver in all, which are 7 of warm-up (lyapunov_exponents.warm_up_time_steps_before_measuring) and then 2 + 1 paths")) << text;
-    EXPECT_TRUE(says(text, "They are shared between 2 engines, a complete solver on each GPU that lyapunov_exponents.gpu_of_each_engine lists, which step at the same time: "
+    EXPECT_TRUE(says(text, "They are shared between 2 engines, a complete solver on each GPU that program.use_gpus lists, which step at the same time: "
                            "the busiest has 2 of the 3 paths of every interval, so the measurement takes as long as 37 steps in a row.")) << text;
     EXPECT_TRUE(says(text, "holding engine 1.")) << text;
     EXPECT_TRUE(says(text, "holding engine 2.")) << text;
@@ -827,7 +877,7 @@ TEST(ResourceEstimateTest, AnEnginesGpuThatHasNoRoomIsToldToListGpusWithRoom) {
     const Estimate shared = resource_estimate::estimate(measurementSharedBetweenEnginesOn({0, 1}));
     const std::string text = render(shared, twoGpus(gpuRow(shared, 1).total() - 1));
     EXPECT_TRUE(says(text, "This computer's GPU 1 (Test GPU 1) has")) << text;
-    EXPECT_TRUE(says(text, "the measurement does NOT fit. To make it fit: use a coarser grid, or list GPUs with room in lyapunov_exponents.gpu_of_each_engine, which puts a complete solver on each")) << text;
+    EXPECT_TRUE(says(text, "the measurement does NOT fit. To make it fit: use a coarser grid, or list GPUs with room in program.use_gpus, which puts a complete solver on each")) << text;
     EXPECT_FALSE(says(text, "gpu_index_that_holds_and_solves_this_field")) << "the fields' places are not used by a measurement with engines";
 }
 
@@ -835,7 +885,7 @@ TEST(ResourceEstimateTest, AnEnginesGpuThatHasNoRoomIsToldToListGpusWithRoom) {
 TEST(ResourceEstimateTest, AnEngineOnAGpuThisComputerLacksIsNamedWithTheSettingToChange) {
     const Estimate shared = resource_estimate::estimate(measurementSharedBetweenEnginesOn({0, 3}));
     EXPECT_EQ(lackingGpusMessage(shared, 2), "The configuration puts engines on GPU 3 (engine 2), and this computer has 2 GPUs, numbered 0 to 1. "
-                                             "Set lyapunov_exponents.gpu_of_each_engine to GPUs that this computer has.");
+                                             "Set program.use_gpus to GPUs that this computer has.");
     EXPECT_EQ(lackingGpusMessage(shared, 4), "");
     EXPECT_TRUE(says(lackingGpusMessage(shared, 0), "GPU 0 (engine 1) and GPU 3 (engine 2), and this computer has no CUDA GPU.")) << "the lacking GPUs are named in order";
     expectSettingNamesToExist(lackingGpusMessage(shared, 2));
@@ -880,7 +930,7 @@ TEST(ResourceEstimateTest, TheEstimateCountsTheRunsAtEveryPointOfTheRanges) {
 /// The report says how the runs divide between the points, and that they go one after the other, and takes the steps of every run.
 TEST(ResourceEstimateTest, TheReportOfARunOverRangesSaysHowManyRunsThereAreAtEachPointAndHowManyStepsTheyTakeInAll) {
     const std::string text = render(resource_estimate::estimate(runsOverRanges(3)), oneGpu(kPlentiful));
-    EXPECT_TRUE(says(text, "The file asks for 18 runs, 3 at each of the 6 points of the ranges, one after the other (program.number_of_runs), so the program takes up to 18000 in all.")) << text;
+    EXPECT_TRUE(says(text, "The file asks for 18 runs, 3 at each of the 6 points of the ranges, one after the other (program.what_to_do_with_this_file), so the program takes up to 18000 in all.")) << text;
     EXPECT_TRUE(says(text, "those of the 18 runs, which have a folder each")) << text;
     expectSettingNamesToExist(text);
     expectLinesToFit(text);
@@ -890,8 +940,8 @@ TEST(ResourceEstimateTest, TheReportOfARunOverRangesSaysHowManyRunsThereAreAtEac
 TEST(ResourceEstimateTest, OneRunAtEachPointOfTheRangesIsARunForEachPoint) {
     const Estimate over = resource_estimate::estimate(runsOverRanges(1));
     EXPECT_EQ(over.runs, 6);
-    EXPECT_EQ(describeTheRuns(over), "6 runs, one at each of the 6 points of the ranges, one after the other (program.number_of_runs)");
-    EXPECT_EQ(describeTheRuns(resource_estimate::estimate(runsOverRanges(3))), "18 runs, 3 at each of the 6 points of the ranges, one after the other (program.number_of_runs)");
+    EXPECT_EQ(describeTheRuns(over), "6 runs, one at each of the 6 points of the ranges, one after the other (program.what_to_do_with_this_file)");
+    EXPECT_EQ(describeTheRuns(resource_estimate::estimate(runsOverRanges(3))), "18 runs, 3 at each of the 6 points of the ranges, one after the other (program.what_to_do_with_this_file)");
 }
 
 /// Runs that go one after the other have no GPU of their own and are one worker, and take the steps of all of them in a row.
@@ -974,7 +1024,7 @@ TEST(ResourceEstimateTest, RunsThatGoAtTheSameTimeNeedTheComputerMemoryAndTheRep
 /// The report of runs at the same time says how they go, whose steps it counts, which GPU holds which run, and that the computer's memory is for all of them.
 TEST(ResourceEstimateTest, TheReportOfRunsAtTheSameTimeSaysHowTheyGoAndWhichGpusHoldThem) {
     const std::string text = render(resource_estimate::estimate(runsAtTheSameTimeOn(5, {0, 1})), twoGpus(kPlentiful));
-    EXPECT_TRUE(says(text, "The file asks for 5 runs, 2 at a time, on GPUs 0 and 1 (program.number_of_runs and program.gpu_of_each_run_at_the_same_time), so the busiest GPU takes up to 3000 in all.")) << text;
+    EXPECT_TRUE(says(text, "The file asks for 5 runs, 2 at a time, on GPUs 0 and 1 (program.what_to_do_with_this_file and program.use_gpus), so the busiest GPU takes up to 3000 in all.")) << text;
     EXPECT_TRUE(says(text, "holding run worker 1.")) << text;
     EXPECT_TRUE(says(text, "holding run worker 2.")) << text;
     EXPECT_TRUE(says(text, "That is for the 2 runs that go at the same time, which may all write a checkpoint at once.")) << text;
@@ -990,7 +1040,7 @@ TEST(ResourceEstimateTest, TheReportOfRunsOverRangesAtTheSameTimeSaysBoth) {
     const Estimate estimate = resource_estimate::estimate(config);
     EXPECT_EQ(estimate.runsInARow(), 9u);
     const std::string text = render(estimate, twoGpus(kPlentiful));
-    EXPECT_TRUE(says(text, "The file asks for 18 runs, 3 at each of the 6 points of the ranges, 2 at a time, on GPUs 0 and 1 (program.number_of_runs and program.gpu_of_each_run_at_the_same_time), "
+    EXPECT_TRUE(says(text, "The file asks for 18 runs, 3 at each of the 6 points of the ranges, 2 at a time, on GPUs 0 and 1 (program.what_to_do_with_this_file and program.use_gpus), "
                            "so the busiest GPU takes up to 9000 in all.")) << text;
 }
 
@@ -1001,7 +1051,7 @@ TEST(ResourceEstimateTest, TheReportOfRunsOneAfterTheOtherSaysNothingOfRunsAtThe
     const std::string text = render(resource_estimate::estimate(config), oneGpu(kPlentiful));
     EXPECT_FALSE(says(text, "run worker")) << text;
     EXPECT_FALSE(says(text, "go at the same time")) << text;
-    EXPECT_FALSE(says(text, "gpu_of_each_run_at_the_same_time")) << text;
+    EXPECT_FALSE(says(text, "program.use_gpus")) << text;
 }
 
 /// A GPU that has no room for the run on it is told that the run does not fit, and the advice is to list GPUs with room, not to move fields.
@@ -1009,7 +1059,7 @@ TEST(ResourceEstimateTest, ARunWorkersGpuThatHasNoRoomIsToldToListGpusWithRoom) 
     const Estimate together = resource_estimate::estimate(runsAtTheSameTimeOn(4, {0, 1}));
     const std::string text = render(together, twoGpus(gpuRow(together, 1).total() - 1));
     EXPECT_TRUE(says(text, "This computer's GPU 1 (Test GPU 1) has")) << text;
-    EXPECT_TRUE(says(text, "the run does NOT fit. To make it fit: use a coarser grid, or list GPUs with room in program.gpu_of_each_run_at_the_same_time, which makes a complete run on each, "
+    EXPECT_TRUE(says(text, "the run does NOT fit. To make it fit: use a coarser grid, or list GPUs with room in program.use_gpus, which makes a complete run on each, "
                            "and list a GPU only as often as it has room for runs")) << text;
     EXPECT_FALSE(says(text, "gpu_index_that_holds_and_solves_this_field")) << "the fields' places are not used by runs at the same time";
 }
@@ -1018,7 +1068,7 @@ TEST(ResourceEstimateTest, ARunWorkersGpuThatHasNoRoomIsToldToListGpusWithRoom) 
 TEST(ResourceEstimateTest, ARunOnAGpuThisComputerLacksIsNamedWithTheSettingToChange) {
     const Estimate together = resource_estimate::estimate(runsAtTheSameTimeOn(4, {0, 3}));
     EXPECT_EQ(lackingGpusMessage(together, 2), "The configuration puts runs on GPU 3 (run worker 2), and this computer has 2 GPUs, numbered 0 to 1. "
-                                               "Set program.gpu_of_each_run_at_the_same_time to GPUs that this computer has.");
+                                               "Set program.use_gpus to GPUs that this computer has.");
     EXPECT_EQ(lackingGpusMessage(together, 4), "");
     EXPECT_TRUE(says(lackingGpusMessage(together, 0), "GPU 0 (run worker 1) and GPU 3 (run worker 2), and this computer has no CUDA GPU.")) << "the lacking GPUs are named in order";
     expectSettingNamesToExist(lackingGpusMessage(together, 2));
@@ -1044,7 +1094,7 @@ TEST(ResourceEstimateTest, TheStepsOfMeasurementsThatGoAtTheSameTimeAreThoseOfTh
     const Estimate together = resource_estimate::estimate(config);
     EXPECT_EQ(together.steps, 52);
     const std::string text = render(together, twoGpus(kPlentiful));
-    EXPECT_TRUE(says(text, "The file asks for 4 runs, 2 at a time, on GPUs 0 and 1 (program.number_of_runs and program.gpu_of_each_run_at_the_same_time), so the busiest GPU takes 104 in all.")) << text;
+    EXPECT_TRUE(says(text, "The file asks for 4 runs, 2 at a time, on GPUs 0 and 1 (program.what_to_do_with_this_file and program.use_gpus), so the busiest GPU takes 104 in all.")) << text;
 }
 
 TEST(ResourceEstimateTest, TheReportNamesTheGridThePrecisionAndTheFieldsOfEachGpu) {
@@ -1210,11 +1260,11 @@ TEST(ResourceEstimateTest, EverySettingTheReportNamesIsARealSetting) {
     }
 }
 
-TEST(ResourceEstimateTest, TheReportSaysThatAnEarlyStopMeansFewerStepsAndHowToFindOutHowLongTheyTake) {
+TEST(ResourceEstimateTest, TheReportSaysThatAnEarlyStopMeansFewerSteps) {
     const SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
     const std::string text = render(resource_estimate::estimate(config), oneGpu(kPlentiful));
     EXPECT_TRUE(says(text, "fewer if every residual falls below numerics.stop_early_when_largest_residual_is_below first")) << text;
-    EXPECT_TRUE(says(text, "set program.what_to_do_with_this_file to \"measure_speed\" in the file and run it again")) << "it says how to find out how long they take";
+    EXPECT_FALSE(says(text, "measure_speed")) << "check_settings times the steps after the report, so the report need not say how to";
 }
 
 TEST(ResourceEstimateTest, AGpuThatTheComputerLacksIsNamedWithTheFieldsThatAreOnIt) {
@@ -1262,14 +1312,14 @@ TEST(SpeedReportTest, SeveralRunsTakeTheTimeOfOneRunAsManyTimes) {
     config.numberOfRuns = 3;
     const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
     EXPECT_TRUE(says(text, "The run: at most 1000 steps, so about 51.2 s of stepping and 1.84 s of setting up, 53.0 s in all.")) << text;
-    EXPECT_TRUE(says(text, "The file asks for 3 runs, one after the other (program.number_of_runs), so about 2.65 min in all.")) << text;
+    EXPECT_TRUE(says(text, "The file asks for 3 runs, one after the other (program.what_to_do_with_this_file), so about 2.65 min in all.")) << text;
     expectSettingNamesToExist(text);
     expectLinesToFit(text);
 }
 
 TEST(SpeedReportTest, ARunThatIsTheOnlyOneIsNotSaidToBeOneOfSeveral) {
     SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
-    EXPECT_FALSE(says(renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config), "program.number_of_runs"));
+    EXPECT_FALSE(says(renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config), "The file asks for"));
 }
 
 TEST(SpeedReportTest, TheReportSaysWhichPrecisionWasTimed) {
@@ -1308,7 +1358,7 @@ TEST(SpeedReportTest, WhatTheTimedStepsLeaveOutIsSaid) {
     config.runConservationChecks = true;
     config.conservationCheckEvery = 40;
     text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
-    EXPECT_TRUE(says(text, "The conservation check, which a run makes every 40 steps (diagnostics.conservation_check_every_this_many_time_steps)")) << text;
+    EXPECT_TRUE(says(text, "The conservation check, which a run makes every 40 steps (diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps)")) << text;
     EXPECT_TRUE(says(text, "takes longer than an ordinary step and is not in the timing.")) << text;
 }
 
@@ -1346,7 +1396,7 @@ TEST(SpeedReportTest, SeveralMeasurementsTakeTheTimeOfOneAsManyTimes) {
     SimulationConfig config = measurementOfTwoExponents();
     config.numberOfRuns = 3;
     const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
-    EXPECT_TRUE(says(text, "4.50 s in all. The file asks for 3 runs, one after the other (program.number_of_runs), so about 13.5 s in all.")) << text;
+    EXPECT_TRUE(says(text, "4.50 s in all. The file asks for 3 runs, one after the other (program.what_to_do_with_this_file), so about 13.5 s in all.")) << text;
 }
 
 /// The orthonormalization at the end of an interval is not timed, and the timed step is the one that the measurement takes: copied into the solver, stepped, and copied out.
@@ -1409,6 +1459,66 @@ TEST(TimedStepsRuleTest, TimingGoesOnUntilTheFewestStepsAreTimedAndTheSecondsAre
 TEST(UsageTextTest, TheUsageSaysWhatTheFileChoosesBetween) {
     const std::string usage = config_schema::usageText();
     EXPECT_TRUE(says(usage, "cfdSolver <config.json> Does what the file says to do with it: runs the simulation, unless the file's")) << usage;
-    EXPECT_TRUE(says(usage, "program.what_to_do_with_this_file asks for it to be checked, for a few steps to be timed, or for the largest grid to be found. "
+    EXPECT_TRUE(says(usage, "program.what_to_do_with_this_file asks for its settings to be checked and a few steps timed, or for the largest grid to be found. "
                             "A file that gives the settings of lyapunov_exponents measures the Lyapunov exponents in place of a run.")) << usage;
 }
+
+// ------------------------------------------------------------------------------------------------------------------
+// Whether this computer can time a few steps
+// ------------------------------------------------------------------------------------------------------------------
+
+/// A computer that has the GPU that the file names, with room for what the run needs there and for the computer's own memory, can time a few steps, and nothing is said.
+TEST(ResourceEstimateTest, ARunThatThisComputerCanTakeStepsOfIsNotRefusedATiming) {
+    const Estimate estimate = resource_estimate::estimate(configOf(XYZ<int>(4, 4, 4)));
+    EXPECT_EQ(resource_estimate::whyItCannotBeTimed(estimate, oneGpu(kPlentiful)), "");
+}
+
+/// A computer without a GPU cannot time the steps, and the reason is the message that names the GPU that the file puts the fields on and says what to change.
+TEST(ResourceEstimateTest, AComputerWithoutAGpuCannotTimeTheSteps) {
+    const Estimate estimate = resource_estimate::estimate(configOf(XYZ<int>(4, 4, 4)));
+    const std::string why = resource_estimate::whyItCannotBeTimed(estimate, machineWith(0, {}, kPlentiful, kPlentiful));
+    EXPECT_EQ(why, resource_estimate::lackingGpusMessage(estimate, 0));
+    EXPECT_TRUE(says(why, "this computer has no CUDA GPU")) << why;
+    EXPECT_TRUE(says(why, "Set gpu_index_that_holds_and_solves_this_field in each of those gpu sections to a GPU that this computer has.")) << why;
+}
+
+/// A file that puts a field on a GPU that this computer lacks cannot be timed here, and the reason says which GPU.
+TEST(ResourceEstimateTest, AGpuThatTheComputerLacksStopsTheTiming) {
+    SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
+    config.gpuVelocity = XYZ<FieldGpuConfig>(FieldGpuConfig{1, true}, FieldGpuConfig{1, true}, FieldGpuConfig{1, true});
+    const std::string why = resource_estimate::whyItCannotBeTimed(resource_estimate::estimate(config), oneGpu(kPlentiful));
+    EXPECT_TRUE(says(why, "GPU 1")) << why;
+    EXPECT_TRUE(says(why, "this computer has 1 GPU, numbered 0")) << why;
+}
+
+/// A GPU that has less room than the run needs there stops the timing, and the reason says how much it has, how much the run needs, and what to change.
+TEST(ResourceEstimateTest, AGpuWithTooLittleRoomStopsTheTiming) {
+    const Estimate estimate = resource_estimate::estimate(configOf(XYZ<int>(4, 4, 4)));
+    const std::string why = resource_estimate::whyItCannotBeTimed(estimate, oneGpu(100));
+    EXPECT_TRUE(says(why, "This computer's GPU 0 has 100 B free, and the run needs " + humanBytes(estimate.gpus[0].total()) + " on it.")) << why;
+    EXPECT_TRUE(says(why, "To make it fit: use a coarser grid, or ")) << why;
+}
+
+/// A measurement whose GPU has too little room for its states is told so in the same way, as a measurement.
+TEST(ResourceEstimateTest, AGpuWithTooLittleRoomForAMeasurementStopsTheTiming) {
+    const Estimate estimate = resource_estimate::estimate(measurementOfTwoExponents());
+    EXPECT_TRUE(says(resource_estimate::whyItCannotBeTimed(estimate, oneGpu(100)), "and the measurement needs ")) << "a measurement is not called a run";
+}
+
+/// A computer whose own memory is short of what writing a checkpoint takes cannot time a run; one that does not say how much memory it has can.
+TEST(ResourceEstimateTest, TooLittleComputerMemoryStopsTheTimingOfARun) {
+    const Estimate estimate = resource_estimate::estimate(configOf(XYZ<int>(4, 4, 4)));
+    ASSERT_GT(estimate.hostBytes, 1u);
+    const MachineResources oneGpuNoRoomForTheHost = machineWith(1, {{0, "Test GPU", kPlentiful, kPlentiful}}, estimate.hostBytes - 1, kPlentiful);
+    EXPECT_TRUE(says(resource_estimate::whyItCannotBeTimed(estimate, oneGpuNoRoomForTheHost), "of memory available, and the run needs up to " + humanBytes(estimate.hostBytes))) << "short";
+    const MachineResources unknownHost = machineWith(1, {{0, "Test GPU", kPlentiful, kPlentiful}}, std::nullopt, kPlentiful);
+    EXPECT_EQ(resource_estimate::whyItCannotBeTimed(estimate, unknownHost), "");
+}
+
+/// A measurement needs none of the computer's memory that a checkpoint takes, so a computer short of it can still time one.
+TEST(ResourceEstimateTest, AMeasurementIsNotStoppedByTheComputersMemory) {
+    const Estimate estimate = resource_estimate::estimate(measurementOfTwoExponents());
+    const MachineResources noHostMemory = machineWith(1, {{0, "Test GPU", kPlentiful, kPlentiful}}, 0, kPlentiful);
+    EXPECT_EQ(resource_estimate::whyItCannotBeTimed(estimate, noHostMemory), "");
+}
+

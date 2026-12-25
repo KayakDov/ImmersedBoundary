@@ -3,14 +3,14 @@
  * @ingroup cfd_solver
  * @brief What a run will need, worked out from its settings before anything is run: GPU memory, computer memory, disk space and time steps.
  *
- * A file that says to check it (program.what_to_do_with_this_file) gets this after the settings, so that a person can see whether a grid fits on the GPUs and the disk before
+ * A file that says "check_settings" (program.what_to_do_with_this_file) gets this after the settings, so that a person can see whether a grid fits on the GPUs and the disk before
  * waiting for a run to fail. The arithmetic follows the code that allocates and the code that writes: the fields a GPU holds are the
  * buffers GpuSolverBuilder allocates for them, and each file's length comes from the function of its writer that gives it
  * (CheckpointIO::sizeInBytes, ConvDdd::fileBytes, Tecplot::scalarFileBytes and the others). Tests compare every figure with what a real
  * run allocates and writes.
  *
  * The estimate is made from the settings alone. It says how many time steps there are and not how long they take, which depends on the GPU:
- * a file that says "measure_speed" times a few steps on the computer that runs it.
+ * a file that says "check_settings" times a few steps on the computer that runs it, if the file has no mistake and the computer can take them.
  */
 
 #ifndef CFDSOLVER_RESOURCEESTIMATE_H
@@ -77,14 +77,14 @@ struct Estimate {
     long long steps = 0;                 ///< The most time steps the run takes, counted as the run counts them from a clock at zero. For a measurement that several engines share, the steps of the busiest engine, which is how long it takes in steps.
     FieldSharing sharing = FieldSharing::Automatic; ///< gpu.how_gpus_share_fields.
     std::vector<GpuUse> gpus;            ///< Every GPU that holds a field, by index; for a measurement that several engines share, every GPU that an engine is on, which holds each of its engines, as "engine 1" and so on; for runs that go at the same time, every GPU that one is on, which holds each of its runs, as "run worker 1" and so on.
-    std::vector<int> engineGpus;         ///< The GPU of each engine of a measurement, in the order of lyapunov_exponents.gpu_of_each_engine; empty for a run, and for a measurement with one solver where the gpu settings put the fields.
-    std::vector<int> runGpus;            ///< The GPU of each run that goes at the same time as the others, in the order of program.gpu_of_each_run_at_the_same_time; empty for runs that go one after the other.
+    std::vector<int> engineGpus;         ///< The GPU of each engine of a measurement, in the order of program.use_gpus; empty for a run, and for a measurement with one solver where the gpu settings put the fields.
+    std::vector<int> runGpus;            ///< The GPU of each run that goes at the same time as the others, in the order of program.use_gpus; empty for runs that go one after the other.
     uint64_t hostBytes = 0;              ///< The most computer memory the run holds at one moment, which is when a checkpoint is written.
     std::vector<FileUse> files;          ///< Every kind of file the run writes.
     uint64_t replacementBytes = 0;       ///< What a file being replaced takes beside the old one: the longer of the checkpoints, which are written beside their old copies.
-    int runs = 1;                        ///< How many runs the file asks for in all: program.number_of_runs at each point of its ranges, each run with a folder of its own.
+    int runs = 1;                        ///< How many runs the file asks for in all: the number in program.what_to_do_with_this_file at each point of its ranges, each run with a folder of its own.
     size_t sweepPoints = 1;              ///< How many points the ranges of the physics section make; one for a file with none.
-    int runsAtEachPoint = 1;             ///< program.number_of_runs.
+    int runsAtEachPoint = 1;             ///< The number of runs in program.what_to_do_with_this_file.
     std::optional<LyapunovPlan> measurement; ///< What the file measures if it gives the settings of lyapunov_exponents, which it does in place of running: then `steps` counts the steps of the measurement, and no file is written.
     uint64_t stateBytes = 0;             ///< One state of the flow, the nine arrays of a checkpoint, when the file measures the exponents; zero for a run.
 
@@ -138,8 +138,8 @@ std::string kindOfWork(const Estimate& estimate);
 /**
  * @param estimate What the file asks for.
  * @return What the file asks for in all, as the part of a sentence that follows "The file asks for": the number of runs and, where ranges make several points, how they are divided between the
- * points, and how they go, with the settings that say so: "10 runs, one after the other (program.number_of_runs)", or "225 runs, 5 at each of the 45 points of the ranges, 2 at a time, on GPUs 0
- * and 1 (program.number_of_runs and program.gpu_of_each_run_at_the_same_time)".
+ * points, and how they go, with the settings that say so: "10 runs, one after the other (program.what_to_do_with_this_file)", or "225 runs, 5 at each of the 45 points of the ranges, 2 at a time, on GPUs 0
+ * and 1 (program.what_to_do_with_this_file and program.use_gpus)".
  */
 std::string describeTheRuns(const Estimate& estimate);
 
@@ -169,8 +169,7 @@ uint64_t gpuBytesNeeded(const Estimate& estimate, const GpuUse& use, const Machi
  * @param estimate What a run needs.
  * @param gpuCount How many CUDA GPUs this computer has.
  * @return A message that names the GPUs the run puts fields on and this computer lacks, with the fields, and says what to change; for a measurement with engines, the GPUs that it puts engines
- * on, with the engines, and that lyapunov_exponents.gpu_of_each_engine is what to change; for runs that go at the same time, the GPUs that it puts runs on, and that
- * program.gpu_of_each_run_at_the_same_time is what to change; empty if this computer has them all.
+ * on, with the engines, and for runs that go at the same time, the GPUs that it puts runs on, and that program.use_gpus is what to change in both; empty if this computer has them all.
  */
 std::string lackingGpusMessage(const Estimate& estimate, int gpuCount);
 
@@ -188,7 +187,22 @@ std::string lackingGpusMessage(const SimulationConfig& config);
 void requireTheGpus(const SimulationConfig& config);
 
 /**
- * @brief Writes the estimate as the text that a file that says to check it prints, with what this computer has beside each figure.
+ * @param estimate What a run, or a measurement of the Lyapunov exponents, needs.
+ * @param machine What this computer has.
+ * @return Why this computer cannot take a few steps of the run, or of the measurement, as the file asks, to time them: it lacks a GPU that the file names, a GPU that it has is short of
+ * the memory that the work needs there, or the computer's own memory is short of what a run needs; with what to change, where the file can change it. Empty if nothing stops it. A GPU or
+ * a memory that the computer did not say anything about does not stop it.
+ */
+std::string whyItCannotBeTimed(const Estimate& estimate, const MachineResources& machine);
+
+/**
+ * @param config A run's configuration.
+ * @return What whyItCannotBeTimed(const Estimate&, const MachineResources&) says for the estimate of the configuration and what this computer has. Asks CUDA about the GPUs.
+ */
+std::string whyItCannotBeTimed(const SimulationConfig& config);
+
+/**
+ * @brief Writes the estimate as the text that a file that says "check_settings" prints, with what this computer has beside each figure.
  * @param estimate What the run needs.
  * @param machine What this computer has.
  * @return The text, ending in a newline.

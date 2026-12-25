@@ -54,9 +54,8 @@ inline const char* precisionName(Precision precision) { return precision == Prec
 
 /// @brief What the program does with a configuration file: program.what_to_do_with_this_file.
 enum class WhatToDo {
-    Run,          ///< Runs the simulation that the file describes; a file that gives the settings of lyapunov_exponents measures the Lyapunov exponents of that flow instead, and writes nothing.
-    Check,        ///< Reads the file, lists every setting and what the run needs, and runs nothing.
-    MeasureSpeed, ///< Takes a few steps on this computer, times them and says how long the run will take; writes nothing.
+    Run,             ///< Runs the simulation that the file describes; a file that gives the settings of lyapunov_exponents measures the Lyapunov exponents of that flow instead, and writes a file only if lyapunovProgressEvery asks for one.
+    CheckSettings,   ///< Reads the file and lists every setting; if the file has no mistake, also says what the run needs, and times a few steps on this computer to say how long the run will take. Runs nothing and writes nothing.
     FindLargestGrid  ///< Says the largest grid that this computer's GPUs hold at this file's precision; runs nothing.
 };
 
@@ -88,11 +87,11 @@ struct FieldGpuConfig {
 /// @brief The most extra history probes a run can have. Each keeps a file open for the whole run, and an operating system allows a program only so many open files, often about a thousand.
 constexpr size_t kMaxExtraHistoryProbes = 100;
 
-/// @brief The dotted name of the setting that lists the GPU of each engine of a measurement of the Lyapunov exponents, as the messages that name it write it.
-constexpr const char* kEngineGpusSetting = "lyapunov_exponents.gpu_of_each_engine";
+/// @brief The dotted name of the setting that lists the GPUs that the program uses, for runs at the same time or for the engines of one measurement, as the messages that name it write it.
+constexpr const char* kUseGpusSetting = "program.use_gpus";
 
-/// @brief The dotted name of the setting that lists the GPU of each run that is made at the same time as the others, as the messages that name it write it.
-constexpr const char* kRunGpusSetting = "program.gpu_of_each_run_at_the_same_time";
+/// @brief What SimulationConfig::checkpointEvery holds when the file says false: no step is a multiple of it, so only the checkpoint at the end of the run is written.
+constexpr int kNoCheckpointsWhileRunning = std::numeric_limits<int>::max();
 
 /**
  * @ingroup cfd_solver
@@ -127,11 +126,12 @@ struct LyapunovSettings {
 struct SimulationConfig {
     WhatToDo whatToDo = WhatToDo::Run; ///< What the program does with the file; not in the original, which only ran. Only carryOutWhatTheFileSays() reads it: runSimulation() runs whatever it holds.
     LyapunovSettings lyapunov;         ///< What a measurement of the Lyapunov exponents measures; a configuration that gives every one of them is one that measures, whatever whatToDo says to do with it.
-    int numberOfRuns = 1;              ///< How many runs, or measurements of the exponents, "run" makes at each point of the sweep, and that "check", "measure_speed" and the reports count; not in the original.
+    int numberOfRuns = 1;              ///< How many runs, or measurements of the exponents, "run" makes at each point of the sweep, and that "check_settings" and the reports count: the number in brackets after program.what_to_do_with_this_file, as in run(8); not in the original.
     int runNumber = 1;                 ///< Which of the numberOfRuns runs at its point this is, counting from 1: the number that its seed is drawn from. Not a setting of the file: the program sets it on the copy of the configuration that each run gets.
 
     /// The GPU of each run that is made at the same time as the others: each GPU listed makes one run at a time, and takes the next run that has not begun when it has finished one. Absent for runs one after the other,
-    /// each with the fields where the gpu settings put them. A GPU may be listed twice. Not in the original.
+    /// each with the fields where the gpu settings put them. A GPU may be listed twice. This is program.use_gpus for a file that makes several runs; for one measurement of the exponents the loader moves the list to
+    /// lyapunov.gpuOfEachEngine. Not in the original.
     std::optional<std::vector<int>> gpuOfEachRunAtTheSameTime;
 
     /// The constants of the physics that the file gives as a range, looped over: every point of the loops gets numberOfRuns runs. Each such constant holds the first value of its range here; the run of a point gets the values of its point.
@@ -150,7 +150,7 @@ struct SimulationConfig {
     bool divideGravitationalScaleByHartmann = false;
 
     /// ItMax of the original's Conv.dat has no member: the original reads it and never uses it, so a run ends at the end time or when the residuals are small.
-    double epsConvergence = 1e-6; ///< EpsCnv: the run stops once every residual is below it.
+    double epsConvergence = 1e-6; ///< EpsCnv: the run stops once every residual is below it; 0 never stops it, which the file writes as false or 0.
     double timeStep = 1e-4;       ///< Htime.
     double runDuration = 0.1;     ///< Time: the simulated time this run adds, numerics.total_time.
     int printEvery = 1000;        ///< Iterations between progress reports; Iprint's magnitude.
@@ -159,7 +159,7 @@ struct SimulationConfig {
     /// The original's commented-out `max(RDP, RNSx, RNSy, RNSz, RTmpr)` in Solution_time_Q2D.f90.
     bool includePressureCorrectionInConvergence = false;
 
-    bool runConservationChecks = false;    ///< Icheck: print the conservation checks of check_3D.f90.
+    bool runConservationChecks = false;    ///< Icheck: print the conservation checks of check_3D.f90; the file gives this and conservationCheckEvery as one setting, false or the number of steps.
     int conservationCheckEvery = 1;        ///< Steps between checks; the original checks every step.
 
     bool temperatureStationary = false; ///< Istat: drops the temperature's time derivative.
@@ -203,22 +203,23 @@ struct SimulationConfig {
     RestartFormat restartFormat = RestartFormat::DetectFromFile; ///< Layout of restartFile.
     bool restartResetClock = false;         ///< The commented `Tstart = 0.d0` of init_3D.f90: resume with the clock at zero.
     bool interpolateRestartOntoThisGrid = false; ///< Accept a restartFile written for another grid and interpolate it onto this one, as Mesh_Intrp.f90 does.
-    int checkpointEvery = 1000;             ///< Iterations between checkpoints; the original's Iprint, for Conv.ddd.
+    int checkpointEvery = 1000;             ///< Iterations between checkpoints; the original's Iprint, for Conv.ddd. kNoCheckpointsWhileRunning, which the file writes as false or 0, leaves only the checkpoint at the end.
     bool alsoWriteConvDdd = true;           ///< Write the original's Conv.ddd beside checkpoint.cfdc, at the same moments. On, as the original's Outp does it every Iprint steps and at the end.
 
     /// The folder the run writes its files into. It is not a setting of the file: the program makes the run's folder, output_1, output_2 and so on, and puts its name here; a run
     /// that something else starts, such as a test, names its own folder. The folder is made if it is missing. For a configuration that is only being checked it is the folder
     /// that the run's own folder would be made in, which is where the free disk space is measured.
     std::string outputDirectory = ".";
-    bool writeSerieAndHistory = true; ///< Serie.dat and History.dat; costs two reductions and two probes per iteration.
+    bool writeSerieAndHistory = true; ///< Serie.dat and History.dat; costs two reductions and two probes per iteration. The file gives this and serieEvery as one setting, false or the number of steps.
     int serieEvery = 1;               ///< Steps between lines of Serie.dat and History.dat: the original's Nwrite, whose guard it comments out.
     bool writeFieldSnapshots = false; ///< Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat at the end of the run.
-    int snapshotEvery = 0;            ///< The same six files, written into a folder of their own after every step whose number is a multiple of this; 0 writes none. Not in the original.
+    int snapshotEvery = 0;            ///< The same six files, written into a folder of their own after every step whose number is a multiple of this; 0 writes none, which the file writes as false or 0. Not in the original.
     bool writeSteadyStateDdd = false; ///< The commented `Write (4)` lines of ConvMain_3D_Q2D.f90: SteadyState.ddd.
     bool writePressureAverage = false; ///< The commented Pres_av.dat write of Plot_Amplitude.
     bool writeCpuTime = false;         ///< Cpu.dat, which the original opens and never writes: the integration's wall-clock seconds. The "Time integration lasted" line goes to the screen whatever this says, as in the original.
     bool addConductionProfileToYAverage = false; ///< The commented Teta lines of Yaverage.f90.
     bool printInitialDiagnostics = true; ///< The "Initial: Nu= Ekin=" line of Solution_time_Q2D.f90, which the original prints on the screen at every run.
+    int lyapunovProgressEvery = 0;       ///< For a measurement of the Lyapunov exponents: the intervals between the lines of Lyapunov.dat, which the measurement writes in a folder of its own as it goes; 0 writes no file and makes no folder, which the file writes as false or 0. Not in the original.
     bool printMeshTables = true;         ///< PrMesh's tables of prmesh.f90, which the original writes to Conv.out at every run.
 
     /// @return The extent of the cavity along x, y and z: the aspect ratio, the width ratio and 1, which is the height.
@@ -248,8 +249,11 @@ struct SimulationConfig {
     /// @return How many runs are made at the same time: as many as the file lists GPUs for, or one.
     size_t runsAtTheSameTime() const { return gpuOfEachRunAtTheSameTime ? gpuOfEachRunAtTheSameTime->size() : 1; }
 
-    /// @return Whether the file gives the settings of lyapunov_exponents, so that "run" measures the Lyapunov exponents of the flow in place of running it, and "check" and "measure_speed" say what that takes.
+    /// @return Whether the file gives the settings of lyapunov_exponents, so that "run" measures the Lyapunov exponents of the flow in place of running it, and "check_settings" says what that takes.
     bool measuresLyapunovExponents() const { return lyapunov.isComplete(); }
+
+    /// @return Whether a measurement of the Lyapunov exponents writes its progress to Lyapunov.dat as it goes, in a folder of its own.
+    bool writesLyapunovProgress() const { return measuresLyapunovExponents() && lyapunovProgressEvery > 0; }
 
     /// @return The tanh clustering strength along `axis` (0 = x, 1 = y, 2 = z).
     double stretchingAlong(size_t axis) const {

@@ -26,15 +26,21 @@ std::string threeDigits(double value) {
     return text;
 }
 
+/// @return What the run writes while it goes, in words: a checkpoint every so many steps, or only the checkpoint at its end.
+std::string checkpointWords(const SimulationConfig& config) {
+    if (config.checkpointEvery == kNoCheckpointsWhileRunning) return "no checkpoint while the run goes";
+    return "a checkpoint every " + std::to_string(config.checkpointEvery) + " steps";
+}
+
 /// @return The sentences about what the timed steps leave out of the projection and what they include.
 std::string notIncluded(const SimulationConfig& config) {
-    std::string text = "Not included, and added to this: writing the files (a checkpoint every " + std::to_string(config.checkpointEvery) +
-                       " steps, the lines of Serie.dat and History.dat, and everything written at the end of the run) and printing. "
+    std::string text = "Not included, and added to this: writing the files (" + checkpointWords(config) +
+                       ", the lines of Serie.dat and History.dat, and everything written at the end of the run) and printing. "
                        "The timed steps do include the work that a run does on the GPUs at every step: the time scheme, the quantities that Serie.dat and History.dat record, "
                        "and the time averages, where those are on.";
     if (config.runConservationChecks)
         text += " The conservation check, which a run makes every " + std::to_string(config.conservationCheckEvery) +
-                " steps (diagnostics.conservation_check_every_this_many_time_steps), takes longer than an ordinary step and is not in the timing.";
+                " steps (diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps), takes longer than an ordinary step and is not in the timing.";
     return text;
 }
 

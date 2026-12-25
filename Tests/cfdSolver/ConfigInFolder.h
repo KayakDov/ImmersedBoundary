@@ -26,7 +26,7 @@ inline SimulationConfig configInFolder(const std::string& folder, const std::str
 
 /**
  * @param text The text of a configuration file that gives no program section.
- * @param what What to give program.what_to_do_with_this_file: "run", "check", "measure_speed" or "find_largest_grid".
+ * @param what What to give program.what_to_do_with_this_file: "run", "check_settings" or "find_largest_grid".
  * @return `text`, with a program section that gives the setting added at its start.
  */
 inline std::string sayingToDo(std::string text, const std::string& what) {
@@ -36,7 +36,7 @@ inline std::string sayingToDo(std::string text, const std::string& what) {
 
 /**
  * @param text The text of a configuration file whose program section begins with `"program": {`.
- * @param setting A setting of the program section as the file writes it, such as `"number_of_runs": 3`.
+ * @param setting A setting of the program section as the file writes it, such as `"use_gpus": [0, 1]`.
  * @return `text`, with the setting added at the start of its program section.
  */
 inline std::string withInProgramSection(std::string text, const std::string& setting) {
@@ -47,14 +47,14 @@ inline std::string withInProgramSection(std::string text, const std::string& set
 
 /**
  * @param text The text of a configuration file whose program section begins with `"program": {`.
- * @param runs What to give program.number_of_runs.
+ * @param runs How many runs to ask for, as earlier versions asked for them, in program.number_of_runs, which the loader reads as the number in brackets after the action.
  * @return `text`, with the setting added at the start of its program section.
  */
 inline std::string askingForRuns(std::string text, int runs) { return withInProgramSection(std::move(text), "\"number_of_runs\": " + std::to_string(runs)); }
 
 /**
  * @param text The text of a configuration file whose program section begins with `"program": {`.
- * @param gpus What to give program.gpu_of_each_run_at_the_same_time, written as a list such as "[0, 1]".
+ * @param gpus What to give program.gpu_of_each_run_at_the_same_time, which earlier versions gave the GPUs of the runs in and the loader reads as program.use_gpus, written as a list such as "[0, 1]".
  * @return `text`, with the setting added at the start of its program section.
  */
 inline std::string runningAtTheSameTimeOn(std::string text, const std::string& gpus) { return withInProgramSection(std::move(text), "\"gpu_of_each_run_at_the_same_time\": " + gpus); }

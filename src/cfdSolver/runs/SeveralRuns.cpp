@@ -94,7 +94,7 @@ void requireRunOfTheFile(const SimulationConfig& config, int runNumber) {
 
 /// @throws std::invalid_argument if the file asks for fewer than one run at each point.
 void requireRuns(const SimulationConfig& config) {
-    if (config.numberOfRuns < 1) throw std::invalid_argument("program.number_of_runs is " + std::to_string(config.numberOfRuns) + ", and must be at least 1");
+    if (config.numberOfRuns < 1) throw std::invalid_argument("the number of runs in program.what_to_do_with_this_file is " + std::to_string(config.numberOfRuns) + ", and must be at least 1");
 }
 
 /// @brief Does `carry` for run `runNumber`; a failure of one of several runs says which run failed.

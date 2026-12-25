@@ -183,14 +183,14 @@ TEST(SweepRunsTest, AFileWithRangesOfOneNumberAndOneRunHasNoLineOnRuns) {
 
 TEST(SweepRunsTest, TheNoteOnTheRunsSaysThePointsTheRunsAtEachAndTheSeedsOfTheFirstAndTheLastStart) {
     EXPECT_EQ(several_runs::noteOnTheRuns(usualFile()),
-              "The file asks for 12 runs, 2 at each of the 6 points of the ranges, one after the other (program.number_of_runs), over physics.grashof (2 values: 1000, 2000) and "
+              "The file asks for 12 runs, 2 at each of the 6 points of the ranges, one after the other (program.what_to_do_with_this_file), over physics.grashof (2 values: 1000, 2000) and "
               "physics.hartmann (3 values: 100, 200, 300): at each point, start n draws its random starting values with the seed initial.random_seed + n - 1, which is 100 for the first "
               "start and 101 for the last.");
 }
 
 TEST(SweepRunsTest, TheNoteOnTheRunsOfOneStartAtEachPointSaysThatTheRunsDifferInTheirConstantsOnly) {
     EXPECT_EQ(several_runs::noteOnTheRuns(fileOf(1, true)),
-              "The file asks for 6 runs, one at each of the 6 points of the ranges, one after the other (program.number_of_runs), over physics.grashof (2 values: 1000, 2000) and "
+              "The file asks for 6 runs, one at each of the 6 points of the ranges, one after the other (program.what_to_do_with_this_file), over physics.grashof (2 values: 1000, 2000) and "
               "physics.hartmann (3 values: 100, 200, 300): every run draws its random starting values with the seed 100, so they differ in their constants only.");
 }
 
@@ -202,7 +202,7 @@ TEST(SweepRunsTest, TheNoteOnTheRunsSaysWhenNothingIsRandomThatTheRunsAtAPointAr
 TEST(SweepRunsTest, TheNoteOnTheRunsSaysHowTheRunsGoAtTheSameTimeOnSeveralGpus) {
     SimulationConfig config = usualFile();
     config.gpuOfEachRunAtTheSameTime = std::vector<int>{0, 1};
-    EXPECT_TRUE(contains(several_runs::noteOnTheRuns(config), "12 runs, 2 at each of the 6 points of the ranges, 2 at a time, on GPUs 0 and 1 (program.number_of_runs and program.gpu_of_each_run_at_the_same_time)"))
+    EXPECT_TRUE(contains(several_runs::noteOnTheRuns(config), "12 runs, 2 at each of the 6 points of the ranges, 2 at a time, on GPUs 0 and 1 (program.what_to_do_with_this_file and program.use_gpus)"))
         << several_runs::noteOnTheRuns(config);
 }
 
@@ -242,7 +242,7 @@ TEST(SweepRunsTest, ConvOutOfARunOfAFileWithoutRangesSaysItIsOneOfTheRunsOfProgr
     SimulationConfig config = fileOf(3, true);
     config.sweep.clear("physics.grashof");
     config.sweep.clear("physics.hartmann");
-    EXPECT_EQ(starting_fields::notesOnTheStart(several_runs::configOfRun(config, 2)).front(), " This is run 2 of 3 (program.number_of_runs).");
+    EXPECT_EQ(starting_fields::notesOnTheStart(several_runs::configOfRun(config, 2)).front(), " This is run 2 of 3 (program.what_to_do_with_this_file).");
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -388,5 +388,5 @@ TEST(SweepRunsTest, MoreListedGpusThanRunsIsNoTroubleAndMakesEveryRunOnce) {
 TEST(SweepRunsTest, FewerThanOneRunIsRefusedByTheLoopAtTheSameTimeToo) {
     SimulationConfig config;
     config.numberOfRuns = 0;
-    EXPECT_EQ(invalidArgumentOf([&] { several_runs::forEachRunOnWorkers(config, {0, 1}, [](const SimulationConfig&) {}); }), "program.number_of_runs is 0, and must be at least 1");
+    EXPECT_EQ(invalidArgumentOf([&] { several_runs::forEachRunOnWorkers(config, {0, 1}, [](const SimulationConfig&) {}); }), "the number of runs in program.what_to_do_with_this_file is 0, and must be at least 1");
 }

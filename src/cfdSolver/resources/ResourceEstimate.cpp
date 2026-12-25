@@ -19,6 +19,7 @@
 #include "src/cfdSolver/config/SimulationConfigSchema.h"
 #include "src/cfdSolver/fields/StaggeredGrid.h"
 #include "src/cfdSolver/lyapunov/EngineShares.h"
+#include "src/cfdSolver/lyapunov/LyapunovProgressFile.h"
 #include "src/cfdSolver/output/RunLog.h"
 #include "src/cfdSolver/output/Tecplot.h"
 #include "src/cfdSolver/runs/RunWords.h"
@@ -426,13 +427,23 @@ void addTheStatesOfTheMeasurement(const LyapunovPlan& plan, Estimate& result) {
     else addTheStatesOfTheEngines(plan, result);
 }
 
-/// @brief Says what a measurement of the Lyapunov exponents needs: its steps, and the states that it keeps on the GPUs, in place of any file.
+/// @brief Adds the file that a measurement writes as it goes, Lyapunov.dat, if the configuration has it written.
+void addTheProgressFile(const SimulationConfig& config, const LyapunovPlan& plan, Estimate& result) {
+    if (!config.writesLyapunovProgress()) return;
+    const size_t every = (size_t)config.lyapunovProgressEvery;
+    addFiles(result.files, lyapunov_progress::kFileName,
+             "the progress of the measurement: at most " + std::to_string(lyapunov_progress::linesOfTheFile(plan, every)) + " lines, one every " + std::to_string(every) + " intervals",
+             lyapunov_progress::largestFileBytes(plan, every), 1, false);
+}
+
+/// @brief Says what a measurement of the Lyapunov exponents needs: its steps, and the states that it keeps on the GPUs, and the file of its progress, if it writes one.
 void addWhatAMeasurementNeeds(const SimulationConfig& config, uint64_t bytesPerNumber, Estimate& result) {
     const LyapunovPlan plan = LyapunovPlan::from(config.lyapunov);
     result.measurement = plan;
     result.steps = (long long)plan.solverStepsOn(result.engines());
     result.stateBytes = stateBytesOf(config, bytesPerNumber);
     addTheStatesOfTheMeasurement(plan, result);
+    addTheProgressFile(config, plan, result);
 }
 
 } // namespace
@@ -505,8 +516,7 @@ std::string whatTheConfigurationPuts(const Estimate& estimate) {
 
 /// @return What to change when a GPU that the configuration puts fields, engines or runs on is lacking.
 std::string whatToChangeForALackingGpu(const Estimate& estimate) {
-    if (!estimate.runGpus.empty()) return std::string("Set ") + kRunGpusSetting + " to GPUs that this computer has.";
-    if (!estimate.engineGpus.empty()) return std::string("Set ") + kEngineGpusSetting + " to GPUs that this computer has.";
+    if (!estimate.runGpus.empty() || !estimate.engineGpus.empty()) return std::string("Set ") + kUseGpusSetting + " to GPUs that this computer has.";
     return "Set gpu_index_that_holds_and_solves_this_field in each of those gpu sections to a GPU that this computer has.";
 }
 
@@ -548,11 +558,6 @@ std::string stepsOfAllTheRuns(const Estimate& estimate) {
            std::to_string((long long)estimate.runsInARow() * estimate.steps) + " in all.";
 }
 
-/// @return What the report says to do to learn how long the steps take, after a blank line.
-std::string howToTimeTheSteps() {
-    return "\n\nTo time a few steps on this computer, set program.what_to_do_with_this_file to \"measure_speed\" in the file and run it again.";
-}
-
 /// @return The part of the sentence on a measurement's steps that says where the number comes from: the warm-up, and the paths of every interval.
 std::string whereTheStepsOfAMeasurementComeFrom(const LyapunovPlan& plan) {
     return std::to_string(plan.warmupSteps) + " of warm-up (lyapunov_exponents.warm_up_time_steps_before_measuring) and then " + std::to_string(plan.numExponents) +
@@ -564,7 +569,7 @@ std::string whereTheStepsOfAMeasurementComeFrom(const LyapunovPlan& plan) {
 std::string enginesSharePathsSentence(const Estimate& estimate) {
     if (estimate.engines() < 2) return "";
     const size_t paths = estimate.measurement->numExponents + 1, engines = estimate.engines();
-    return " They are shared between " + std::to_string(engines) + " engines, a complete solver on each GPU that " + kEngineGpusSetting + " lists, which step at the same time: the busiest has " +
+    return " They are shared between " + std::to_string(engines) + " engines, a complete solver on each GPU that " + kUseGpusSetting + " lists, which step at the same time: the busiest has " +
            std::to_string(engine_shares::mostPathsOfAnEngine(paths, engines)) + " of the " + std::to_string(paths) + " paths of every interval, so the measurement takes as long as " +
            std::to_string(estimate.steps) + " steps in a row.";
 }
@@ -583,7 +588,7 @@ std::string measurementStepsSentence(const Estimate& estimate) {
     return "Time steps: " + std::to_string(plan.solverSteps()) + " steps of the solver" + (estimate.engines() > 1 ? " in all" : "") + ", which are " + whereTheStepsOfAMeasurementComeFrom(plan) + "." +
            enginesSharePathsSentence(estimate) + unequalSharesSentence(estimate) + " The exponents are averaged over the simulated time of the intervals, " +
            shortNumber((double)(plan.numIntervals * plan.stepsPerInterval) * estimate.timeStep) + "." + stepsOfAllTheRuns(estimate) +
-           " How long the steps take depends on the GPU and the grid, which the settings do not say." + howToTimeTheSteps();
+           " How long the steps take depends on the GPU and the grid, which the settings do not say.";
 }
 
 /// @return The sentence that says how many steps a run takes and where the number comes from.
@@ -591,7 +596,7 @@ std::string runStepsSentence(const Estimate& estimate) {
     std::ostringstream text;
     text << "Time steps: at most " << estimate.steps << " (numerics.total_time " << shortNumber(estimate.runDuration) << " divided by numerics.time_step_size "
          << shortNumber(estimate.timeStep) << "), fewer if every residual falls below numerics.stop_early_when_largest_residual_is_below first." << stepsOfAllTheRuns(estimate) << " "
-         << "How long they take depends on the GPU and the grid, which the settings do not say." << howToTimeTheSteps();
+         << "How long they take depends on the GPU and the grid, which the settings do not say.";
     return text.str();
 }
 
@@ -602,8 +607,8 @@ std::string stepsSentence(const Estimate& estimate) { return estimate.measuremen
 /// engines to GPUs with room, or the runs that go at the same time.
 std::string movingFieldsAdvice(const Estimate& estimate) {
     if (!estimate.runGpus.empty())
-        return std::string("list GPUs with room in ") + kRunGpusSetting + ", which makes a complete run on each, and list a GPU only as often as it has room for runs";
-    if (!estimate.engineGpus.empty()) return std::string("list GPUs with room in ") + kEngineGpusSetting + ", which puts a complete solver on each";
+        return std::string("list GPUs with room in ") + kUseGpusSetting + ", which makes a complete run on each, and list a GPU only as often as it has room for runs";
+    if (!estimate.engineGpus.empty()) return std::string("list GPUs with room in ") + kUseGpusSetting + ", which puts a complete solver on each";
     if (estimate.measurement) return "put every field on one GPU with room, by giving each gpu_index_that_holds_and_solves_this_field setting of the gpu sections the same value";
     return "move fields to a GPU with room with the gpu_index_that_holds_and_solves_this_field settings of the gpu sections";
 }
@@ -773,16 +778,12 @@ std::string hostMemoryText(const Estimate& estimate, const MachineResources& mac
     return estimate.measurement ? measurementHostMemoryText(indent) : runHostMemoryText(estimate, machine, indent);
 }
 
-/// @return The sentence on what the files take at the end: of the run, or of each run and of all of them when the file asks for several.
+/// @return The sentence on what the files take at the end: of the run or measurement, or of each and of all of them when the file asks for several.
 std::string filesTakeSentence(const Estimate& estimate) {
-    if (estimate.runs <= 1) return "At the end of the run the files take " + humanBytes(estimate.filesBytes()) + ".";
-    return "At the end of each run the files take " + humanBytes(estimate.filesBytes()) + ", and those of the " + std::to_string(estimate.runs) +
-           " runs, which have a folder each, take " + humanBytes(estimate.allFilesBytes()) + ".";
-}
-
-/// @return The sentence about the disk of a measurement of the Lyapunov exponents, which writes no file.
-std::string measurementDiskText(const std::string& indent) {
-    return config_schema::wrapText("Disk space: none. A measurement of the Lyapunov exponents writes no file and makes no folder.", 100, indent);
+    const std::string kind = kindOfWork(estimate);
+    if (estimate.runs <= 1) return "At the end of the " + kind + " the files take " + humanBytes(estimate.filesBytes()) + ".";
+    return "At the end of each " + kind + " the files take " + humanBytes(estimate.filesBytes()) + ", and those of the " + std::to_string(estimate.runs) +
+           " " + kind + "s, which have a folder each, take " + humanBytes(estimate.allFilesBytes()) + ".";
 }
 
 /// @return The size of a kind of file as the list of files shows it, with "up to" before a size that is an upper bound.
@@ -799,12 +800,16 @@ std::string fileListText(const Estimate& estimate, const std::string& deeper) {
     return list;
 }
 
+/// @return The sentence on whether the computer's disk has room for what the estimate needs of it, with a space before it; nothing if that is not known.
+std::string diskFreeSentence(const Estimate& estimate, const MachineResources& machine) {
+    if (!machine.diskFreeBytes) return "";
+    return " The disk of " + machine.diskFolder + " has " + humanBytes(*machine.diskFreeBytes) + " free: " + enoughSentence(estimate.diskBytes(), *machine.diskFreeBytes);
+}
+
 /// @return The sentence on what the files and the replaced checkpoint take at most, and whether the computer's disk has room for it, if that is known.
 std::string diskSentence(const Estimate& estimate, const MachineResources& machine) {
-    std::string disk = filesTakeSentence(estimate) + " A checkpoint is written beside the one it replaces, so " +
-                       humanBytes(estimate.replacementBytesAtOnce()) + " more is in use for a moment: " + humanBytes(estimate.diskBytes()) + " must be free.";
-    if (machine.diskFreeBytes) disk += " The disk of " + machine.diskFolder + " has " + humanBytes(*machine.diskFreeBytes) + " free: " + enoughSentence(estimate.diskBytes(), *machine.diskFreeBytes);
-    return disk;
+    return filesTakeSentence(estimate) + " A checkpoint is written beside the one it replaces, so " + humanBytes(estimate.replacementBytesAtOnce()) + " more is in use for a moment: " +
+           humanBytes(estimate.diskBytes()) + " must be free." + diskFreeSentence(estimate, machine);
 }
 
 /// @return The list of files of a run, each with its size, and the sentence about the disk.
@@ -813,9 +818,21 @@ std::string runDiskText(const Estimate& estimate, const MachineResources& machin
            config_schema::wrapText(diskSentence(estimate, machine), 100, deeper);
 }
 
-/// @return The list of files, each with its size, and the sentence about the disk; for a measurement, that it takes none.
+/// @return The list of the files of a measurement that writes its progress, which is one, and the sentence about the disk.
+std::string measurementFilesDiskText(const Estimate& estimate, const MachineResources& machine, const std::string& indent, const std::string& deeper) {
+    return config_schema::wrapText("Disk space for the progress of each measurement, in a new folder, output_<i>, in the folder the program is run from:", 100, indent) + fileListText(estimate, deeper) +
+           config_schema::wrapText(filesTakeSentence(estimate) + diskFreeSentence(estimate, machine), 100, deeper);
+}
+
+/// @return The paragraph about the disk of a measurement: its progress file and what it takes, or, for one that writes none, that it takes no disk.
+std::string measurementDiskText(const Estimate& estimate, const MachineResources& machine, const std::string& indent, const std::string& deeper) {
+    if (!estimate.files.empty()) return measurementFilesDiskText(estimate, machine, indent, deeper);
+    return config_schema::wrapText("Disk space: none. A measurement of the Lyapunov exponents that writes no progress file writes no file and makes no folder.", 100, indent);
+}
+
+/// @return The list of files, each with its size, and the sentence about the disk.
 std::string diskText(const Estimate& estimate, const MachineResources& machine, const std::string& indent, const std::string& deeper) {
-    return estimate.measurement ? measurementDiskText(indent) : runDiskText(estimate, machine, indent, deeper);
+    return estimate.measurement ? measurementDiskText(estimate, machine, indent, deeper) : runDiskText(estimate, machine, indent, deeper);
 }
 
 } // namespace
@@ -835,6 +852,44 @@ std::string headOfTheEstimate(const Estimate& estimate) {
 }
 
 } // namespace
+
+namespace {
+
+/// @return What to say of GPU `use`, if this computer's GPU of that number has less free than the work needs on it: how much it has and how much the work needs; nothing if it has room, or
+/// the computer did not say.
+std::string tooSmallSentence(const Estimate& estimate, const GpuUse& use, const MachineResources& machine) {
+    const GpuMemory* found = machine.gpuNumbered(use.device);
+    const uint64_t needed = gpuBytesNeeded(estimate, use, machine);
+    if (!found || needed <= found->freeBytes) return "";
+    return plain_text::textOf("This computer's GPU ", use.device, " has ", humanBytes(found->freeBytes), " free, and the ", kindOfWork(estimate), " needs ", humanBytes(needed), " on it. ", advice(estimate));
+}
+
+/// @return What to say of the GPUs of this computer that are short of what the work needs on them, each in a sentence; nothing if they all have room.
+std::string tooSmallGpusMessage(const Estimate& estimate, const MachineResources& machine) {
+    std::string message;
+    for (const GpuUse& use : estimate.gpus) {
+        const std::string sentence = tooSmallSentence(estimate, use, machine);
+        if (!sentence.empty()) message += (message.empty() ? "" : " ") + sentence;
+    }
+    return message;
+}
+
+/// @return What to say if the computer's own memory is short of what a run needs at the most; nothing if it has enough, or did not say.
+std::string tooLittleComputerMemoryMessage(const Estimate& estimate, const MachineResources& machine) {
+    if (!machine.hostAvailableBytes || estimate.hostBytes <= *machine.hostAvailableBytes) return "";
+    return "This computer has " + humanBytes(*machine.hostAvailableBytes) + " of memory available, and the run needs up to " + humanBytes(estimate.hostBytes) + " of it while a checkpoint is written.";
+}
+
+} // namespace
+
+std::string whyItCannotBeTimed(const Estimate& estimate, const MachineResources& machine) {
+    const std::string lacking = lackingGpusMessage(estimate, machine.gpuCount);
+    if (!lacking.empty()) return lacking;
+    const std::string tooSmall = tooSmallGpusMessage(estimate, machine);
+    return tooSmall.empty() ? tooLittleComputerMemoryMessage(estimate, machine) : tooSmall;
+}
+
+std::string whyItCannotBeTimed(const SimulationConfig& config) { return whyItCannotBeTimed(estimate(config), readMachineResources(config)); }
 
 std::string render(const Estimate& estimate, const MachineResources& machine) {
     const std::string indent = "  ", deeper = "    ";

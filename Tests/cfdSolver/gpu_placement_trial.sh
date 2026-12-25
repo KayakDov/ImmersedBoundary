@@ -7,7 +7,7 @@
 #   bash Tests/cfdSolver/gpu_placement_trial.sh [grid intervals per axis, default 448] [base configuration, default docs/cfdSolver/exampleConfigs/default_config_two_gpu_machine.json]
 #
 # Writes its table to ForClaud.txt in the project folder and prints it. Each placement takes about a minute on a 448^3 grid.
-# It changes nothing else: every configuration it writes says "measure_speed", so the program takes a few steps of it and writes no files of the run.
+# It changes nothing else: every configuration it writes says "check_settings", so the program reports its settings, takes a few steps of it and writes no files of the run.
 
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -30,8 +30,8 @@ make_config() {
         in_grid && /^[ \t]*"[xyz]"[ \t]*:/ { sub(/: *[0-9]+/, ": " n) }
         in_grid && /^[ \t]*\}/ { in_grid = 0 }
         /^[ \t]*"floating_point_precision"[ \t]*:/ { sub(/: *"[a-z]+"/, ": \"double\"") }
-        /^[ \t]*"what_to_do_with_this_file"[ \t]*:/ { sub(/: *"[a-z_]+"/, ": \"measure_speed\"") }
-        /^\{[ \t]*$/ && !has_what && !opened { print; print "  \"program\": { \"what_to_do_with_this_file\": \"measure_speed\" },"; opened = 1; next }
+        /^[ \t]*"what_to_do_with_this_file"[ \t]*:/ { sub(/: *"[a-z_()0-9]+"/, ": \"check_settings\"") }
+        /^\{[ \t]*$/ && !has_what && !opened { print; print "  \"program\": { \"what_to_do_with_this_file\": \"check_settings\" },"; opened = 1; next }
         /^[ \t]*"gpu"[ \t]*:/ { in_gpu = 1 }
         in_gpu && /^[ \t]*"(temperature|velocity|pressure|electric_potential)"[ \t]*:[ \t]*\{/ {
             match($0, /"[a-z_]+"/); group = substr($0, RSTART + 1, RLENGTH - 2); field = group

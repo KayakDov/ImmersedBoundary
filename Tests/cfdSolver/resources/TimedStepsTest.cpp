@@ -1,7 +1,7 @@
 /**
  * @file TimedStepsTest.cpp
  * @brief GoogleTest verification, without a GPU, of resource_estimate::timeSteps (SpeedMeasurement.h): the loop that times a few steps, which the rehearsal of a run and the rehearsal
- * of a measurement of the Lyapunov exponents share, so that "measure_speed" times either one in the same way.
+ * of a measurement of the Lyapunov exponents share, so that "check_settings" times either one in the same way.
  *
  * The steps here are counters and sleeps, so what is tested is the loop: how many steps it takes, which of them it times, what it records, and what it refuses.
  */

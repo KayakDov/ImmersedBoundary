@@ -1,7 +1,7 @@
 /**
  * @file FileActions.h
  * @ingroup cfd_solver
- * @brief What the program does with the configuration file it is given: runs the simulation, checks the file, times a few steps, or says the largest grid that fits; and for a file that gives the settings of lyapunov_exponents, measures the Lyapunov exponents in place of running.
+ * @brief What the program does with the configuration file it is given: runs the simulation, checks the settings and times a few steps, or says the largest grid that fits; and for a file that gives the settings of lyapunov_exponents, measures the Lyapunov exponents in place of running.
  */
 
 #ifndef CFDSOLVER_FILEACTIONS_H
@@ -17,19 +17,21 @@ struct LoadedConfig;
 
 /**
  * @ingroup cfd_solver
- * @return The rehearsal that a file makes when it says "measure_speed": 3 warm-up steps, then at least 3 and at most 20 timed steps, stopping once the timed steps have taken 10 seconds.
+ * @return The rehearsal that a file makes when it says "check_settings", if the settings have no mistake and this computer can take the steps: 3 warm-up steps, then at least 3 and at most 20 timed steps, stopping once the timed steps have taken 10 seconds.
  * A grid whose steps take a second or less is timed over 10 or more; one whose steps take several seconds over 3 only, so that the rehearsal stays short.
  */
 resource_estimate::SpeedPlan speedTrialPlan();
 
 /**
  * @ingroup cfd_solver
- * @brief Reads a configuration file and does what its program.what_to_do_with_this_file says: "run", which is the default, "check", "measure_speed" or "find_largest_grid".
+ * @brief Reads a configuration file and does what its program.what_to_do_with_this_file says: "run", which is the default, "check_settings" or "find_largest_grid".
  *
  * "run" makes the simulation in a new folder, output_<i>, that holds a copy of the file. A file that gives the settings of lyapunov_exponents has "run" measure the
- * Lyapunov exponents and the Kaplan-Yorke dimension in place of a run, and write no file. The other three say what a run or a measurement needs, how long it takes,
- * or what grid it holds, and write nothing. A file that asks for several runs, with program.number_of_runs or a range(start, stop, step), makes them one after the other,
- * or at the same time on the GPUs that program.gpu_of_each_run_at_the_same_time lists, each in a folder numbered after the largest number already in the folder that the
+ * Lyapunov exponents and the Kaplan-Yorke dimension in place of a run, and write no file, unless output.write_lyapunov_progress_every_this_many_intervals asks for the progress of each
+ * measurement to be written to Lyapunov.dat in a folder output_<i> of its own, which can be read while the measurement goes. "check_settings" lists every setting and what a run or a
+ * measurement needs, and, if the file has no mistake and this computer can take a few steps of it, times them and says how long it takes; "find_largest_grid" says what grid fits.
+ * Neither writes anything. A file that asks for several runs, with a number in brackets such as run(8) or with a range(start, stop, step), makes them one after the other,
+ * or at the same time on the GPUs that program.use_gpus lists, each in a folder numbered after the largest number already in the folder that the
  * program is run from. Errors go to stderr as "Config error: ..." or, for a run, a rehearsal or a measurement that fails, as "Simulation error: ...", which names the run when
  * there are several, and the runs after it do not start.
  * @param path The configuration file.

@@ -8,6 +8,8 @@
 
 #include <string>
 
+#include "EarlierFile.h"
+
 namespace backward_compatible {
 
 using nlohmann::json;
@@ -25,12 +27,7 @@ bool isTheEarlierValue(const json& value) { return value.is_string() && value.ge
 
 } // namespace
 
-json* OldLyapunovAction::whatToDo() {
-    const auto program = root_.find("program");
-    if (program == root_.end() || !program->is_object()) return nullptr;
-    const auto setting = program->find("what_to_do_with_this_file");
-    return setting == program->end() ? nullptr : &*setting;
-}
+json* OldLyapunovAction::whatToDo() { return settingIn(root_, "program", "what_to_do_with_this_file"); }
 
 bool OldLyapunovAction::translate() {
     json* action = whatToDo();

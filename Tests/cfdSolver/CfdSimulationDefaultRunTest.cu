@@ -272,7 +272,7 @@ TEST(DefaultRunTest, EachOutputThatIsOnByDefaultCanBeTurnedOffAndOnlyThatOutputG
     EXPECT_EQ(defaultOutputsPresent(noMeshTables), "initial-line serie-and-history conv-ddd");
     EXPECT_TRUE(contains(noMeshTables.convOut, "Nusselt number  =")) << "the rest of Conv.out is still written";
 
-    const FinishedRun noSerie = runOf(folders, "no_serie", {"", R"(, "write_serie_dat_and_history_dat": false)", ""});
+    const FinishedRun noSerie = runOf(folders, "no_serie", {"", R"(, "write_serie_dat_and_history_dat_every_this_many_time_steps": false)", ""});
     EXPECT_EQ(defaultOutputsPresent(noSerie), "initial-line mesh-tables conv-ddd");
 
     const FinishedRun noConvDdd = runOf(folders, "no_conv_ddd", {"", "", R"(, "restart": { "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint": false })"});

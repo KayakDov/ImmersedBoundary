@@ -16,8 +16,8 @@
 namespace {
 
 /**
- * @param runsAtEachPoint program.number_of_runs.
- * @param gpus program.gpu_of_each_run_at_the_same_time; empty for runs one after the other.
+ * @param runsAtEachPoint The number of runs in program.what_to_do_with_this_file.
+ * @param gpus program.use_gpus; empty for runs one after the other.
  * @param points How many numbers each of the two ranges of the physics has, so that the file has the square of it as its points; 0 for a file with no range.
  * @return The configuration of such a file.
  */
@@ -46,28 +46,28 @@ TEST(RunWordsTest, WhatAFileAsksForIsHowManyRunsHowManyPointsHowManyRunsAtEachAn
     EXPECT_EQ(run_words::askedBy(fileOf(1, {}, 0)).points, 1u);
 }
 
-TEST(RunWordsTest, RunsOneAfterTheOtherAreDescribedBySettingProgramNumberOfRunsAlone) {
-    EXPECT_EQ(describedFile(10, {}, 0), "10 runs, one after the other (program.number_of_runs)");
-    EXPECT_EQ(describedFile(1, {}, 0), "1 run, one after the other (program.number_of_runs)");
+TEST(RunWordsTest, RunsOneAfterTheOtherAreDescribedBySettingProgramWhatToDoWithThisFileAlone) {
+    EXPECT_EQ(describedFile(10, {}, 0), "10 runs, one after the other (program.what_to_do_with_this_file)");
+    EXPECT_EQ(describedFile(1, {}, 0), "1 run, one after the other (program.what_to_do_with_this_file)");
 }
 
 TEST(RunWordsTest, RunsAtTheSameTimeSayHowManyAtATimeAndOnWhichGpusAndNameBothSettings) {
-    EXPECT_EQ(describedFile(3, {0, 1}, 0), "3 runs, 2 at a time, on GPUs 0 and 1 (program.number_of_runs and program.gpu_of_each_run_at_the_same_time)");
-    EXPECT_EQ(describedFile(3, {0, 0, 1}, 0), "3 runs, 3 at a time, on GPUs 0, 0 and 1 (program.number_of_runs and program.gpu_of_each_run_at_the_same_time)");
+    EXPECT_EQ(describedFile(3, {0, 1}, 0), "3 runs, 2 at a time, on GPUs 0 and 1 (program.what_to_do_with_this_file and program.use_gpus)");
+    EXPECT_EQ(describedFile(3, {0, 0, 1}, 0), "3 runs, 3 at a time, on GPUs 0, 0 and 1 (program.what_to_do_with_this_file and program.use_gpus)");
 }
 
 TEST(RunWordsTest, OneListedGpuMeansOneRunAtATimeOnThatGpu) {
-    EXPECT_EQ(describedFile(3, {1}, 0), "3 runs, one after the other, each on GPU 1 (program.number_of_runs and program.gpu_of_each_run_at_the_same_time)");
+    EXPECT_EQ(describedFile(3, {1}, 0), "3 runs, one after the other, each on GPU 1 (program.what_to_do_with_this_file and program.use_gpus)");
 }
 
 TEST(RunWordsTest, RunsAtThePointsOfRangesSayHowTheyAreDividedBetweenThePoints) {
-    EXPECT_EQ(describedFile(5, {}, 3), "45 runs, 5 at each of the 9 points of the ranges, one after the other (program.number_of_runs)");
-    EXPECT_EQ(describedFile(1, {}, 2), "4 runs, one at each of the 4 points of the ranges, one after the other (program.number_of_runs)");
-    EXPECT_EQ(describedFile(2, {0, 1}, 2), "8 runs, 2 at each of the 4 points of the ranges, 2 at a time, on GPUs 0 and 1 (program.number_of_runs and program.gpu_of_each_run_at_the_same_time)");
+    EXPECT_EQ(describedFile(5, {}, 3), "45 runs, 5 at each of the 9 points of the ranges, one after the other (program.what_to_do_with_this_file)");
+    EXPECT_EQ(describedFile(1, {}, 2), "4 runs, one at each of the 4 points of the ranges, one after the other (program.what_to_do_with_this_file)");
+    EXPECT_EQ(describedFile(2, {0, 1}, 2), "8 runs, 2 at each of the 4 points of the ranges, 2 at a time, on GPUs 0 and 1 (program.what_to_do_with_this_file and program.use_gpus)");
 }
 
 TEST(RunWordsTest, ARangeOfOneNumberIsOnePointAndNeedsNoWordsAboutPoints) {
-    EXPECT_EQ(describedFile(3, {}, 1), "3 runs, one after the other (program.number_of_runs)");
+    EXPECT_EQ(describedFile(3, {}, 1), "3 runs, one after the other (program.what_to_do_with_this_file)");
 }
 
 TEST(RunWordsTest, ARunOfAFileWithoutRangesIsNamedByItsNumberAndTheirCount) {

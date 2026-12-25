@@ -21,8 +21,8 @@ namespace run_words {
 struct RunsAsked {
     size_t runs = 1;          ///< All the runs of the file.
     size_t points = 1;        ///< How many points the ranges of the physics section make; one for a file with none.
-    int runsAtEachPoint = 1;  ///< program.number_of_runs.
-    std::vector<int> gpus;    ///< program.gpu_of_each_run_at_the_same_time; empty for runs that go one after the other.
+    int runsAtEachPoint = 1;  ///< The number of runs in program.what_to_do_with_this_file.
+    std::vector<int> gpus;    ///< program.use_gpus, for several runs; empty for runs that go one after the other.
 };
 
 /**
@@ -34,8 +34,8 @@ RunsAsked askedBy(const SimulationConfig& config);
 /**
  * @param asked What a file asks for.
  * @return The part of a sentence that follows "The file asks for": how many runs, how they are divided between the points of the ranges if there are several, how they go, and the settings
- * that say so: "10 runs, one after the other (program.number_of_runs)", or "225 runs, 5 at each of the 45 points of the ranges, 2 at a time, on GPUs 0 and 1 (program.number_of_runs and
- * program.gpu_of_each_run_at_the_same_time)".
+ * that say so: "10 runs, one after the other (program.what_to_do_with_this_file)", or "225 runs, 5 at each of the 45 points of the ranges, 2 at a time, on GPUs 0 and 1
+ * (program.what_to_do_with_this_file and program.use_gpus)".
  */
 std::string describe(const RunsAsked& asked);
 

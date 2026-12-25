@@ -20,7 +20,10 @@
 
 #include "CfdSimulation.h"
 #include "config/ConfigCommands.h"
+#include "config/PlainText.h"
+#include "config/SimulationConfigSchema.h"
 #include "lyapunov/CfdLyapunov.h"
+#include "lyapunov/LyapunovProgressFile.h"
 #include "resources/LargestGrid.h"
 #include "resources/MachineResources.h"
 #include "resources/ResourceEstimate.h"
@@ -44,7 +47,7 @@ void printWhole(const std::string& text) {
 }
 
 /**
- * @brief Tells the person that the simulation was not run, or the exponents not measured, and what to change to do it. A file that says to check it, or to time a few steps, is easily left like that.
+ * @brief Tells the person that the simulation was not run, or the exponents not measured, and what to change to do it. A file that says to check its settings is easily left like that.
  * @param config The configuration, which says whether the file measures the Lyapunov exponents.
  * @param what The value of program.what_to_do_with_this_file that the file has.
  */
@@ -77,28 +80,68 @@ resource_estimate::SpeedMeasurement rehearsalOf(const SimulationConfig& config) 
 
 /**
  * @brief Takes a few steps of the run, or of the measurement of the Lyapunov exponents, times them, and prints how long the whole of it takes.
- * @param path The configuration file, which the first line names.
- * @param config The run's configuration.
+ * @param path The configuration file, which the line that says what is being timed names.
+ * @param config The run's configuration, which this computer can take steps of: whyItCannotBeTimed() says nothing.
  */
 void printHowLongTheRunTakes(const std::string& path, const SimulationConfig& config) {
-    std::printf("Timing a few steps of %s on this computer. Nothing is written.\n", path.c_str());
-    std::fflush(stdout);
+    printWhole("\nTiming a few steps of " + path + " on this computer. Nothing is written.\n");
     const resource_estimate::SpeedMeasurement measurement = rehearsalOf(config);
     printWhole(resource_estimate::renderSpeed(measurement, resource_estimate::estimate(config), config));
-    sayTheSimulationWasNotRun(config, "measure_speed");
 }
 
 /**
- * @brief Says what the measurement of the Lyapunov exponents takes, makes it for one run, and prints what it found.
+ * @brief Says that the steps were not timed, and why.
+ * @param why What stops this computer from taking the steps, as whyItCannotBeTimed() says it.
+ */
+void printThatItWasNotTimed(const std::string& why) {
+    printWhole("\n" + config_schema::wrapText("Not timed: this computer cannot take a few steps of this file as it stands. " + why, 100, "") + "\n");
+}
+
+/**
+ * @brief Times a few steps of the run or measurement, if this computer can take them, and prints how long the whole of it takes; if it cannot, says why not.
+ * @param path The configuration file.
+ * @param config The run's configuration.
+ */
+void printHowLongTheRunTakesIfItCanBeTimed(const std::string& path, const SimulationConfig& config) {
+    const std::string why = resource_estimate::whyItCannotBeTimed(config);
+    if (why.empty()) printHowLongTheRunTakes(path, config);
+    else printThatItWasNotTimed(why);
+}
+
+/// @return Where the progress of the measurement of `run` is written: the file in the folder that the run was made to write into.
+std::filesystem::path progressFileOf(const SimulationConfig& run) { return std::filesystem::path(run.outputDirectory) / lyapunov_progress::kFileName; }
+
+/**
+ * @brief Measures the Lyapunov exponents of `run` and writes how the measurement goes into its progress file as it goes, and the result as the last line.
+ * @param run The configuration of the run, which writes into its own folder, and whose lyapunov settings say what to measure.
+ * @param plan What to measure.
+ * @return What was found.
+ * @throws std::runtime_error if the progress file cannot be made, or the measurement fails.
+ */
+LyapunovResult measureWritingTheProgress(const SimulationConfig& run, const LyapunovPlan& plan) {
+    lyapunov_progress::ProgressFile file(progressFileOf(run), plan, run.timeStep, (size_t)run.lyapunovProgressEvery, plain_text::trimmed(several_runs::headerOf(run)));
+    const LyapunovResult result = measureLyapunov(run, plan, file.listener());
+    file.finished(result);
+    return result;
+}
+
+/// @return What the program says of what it prints while the measurement of `run` goes: where the progress is written and how often, if it is, and that nothing else is printed.
+std::string whatIsToldWhileMeasuring(const SimulationConfig& run) {
+    if (!run.writesLyapunovProgress()) return tellingWhileMeasuring("", 0);
+    return tellingWhileMeasuring(progressFileOf(run).lexically_normal().string(), (size_t)run.lyapunovProgressEvery);
+}
+
+/**
+ * @brief Says what the measurement of the Lyapunov exponents takes, makes it for one run, and prints what it found; writes the progress too if the configuration asks for it.
  * @param path The configuration file, which the first line of the report names.
- * @param run The configuration of the run, whose lyapunov settings say what to measure.
+ * @param run The configuration of the run, whose lyapunov settings say what to measure; if it asks for the progress to be written, its output directory is the folder that holds the file.
  * @param plan What to measure.
  * @return What was found.
  * @throws std::invalid_argument if the fields are on more than one GPU.
  */
 LyapunovResult measureAndPrintTheExponents(const std::string& path, const SimulationConfig& run, const LyapunovPlan& plan) {
-    printWhole(announceLyapunov(plan, run.lyapunov.engines()));
-    const LyapunovResult result = measureLyapunov(run, plan);
+    printWhole(announceLyapunov(plan, run.lyapunov.engines()) + whatIsToldWhileMeasuring(run));
+    const LyapunovResult result = run.writesLyapunovProgress() ? measureWritingTheProgress(run, plan) : measureLyapunov(run, plan);
     printWhole(renderLyapunov(result, plan, run, path));
     return result;
 }
@@ -145,30 +188,35 @@ void printTheLyapunovExponents(const std::string& path, const SimulationConfig& 
     if (results.size() > 1) printWhole(renderLyapunovRuns(results, config, path));
 }
 
+/// @brief What is done for one run, or measurement, once it has its folder: given the configuration of the run, which writes into the folder.
+using MakeInItsFolder = std::function<void(const SimulationConfig&)>;
+
 /**
- * @brief Keeps a copy of the configuration file in the run's folder, says where the files go, and runs the simulation into that folder.
+ * @brief Keeps a copy of the configuration file in the run's folder, says where the files go, and makes the run, or the measurement, into that folder.
  * @param folder The run's folder, which is new.
  * @param nameOfCopy What to call the copy: the name of the configuration file.
  * @param textOfFile What the configuration file held.
  * @param run The configuration of the run, which this makes write into `folder`.
+ * @param make What to do for the run once its folder has its copy of the file.
  */
-void runInto(const std::filesystem::path& folder, const std::string& nameOfCopy, const std::string& textOfFile, SimulationConfig run) {
+void makeInto(const std::filesystem::path& folder, const std::string& nameOfCopy, const std::string& textOfFile, SimulationConfig run, const MakeInItsFolder& make) {
     run_folder::keepCopyOfConfig(folder, nameOfCopy, textOfFile);
     std::printf("This run's files go into %s, with a copy of %s.\n", folder.lexically_normal().string().c_str(), nameOfCopy.c_str());
     run.outputDirectory = folder.string();
-    runSimulation(run);
+    make(run);
 }
 
 /**
- * @brief Runs the simulation into `folder`. If the run fails before it writes anything, the folder is taken away again.
+ * @brief Makes the run into `folder`. If the run fails before it writes anything, the folder is taken away again.
  * @param folder The run's folder, which is new.
  * @param nameOfCopy What to call the copy of the configuration file: the name of the file.
  * @param textOfFile What the configuration file held.
  * @param run The configuration of the run.
+ * @param make What to do for the run once its folder has its copy of the file.
  */
-void runIntoOrTakeTheFolderAway(const std::filesystem::path& folder, const std::string& nameOfCopy, const std::string& textOfFile, const SimulationConfig& run) {
+void makeIntoOrTakeTheFolderAway(const std::filesystem::path& folder, const std::string& nameOfCopy, const std::string& textOfFile, const SimulationConfig& run, const MakeInItsFolder& make) {
     try {
-        runInto(folder, nameOfCopy, textOfFile, run);
+        makeInto(folder, nameOfCopy, textOfFile, run, make);
     } catch (...) {
         run_folder::removeIfTheRunNeverBegan(folder, nameOfCopy);
         throw;
@@ -176,16 +224,17 @@ void runIntoOrTakeTheFolderAway(const std::filesystem::path& folder, const std::
 }
 
 /**
- * @brief Runs the simulation in a new folder of its own, made in the configuration's output directory.
+ * @brief Makes the run in a new folder of its own, made in the configuration's output directory.
  * @param run The configuration of the run.
  * @param textOfFile What the configuration file held, which the copy in the run's folder keeps.
  * @param path The configuration file, which the copy in the run's folder is named after.
  * @param number The number that the folder is meant to have: output_<number>.
+ * @param make What to do for the run once its folder has its copy of the file.
  * @return The run's folder.
  */
-std::filesystem::path runInANewFolder(const SimulationConfig& run, const std::string& textOfFile, const std::string& path, int number) {
+std::filesystem::path makeInANewFolder(const SimulationConfig& run, const std::string& textOfFile, const std::string& path, int number, const MakeInItsFolder& make) {
     const std::filesystem::path folder = run_folder::makeNumbered(run.outputDirectory, number);
-    runIntoOrTakeTheFolderAway(folder, std::filesystem::path(path).filename().string(), textOfFile, run);
+    makeIntoOrTakeTheFolderAway(folder, std::filesystem::path(path).filename().string(), textOfFile, run, make);
     return folder;
 }
 
@@ -200,16 +249,52 @@ int folderNumberOf(int taken, const SimulationConfig& run) {
 }
 
 /**
- * @brief Makes the runs that the file asks for, one after the other or at the same time on several GPUs, each in a new folder of its own, and for several runs says at the end which folder
- * holds which run.
+ * @brief Makes the runs that the file asks for, or the measurements, one after the other or at the same time on several GPUs, each in a new folder of its own, and for several says at the end
+ * which folder holds which.
+ * @param loaded The configuration and the text of the file that gave it.
+ * @param path The configuration file.
+ * @param make What to do for each run once its folder has its copy of the file.
+ */
+void makeInTheirFolders(const config_schema::LoadedConfig& loaded, const std::string& path, const MakeInItsFolder& make) {
+    std::vector<std::filesystem::path> folders(loaded.config.totalRuns());
+    const int taken = run_folder::largestNumberIn(loaded.config.outputDirectory);
+    forEachRunAnnounced(loaded.config, [&](const SimulationConfig& run) {
+        folders[run.overallRunNumber() - 1] = makeInANewFolder(run, loaded.text, path, folderNumberOf(taken, run), make);
+    });
+    printWhole(several_runs::listFolders(loaded.config, folders));
+}
+
+/**
+ * @brief Makes the runs that the file asks for, each in a new folder of its own.
  * @param loaded The configuration and the text of the file that gave it.
  * @param path The configuration file.
  */
 void runTheRuns(const config_schema::LoadedConfig& loaded, const std::string& path) {
-    std::vector<std::filesystem::path> folders(loaded.config.totalRuns());
-    const int taken = run_folder::largestNumberIn(loaded.config.outputDirectory);
-    forEachRunAnnounced(loaded.config, [&](const SimulationConfig& run) { folders[run.overallRunNumber() - 1] = runInANewFolder(run, loaded.text, path, folderNumberOf(taken, run)); });
-    printWhole(several_runs::listFolders(loaded.config, folders));
+    makeInTheirFolders(loaded, path, [](const SimulationConfig& run) { runSimulation(run); });
+}
+
+/**
+ * @brief Measures the Lyapunov exponents once for each run that the file asks for, each in a new folder of its own that holds the progress of the measurement, and prints what each found and,
+ * for several, the exponents and the dimension over all of them.
+ * @param loaded The configuration and the text of the file that gave it, which asks for the progress to be written.
+ * @param path The configuration file.
+ * @throws std::invalid_argument if the settings do not make a plan, or the fields are on more than one GPU.
+ */
+void measureTheExponentsInTheirFolders(const config_schema::LoadedConfig& loaded, const std::string& path) {
+    const LyapunovPlan plan = LyapunovPlan::from(loaded.config.lyapunov);
+    std::vector<LyapunovResult> results(loaded.config.totalRuns());
+    makeInTheirFolders(loaded, path, [&](const SimulationConfig& run) { results[run.overallRunNumber() - 1] = measureAndPrintTheExponents(path, run, plan); });
+    if (results.size() > 1) printWhole(renderLyapunovRuns(results, loaded.config, path));
+}
+
+/**
+ * @brief Measures the exponents in place of a run: into folders of their own that hold their progress, if the file asks for it, and otherwise without writing anything.
+ * @param loaded The configuration and the text of the file that gave it, which gives the settings of lyapunov_exponents.
+ * @param path The configuration file.
+ */
+void measureTheExponents(const config_schema::LoadedConfig& loaded, const std::string& path) {
+    if (loaded.config.writesLyapunovProgress()) measureTheExponentsInTheirFolders(loaded, path);
+    else printTheLyapunovExponents(path, loaded.config);
 }
 
 /**
@@ -218,18 +303,20 @@ void runTheRuns(const config_schema::LoadedConfig& loaded, const std::string& pa
  * @param path The configuration file.
  */
 void runOrMeasure(const config_schema::LoadedConfig& loaded, const std::string& path) {
-    if (loaded.config.measuresLyapunovExponents()) printTheLyapunovExponents(path, loaded.config);
+    if (loaded.config.measuresLyapunovExponents()) measureTheExponents(loaded, path);
     else runTheRuns(loaded, path);
 }
 
 /**
- * @brief Prints what checking the configuration found, and says that the simulation was not run.
- * @param loaded The configuration and the settings the file gave.
+ * @brief Prints what checking the settings found: every setting, and what the run needs; then, if this computer can take a few steps of the run, how long the run takes, and if not,
+ * why not; and says that the simulation was not run.
+ * @param loaded The configuration and the settings the file gave, which have no mistake.
  * @param path The configuration file.
  */
 void printTheCheck(const config_schema::LoadedConfig& loaded, const std::string& path) {
     printWhole(config_schema::checkReport(loaded, path));
-    sayTheSimulationWasNotRun(loaded.config, "check");
+    printHowLongTheRunTakesIfItCanBeTimed(path, loaded.config);
+    sayTheSimulationWasNotRun(loaded.config, "check_settings");
 }
 
 /**
@@ -249,9 +336,8 @@ void printTheLargestGrid(const SimulationConfig& config) {
 void carryOut(const config_schema::LoadedConfig& loaded, const std::string& path) {
     switch (loaded.config.whatToDo) {
         case WhatToDo::Run: return runOrMeasure(loaded, path);
-        case WhatToDo::Check: return printTheCheck(loaded, path);
+        case WhatToDo::CheckSettings: return printTheCheck(loaded, path);
         case WhatToDo::FindLargestGrid: return printTheLargestGrid(loaded.config);
-        case WhatToDo::MeasureSpeed: return printHowLongTheRunTakes(path, loaded.config);
     }
     throw std::logic_error("carryOut: program.what_to_do_with_this_file is not a value that this program knows");
 }

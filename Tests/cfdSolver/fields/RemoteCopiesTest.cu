@@ -89,11 +89,12 @@ std::vector<double> countingCells(size_t count, double offset) {
     return cells;
 }
 
-/// @return The cells of a view that is on a GPU, as the GPU holds them.
+/// @return The cells of a view that is on a GPU, as the GPU holds them; the thread stays on the GPU it was using.
 std::vector<double> cellsOf(const FieldView<double>& view, Handle& reader) {
     std::vector<double> cells(view.size());
-    EXPECT_EQ(cudaSetDevice((int)reader.gpuIndex().index()), cudaSuccess);
-    EXPECT_EQ(cudaMemcpy(cells.data(), view.data(), cells.size() * sizeof(double), cudaMemcpyDeviceToHost), cudaSuccess);
+    GpuIndex::switchDevice(reader.gpuIndex(), [&] {
+        EXPECT_EQ(cudaMemcpy(cells.data(), view.data(), cells.size() * sizeof(double), cudaMemcpyDeviceToHost), cudaSuccess);
+    });
     return cells;
 }
 

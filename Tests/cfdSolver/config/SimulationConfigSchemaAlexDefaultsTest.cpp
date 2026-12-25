@@ -176,6 +176,11 @@ std::function<json(const ConvDat&)> onWhenZero(const std::string& name) {
     return [name](const ConvDat& conv) { return json(conv(name) == 0.0); };
 }
 
+/// @return 1 when the Conv.dat variable `name` is 0, which for Icheck means that the check is made at every step, and false when it is not, as the one setting that is false or a number of steps holds it.
+std::function<json(const ConvDat&)> everyStepWhenZero(const std::string& name) {
+    return [name](const ConvDat& conv) { return conv(name) == 0.0 ? json(1) : json(false); };
+}
+
 /// @return The table of every setting, in the order of the documentation.
 std::vector<Row> theOriginalsBehaviour() {
     using Kind = Row::Kind;
@@ -257,10 +262,8 @@ std::vector<Row> theOriginalsBehaviour() {
          {"N_Fourier"},
          [](const ConvDat& conv) { return json(conv.omegaLines()); }},
 
-        {"diagnostics.print_conservation_checks_to_terminal", Kind::ReadFromConvDat, onWhenZero("Icheck"),
-         main + ":57 reads Icheck from Conv.dat; " + step + ":199 `If (Icheck .EQ. 0) Call Check`", {"Icheck"}, {}},
-        {"diagnostics.conservation_check_every_this_many_time_steps", Kind::DecidedBySource, constant(1),
-         step + ":199 is in the step, so the check runs at every step", {}, {}},
+        {"diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps", Kind::ReadFromConvDat, everyStepWhenZero("Icheck"),
+         main + ":57 reads Icheck from Conv.dat; " + step + ":199 `If (Icheck .EQ. 0) Call Check` is in the step, so the check runs at every step", {"Icheck"}, {}},
 
         {"history_probe_position.x", Kind::DecidedBySource, constant(0.05), time + ":37 takes the cell centre nearest x = 0.05", {}, {}},
         {"history_probe_position.y", Kind::DecidedBySource, constant(nullptr), time + ":35 `j_y_write = Ny2 / 2`: the middle cell", {}, {}},
@@ -287,15 +290,15 @@ std::vector<Row> theOriginalsBehaviour() {
         {"restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint", Kind::DecidedBySource, constant(true),
          "outp_3D.f90:16 to :29 write Conv.ddd, and " + time + ":98 and :119 call it every Iprint steps and at the end", {}, {}},
 
-        {"output.write_serie_dat_and_history_dat", Kind::DecidedBySource, constant(true), time + ":85 and :86 write Serie.dat and History.dat", {}, {}},
         {"output.write_serie_dat_and_history_dat_every_this_many_time_steps", Kind::DecidedBySource, constant(1),
-         time + ":27 `Nwrite = 1` and its guard at :82 is a comment, so every step is written", {}, {}},
+         time + ":85 and :86 write Serie.dat and History.dat, :27 `Nwrite = 1` and its guard at :82 is a comment, so every step is written", {}, {}},
         {"output.write_wall_clock_seconds_to_cpu_dat", Kind::DecidedBySource, constant(false), main + ":45 opens Cpu.dat and nothing writes to unit 77", {}, {}},
         {"output.print_initial_nusselt_and_kinetic_energy", Kind::DecidedBySource, constant(true), time + ":60 prints Initial: Nu= and Ekin=", {}, {}},
         {"output.write_tecplot_field_snapshots_at_end_of_run", Kind::DecidedBySource, constant(false), time + ":122 to :128 are comments", {}, {}},
-        {"output.write_tecplot_field_snapshots_every_this_many_time_steps", Kind::NothingLikeItThere, constant(0), "the original writes its six field files once, after the time loop, and those lines are comments", {}, {}},
+        {"output.write_tecplot_field_snapshots_every_this_many_time_steps", Kind::NothingLikeItThere, constant(false), "the original writes its six field files once, after the time loop, and those lines are comments", {}, {}},
         {"output.write_steady_state_ddd_at_end_of_run", Kind::DecidedBySource, constant(false), main + ":162 to :166 `Write (4)` are comments", {}, {}},
         {"output.write_pres_av_dat_pressure_average", Kind::DecidedBySource, constant(false), time + ":211 `Call Point_Write (... 61, 'Prs')` is a comment", {}, {}},
+        {"output.write_lyapunov_progress_every_this_many_intervals", Kind::NothingLikeItThere, constant(false), "the original measures no Lyapunov exponent, so it has no progress to write", {}, {}},
         {"output.add_conduction_profile_to_y_averaged_temperature", Kind::DecidedBySource, constant(false), "Yaverage.f90:25 to :27 are comments", {}, {}},
         {"output.print_mesh_tables_to_conv_out", Kind::DecidedBySource, constant(true), time + ":32 `Call PrMesh`", {}, {}},
 
@@ -308,14 +311,12 @@ std::vector<Row> theOriginalsBehaviour() {
         {"gpu.velocity.z.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(0), "the original ran on the CPU", {}, {}},
         {"gpu.velocity.z.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(true), step + ":124 `Call EVD_Thomas (VMzNew`", {}, {}},
         {"program.what_to_do_with_this_file", Kind::NothingLikeItThere, constant("run"), "the original did one thing, which was to run the simulation", {}, {}},
-        {"program.number_of_runs", Kind::NothingLikeItThere, constant(1), "the original makes one run, from the same start every time", {}, {}},
-        {"program.gpu_of_each_run_at_the_same_time", Kind::NothingLikeItThere, constant(nullptr), "the original makes one run, which has no others to go at the same time", {}, {}},
+        {"program.use_gpus", Kind::NothingLikeItThere, constant(nullptr), "the original makes one run, from the same start every time, which runs on the CPU and has no others to go at the same time", {}, {}},
         {"lyapunov_exponents.number_of_exponents_to_find", Kind::NothingLikeItThere, constant(nullptr), "the original measures no Lyapunov exponent", {}, {}},
         {"lyapunov_exponents.number_of_intervals", Kind::NothingLikeItThere, constant(nullptr), "the original measures no Lyapunov exponent", {}, {}},
         {"lyapunov_exponents.time_steps_per_interval", Kind::NothingLikeItThere, constant(nullptr), "the original measures no Lyapunov exponent", {}, {}},
         {"lyapunov_exponents.perturbation_length", Kind::NothingLikeItThere, constant(nullptr), "the original measures no Lyapunov exponent", {}, {}},
         {"lyapunov_exponents.warm_up_time_steps_before_measuring", Kind::NothingLikeItThere, constant(nullptr), "the original measures no Lyapunov exponent", {}, {}},
-        {"lyapunov_exponents.gpu_of_each_engine", Kind::NothingLikeItThere, constant(nullptr), "the original measures no Lyapunov exponent", {}, {}},
         {"gpu.how_gpus_share_fields", Kind::NothingLikeItThere, constant("automatic"), "the original ran on the CPU", {}, {}},
         {"gpu.pressure.gpu_index_that_holds_and_solves_this_field", Kind::NothingLikeItThere, constant(1), "the original ran on the CPU", {}, {}},
         {"gpu.pressure.use_thomas_algorithm_instead_of_eigendecomposition_along_y", Kind::DecidedBySource, constant(false), step + ":157 `Call EVDmethod (Dprs`, with the EVD_Thomas call at :150 a comment", {}, {}},

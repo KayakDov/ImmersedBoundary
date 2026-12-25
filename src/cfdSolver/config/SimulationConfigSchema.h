@@ -27,15 +27,22 @@
 namespace config_schema {
 
 /// @brief The kind of JSON value a setting holds.
-enum class ValueKind { WholeNumber, RealNumber, Switch, Text, RealNumberList, WholeNumberList, Choice, StartingValue, NumberOrRange };
+enum class ValueKind { WholeNumber, RealNumber, WholeNumberOrOff, RealNumberOrOff, Switch, Text, RealNumberList, WholeNumberList, Choice, StartingValue, NumberOrRange };
+
+/// @return Whether a setting of `kind` is false or a number, which reads the number 0 as false.
+constexpr bool isFalseOrANumber(ValueKind kind) { return kind == ValueKind::WholeNumberOrOff || kind == ValueKind::RealNumberOrOff; }
+
+/// @return Whether `value`, as a file gives it, is the false of a setting that is false or a number: false, or the number 0 however it is written.
+bool readsAsFalse(const nlohmann::json& value);
 
 /// @brief The kind of computer an example file is written for.
 enum class ExampleFor { OneGpu, TwoGpus };
 
 /// @brief One legal value of a setting that picks from a list.
 struct ChoiceOption {
-    std::string name;    ///< The value as the documentation writes it.
-    std::string meaning; ///< What choosing it does; empty when its name says it.
+    std::string name;            ///< The value as the documentation writes it.
+    std::string meaning;         ///< What choosing it does; empty when its name says it.
+    bool takesARunCount = false; ///< Whether a number of runs may follow its name in brackets, as in run(8).
 };
 
 /// @brief The values a number may take.
@@ -51,6 +58,16 @@ struct Range {
     /// @return The range in words, such as "at least 2"; empty when unbounded.
     std::string describe() const;
 };
+
+/// @return The name that a value of a choice begins with: the value without the brackets that may end it and what they hold, and without the spaces at either end; "run" for "run(8)".
+std::string nameBeforeTheBrackets(const std::string& value);
+
+/**
+ * @param value The value of a choice: the name of an option, or the name and a number of runs in brackets, such as "run(8)".
+ * @return The number of runs in the brackets; 1 if there are none.
+ * @throws std::invalid_argument if the brackets are not closed, or hold no whole number of at least 1 that an int can hold.
+ */
+int runCountOf(const std::string& value);
 
 /// @brief One setting of the JSON file.
 struct Setting {
@@ -78,6 +95,9 @@ struct Setting {
 
     /// @return The setting's dotted path, such as "numerics.time_step_size".
     std::string path() const { return section + "." + name; }
+
+    /// @return The option of a choice that `typed` names, whatever the case of its letters; nullptr if the setting has no such option.
+    const ChoiceOption* optionNamed(const std::string& typed) const;
 
     /// @return What the example file written for `machine` shows for this setting.
     nlohmann::json exampleValueFor(ExampleFor machine) const {
@@ -114,6 +134,15 @@ std::vector<const Setting*> settingsInSection(const std::string& section);
 
 /// @return The setting with the dotted path `path`, such as "physics.grashof"; nullptr if there is none.
 const Setting* findSettingByPath(const std::string& path);
+
+/// The name of the setting that puts a field on a GPU, which each field of the gpu section has.
+constexpr const char* kFieldGpuSettingName = "gpu_index_that_holds_and_solves_this_field";
+
+/**
+ * @return The dotted paths of the settings that write or print while a run goes: the files and the messages that a run makes, and the checkpoints. A file that measures the Lyapunov
+ *         exponents makes none of them, so the loader switches them off in such a file, and refuses one that switches any of them on. Each is a switch, or is false or a number.
+ */
+const std::vector<std::string>& settingsAMeasurementDoesNotUse();
 
 /**
  * @param wanted What the person typed.

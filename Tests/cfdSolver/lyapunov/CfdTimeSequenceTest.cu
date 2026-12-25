@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -39,6 +40,7 @@
 #include "resources/ResourceEstimate.h"
 #include "resources/SpeedMeasurement.h"
 #include "common/CapturedStreams.h"
+#include "common/FileText.h"
 #include "common/TemporaryFile.h"
 #include "common/TextChecks.h"
 #include "common/ThrownErrors.h"
@@ -343,7 +345,7 @@ std::string askingToMeasureTheLyapunovExponents() {
     return text;
 }
 
-/// @return What askingToMeasureTheLyapunovExponents() says, with the list of the GPUs of the engines, written as `gpus` such as "[0, 0]", added to its lyapunov_exponents section.
+/// @return What askingToMeasureTheLyapunovExponents() says, with the list of the GPUs of the engines, written as `gpus` such as "[0, 0]", added to its lyapunov_exponents section as earlier versions gave it, lyapunov_exponents.gpu_of_each_engine, which the loader reads as program.use_gpus and which leaves out the places of the fields that the file gives.
 std::string askingToMeasureOnEnginesAt(const std::string& gpus) {
     std::string text = askingToMeasureTheLyapunovExponents();
     const std::string lastSetting = "\"warm_up_time_steps_before_measuring\": 0";
@@ -354,6 +356,21 @@ std::string askingToMeasureOnEnginesAt(const std::string& gpus) {
 /// @return What the report of the measurement that askingToMeasureTheLyapunovExponents() asks for must say, for a file at `path`.
 std::vector<std::string> partsOfTheShortReport(const std::string& path) {
     return {"Measuring 1 exponents takes 12 steps of the solver", "Lyapunov exponents of the flow in " + path, "lambda 1 = ", "Kaplan-Yorke dimension"};
+}
+
+/// @return `text`, a configuration, with the setting that has a measurement write its progress after every `every` intervals, given in an output section added at its start.
+std::string writingTheProgressEvery(std::string text, int every) {
+    text.insert(text.find('{') + 1, "\n  \"output\": { \"write_lyapunov_progress_every_this_many_intervals\": " + std::to_string(every) + " },");
+    return text;
+}
+
+/// @return The lines of the progress file at `path` that report something, those that do not begin with "#", each as its words.
+std::vector<std::vector<std::string>> reportsOfTheProgressFile(const std::filesystem::path& path) {
+    std::vector<std::vector<std::string>> reports;
+    std::istringstream lines(test_files::textOf(path));
+    for (std::string line; std::getline(lines, line);)
+        if (!line.empty() && line[0] != '#') reports.push_back(test_text::wordsOf(line));
+    return reports;
 }
 
 /// @return How many states a measurement of `exponents` exponents keeps on the GPU, which the estimate counts.
@@ -555,7 +572,7 @@ TEST(CfdLyapunovTest, APlanThatAsksForNothingIsRefused) {
     EXPECT_THROW(measureLyapunov(config, {1, 4, 25, 0.0, 10}), std::invalid_argument);
 }
 
-/// A file that gives the settings, and says nothing of what to do with it, measures the exponents in place of a run, prints them with the dimension, and makes no folder.
+/// A file that gives the settings, and says nothing of what to do with it or of the progress, measures the exponents in place of a run, prints them with the dimension, and makes no folder.
 TEST(CfdLyapunovFileTest, AFileThatGivesTheSettingsMeasuresTheExponentsInPlaceOfARunAndWritesNothing) {
     if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
     const TemporaryFolder folders("cfd_lyapunov_file_test_");
@@ -564,6 +581,74 @@ TEST(CfdLyapunovFileTest, AFileThatGivesTheSettingsMeasuresTheExponentsInPlaceOf
     expectSuccessThatPrints(result, partsOfTheShortReport(file.path()));
     EXPECT_FALSE(contains(result.out, "was not run")) << "it measured, and a measurement is what the file asked for\n" << result.out;
     EXPECT_FALSE(std::filesystem::exists(folders.inside("never_made"))) << "a measurement makes no output_<i> folder, nor the folder that would hold it";
+}
+
+/// A file that asks for the progress of the measurement makes a folder of its own, tells where the progress is written, and writes a line after each interval, a last line that holds
+/// what the measurement found, and nothing in the folder but that file and a copy of the configuration.
+TEST(CfdLyapunovFileTest, AFileThatAsksForTheProgressOfAMeasurementWritesItInAFolderOfItsOwnAsItGoes) {
+    if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
+    const TemporaryFolder folders("cfd_lyapunov_progress_test_");
+    const TemporaryFile file("cfd_lyapunov_progress_test.json", writingTheProgressEvery(askingToMeasureTheLyapunovExponents(), 1));
+    const CommandResult result = runFile(file.path(), folders.path());
+    expectSuccessThatPrints(result, partsOfTheShortReport(file.path()));
+    expectSuccessThatPrints(result, {"Its progress is written to " + (folders.inside("output_1") / "Lyapunov.dat").string() + " after every 1 intervals, and nothing else is printed until it is done."});
+    const std::vector<std::vector<std::string>> reports = reportsOfTheProgressFile(folders.inside("output_1") / "Lyapunov.dat");
+    ASSERT_EQ(reports.size(), 3u) << "no warm-up, two intervals, and the last line";
+    EXPECT_EQ(reports[0][0], "measuring");
+    EXPECT_EQ(reports[0][3], "1");
+    EXPECT_EQ(reports[1][0], "measuring");
+    EXPECT_EQ(reports[1][3], "2");
+    EXPECT_EQ(reports[2][0], "done");
+    EXPECT_EQ(reports[2][3], "2");
+}
+
+/// The last interval's line and the last line of the file give the same exponent and dimension, since the exponents after all the intervals are what the measurement found, and the line of
+/// the first interval gives the exponent of an average over that one alone.
+TEST(CfdLyapunovFileTest, TheExponentsOfTheLastIntervalAreTheExponentsTheMeasurementFound) {
+    if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
+    const TemporaryFolder folders("cfd_lyapunov_progress_test_");
+    const TemporaryFile file("cfd_lyapunov_progress_last_test.json", writingTheProgressEvery(askingToMeasureTheLyapunovExponents(), 1));
+    expectSuccessThatPrints(runFile(file.path(), folders.path()), partsOfTheShortReport(file.path()));
+    const std::vector<std::vector<std::string>> reports = reportsOfTheProgressFile(folders.inside("output_1") / "Lyapunov.dat");
+    ASSERT_EQ(reports.size(), 3u);
+    EXPECT_EQ(reports[1][5], reports[2][5]) << "the one exponent after the last interval is the one that the measurement found";
+    EXPECT_EQ(reports[1].back(), reports[2].back()) << "and so is the dimension";
+}
+
+/// A file that asks for the progress and for three runs makes a folder for each, with the progress of its own measurement in it, and ends with the table of the runs as before.
+TEST(CfdLyapunovFileTest, AFileThatAsksForTheProgressAndForSeveralRunsWritesAFileInAFolderForEach) {
+    if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
+    const TemporaryFolder folders("cfd_lyapunov_progress_test_");
+    const TemporaryFile file("cfd_lyapunov_progress_runs_test.json", askingForRuns(writingTheProgressEvery(sayingToDo(askingToMeasureTheLyapunovExponents(), "run"), 1), 3));
+    const CommandResult result = runFile(file.path(), folders.path());
+    expectSuccessThatPrints(result, {"Run 1 of 3: no starting value is random", "Run 3 of 3: no starting value is random", "run dimension lambda 1", "mean", "deviation"});
+    for (int run = 1; run <= 3; ++run) {
+        const std::filesystem::path progress = folders.inside("output_" + std::to_string(run)) / "Lyapunov.dat";
+        ASSERT_TRUE(std::filesystem::exists(progress)) << progress;
+        EXPECT_EQ(reportsOfTheProgressFile(progress).back()[0], "done") << progress;
+    }
+}
+
+/// A file that asks for no progress makes no folder and no file, which is what every earlier file got.
+TEST(CfdLyapunovFileTest, AFileThatAsksForNoProgressMakesNoFolder) {
+    if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
+    const TemporaryFolder folders("cfd_lyapunov_progress_test_");
+    const TemporaryFile file("cfd_lyapunov_no_progress_test.json", writingTheProgressEvery(askingToMeasureTheLyapunovExponents(), 0));
+    const CommandResult result = runFile(file.path(), folders.inside("never_made"));
+    expectSuccessThatPrints(result, partsOfTheShortReport(file.path()));
+    EXPECT_TRUE(contains(flat(result.out), "Nothing is printed until they are done.")) << result.out;
+    EXPECT_FALSE(std::filesystem::exists(folders.inside("never_made")));
+}
+
+/// A file that says "check_settings" and asks for the progress lists Lyapunov.dat among the files that the measurement writes, takes the disk that it needs into account, and makes no folder.
+TEST(CfdLyapunovFileTest, AFileThatAsksForTheProgressAndSaysToCheckItsSettingsIsToldWhatTheFileTakesAndMakesNoFolder) {
+    const TemporaryFolder folders("cfd_lyapunov_progress_test_");
+    const TemporaryFile file("cfd_lyapunov_progress_check_test.json", sayingToDo(writingTheProgressEvery(askingToMeasureTheLyapunovExponents(), 1), "check_settings"));
+    const CommandResult result = runFile(file.path(), folders.path());
+    expectSuccessThatPrints(result, {"Disk space for the progress of each measurement, in a new folder, output_<i>, in the folder the program is run from:",
+                                     "Lyapunov.dat (the progress of the measurement: at most 3 lines, one every 1 intervals)",
+                                     "The Lyapunov exponents were not measured: program.what_to_do_with_this_file is \"check_settings\" in this file. Set it to \"run\" to measure them."});
+    EXPECT_FALSE(std::filesystem::exists(folders.inside("output_1")));
 }
 
 /// A file written for earlier versions, which says "measure_lyapunov_exponents" and gives the settings, measures as it did.
@@ -575,32 +660,58 @@ TEST(CfdLyapunovFileTest, AFileThatSaysTheEarlierValueForMeasuringAndGivesTheSet
     EXPECT_FALSE(std::filesystem::exists(folders.inside("never_made")));
 }
 
-/// A file that gives the settings and says "check" is told what the measurement will need, in place of what a run needs, measures nothing, and says how to make it measure.
-TEST(CfdLyapunovFileTest, AFileThatGivesTheSettingsAndSaysToCheckIsToldWhatTheMeasurementNeedsAndMeasuresNothing) {
+/// A file that gives the settings and says "check_settings" is told what the measurement will need, in place of what a run needs, measures nothing, and says how to make it measure; this
+/// needs no GPU.
+TEST(CfdLyapunovFileTest, AFileThatGivesTheSettingsAndSaysToCheckItsSettingsIsToldWhatTheMeasurementNeedsAndMeasuresNothing) {
     const TemporaryFolder folders("cfd_lyapunov_file_test_");
-    const TemporaryFile file("cfd_lyapunov_check_test.json", sayingToDo(askingToMeasureTheLyapunovExponents(), "check"));
+    const TemporaryFile file("cfd_lyapunov_check_test.json", sayingToDo(askingToMeasureTheLyapunovExponents(), "check_settings"));
     const CommandResult result = runFile(file.path(), folders.inside("never_made"));
     expectSuccessThatPrints(result, {"What this measurement of the Lyapunov exponents will need, worked out from the settings alone (nothing was run):",
                                      "Time steps: 12 steps of the solver, which are 0 of warm-up", "the states of the measurement",
-                                     "Disk space: none. A measurement of the Lyapunov exponents writes no file and makes no folder.",
-                                     "The Lyapunov exponents were not measured: program.what_to_do_with_this_file is \"check\" in this file. Set it to \"run\" to measure them."});
+                                     "Disk space: none. A measurement of the Lyapunov exponents that writes no progress file writes no file and makes no folder.",
+                                     "The Lyapunov exponents were not measured: program.what_to_do_with_this_file is \"check_settings\" in this file. Set it to \"run\" to measure them."});
     EXPECT_FALSE(contains(result.out, "lambda 1")) << "nothing was measured\n" << result.out;
     EXPECT_FALSE(std::filesystem::exists(folders.inside("never_made")));
 }
 
-/// A file that gives the settings and says "measure_speed" times a few steps of the measurement, says how long all of it takes, and measures nothing.
-TEST(CfdLyapunovFileTest, AFileThatGivesTheSettingsAndSaysToMeasureTheSpeedIsToldHowLongTheMeasurementTakesAndMeasuresNothing) {
-    if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
+/// The parts of what a file that says "check_settings" prints about the time that it takes, when this computer has a GPU to take a few steps on, for a measurement of the settings that
+/// askingToMeasureTheLyapunovExponents() gives.
+std::vector<std::string> partsOfTheTimingOfTheShortMeasurement(const std::string& path) {
+    return {"Timing a few steps of " + path + " on this computer. Nothing is written.",
+            "How long this measurement of the Lyapunov exponents takes on this computer, from a rehearsal of a few steps (nothing was written):",
+            "A measurement does that once.", " a step in double precision, the mean of ", " steps timed after 3 warm-up steps",
+            "The measurement: 12 steps, which are 0 of warm-up and then 2 paths times 2 intervals times 3 steps, so about ",
+            "Not included, and added to this: the orthonormalization of the perturbations"};
+}
+
+/// A file that gives the settings and says "check_settings" is told, after what the measurement needs, how long it takes, where this computer has a GPU to take a few steps on, and why it
+/// cannot be timed, where it has none; either way nothing is measured.
+TEST(CfdLyapunovFileTest, AFileThatGivesTheSettingsAndSaysToCheckItsSettingsIsToldHowLongTheMeasurementTakesOrWhyItCannotBeTimed) {
     const TemporaryFolder folders("cfd_lyapunov_file_test_");
-    const TemporaryFile file("cfd_lyapunov_speed_test.json", sayingToDo(askingToMeasureTheLyapunovExponents(), "measure_speed"));
+    const TemporaryFile file("cfd_lyapunov_speed_test.json", sayingToDo(askingToMeasureTheLyapunovExponents(), "check_settings"));
     const CommandResult result = runFile(file.path(), folders.inside("never_made"));
-    expectSuccessThatPrints(result, {"Timing a few steps of " + file.path() + " on this computer. Nothing is written.",
-                                     "How long this measurement of the Lyapunov exponents takes on this computer, from a rehearsal of a few steps (nothing was written):",
-                                     "A measurement does that once.", " a step in double precision, the mean of ", " steps timed after 3 warm-up steps",
-                                     "The measurement: 12 steps, which are 0 of warm-up and then 2 paths times 2 intervals times 3 steps, so about ",
-                                     "Not included, and added to this: the orthonormalization of the perturbations",
-                                     "The Lyapunov exponents were not measured: program.what_to_do_with_this_file is \"measure_speed\" in this file. Set it to \"run\" to measure them."});
+    if (countGpus() < 1) {
+        expectSuccessThatPrints(result, {"Not timed: this computer cannot take a few steps of this file as it stands.", "this computer has no CUDA GPU"});
+        EXPECT_FALSE(contains(result.out, "Timing a few steps")) << result.out;
+    } else {
+        expectSuccessThatPrints(result, partsOfTheTimingOfTheShortMeasurement(file.path()));
+        EXPECT_LT(result.out.find("will need, worked out from the settings alone"), result.out.find("Timing a few steps of")) << "what it needs comes first, and then how long it takes";
+        EXPECT_FALSE(contains(result.out, "Not timed")) << result.out;
+    }
     EXPECT_FALSE(contains(result.out, "lambda 1")) << "nothing was measured\n" << result.out;
+    EXPECT_FALSE(std::filesystem::exists(folders.inside("never_made")));
+}
+
+/// A file that says to check its settings, and lists a GPU that this computer lacks, is told what the measurement needs and why it cannot be timed, whatever computer it is checked on, and
+/// nothing is measured or made.
+TEST(CfdLyapunovFileTest, AFileThatListsAGpuTheComputerLacksAndSaysToCheckItsSettingsIsToldThatItCannotBeTimed) {
+    const TemporaryFolder folders("cfd_lyapunov_file_test_");
+    const TemporaryFile file("cfd_lyapunov_check_lacking_test.json", sayingToDo(askingToMeasureOnEnginesAt("[0, 1000]"), "check_settings"));
+    const CommandResult result = runFile(file.path(), folders.inside("never_made"));
+    expectSuccessThatPrints(result, {"What this measurement of the Lyapunov exponents will need, worked out from the settings alone (nothing was run):",
+                                     "Not timed: this computer cannot take a few steps of this file as it stands.", "GPU 1000 (engine 2)", "Set program.use_gpus to GPUs that this computer has.",
+                                     "The Lyapunov exponents were not measured: program.what_to_do_with_this_file is \"check_settings\" in this file. Set it to \"run\" to measure them."});
+    EXPECT_FALSE(contains(result.out, "Timing a few steps")) << result.out;
     EXPECT_FALSE(std::filesystem::exists(folders.inside("never_made")));
 }
 
@@ -796,7 +907,7 @@ TEST(CfdEnginesTest, AGpuThatTheComputerLacksIsRefusedWithItsEngineAndTheSetting
     const TemporaryFolder folders("cfd_engines_test_");
     const std::string message = runtimeErrorOf([&] { CfdEngines<double> engines(withEngines(measuringConfigOf(folders.inside("run")), {0, 1000})); });
     EXPECT_TRUE(contains(message, "GPU 1000 (engine 2)")) << message;
-    EXPECT_TRUE(contains(message, "Set lyapunov_exponents.gpu_of_each_engine to GPUs that this computer has.")) << message;
+    EXPECT_TRUE(contains(message, "Set program.use_gpus to GPUs that this computer has.")) << message;
 }
 
 /// The measurement of a configuration that lists a GPU this computer lacks is refused in the same way, before any step.
@@ -806,25 +917,26 @@ TEST(CfdEnginesTest, AMeasurementOnAGpuThatTheComputerLacksIsRefusedBeforeItBegi
     EXPECT_TRUE(contains(message, "GPU 1000 (engine 2)")) << message;
 }
 
-/// A file that lists two engines and says "check" is told how they share the paths, how long the busiest takes and what each GPU holds for them, and measures nothing; it needs no GPU.
-TEST(CfdEnginesFileTest, AFileThatListsEnginesAndSaysToCheckIsToldHowTheyShareThePathsAndMeasuresNothing) {
+/// A file that lists two engines and says "check_settings" is told how they share the paths, how long the busiest takes and what each GPU holds for them, and measures nothing; the part
+/// that says what it needs takes no GPU.
+TEST(CfdEnginesFileTest, AFileThatListsEnginesAndSaysToCheckItsSettingsIsToldHowTheyShareThePathsAndMeasuresNothing) {
     const TemporaryFolder folders("cfd_engines_file_test_");
-    const TemporaryFile file("cfd_engines_check_test.json", sayingToDo(askingToMeasureOnEnginesAt("[0, 0]"), "check"));
+    const TemporaryFile file("cfd_engines_check_test.json", sayingToDo(askingToMeasureOnEnginesAt("[0, 0]"), "check_settings"));
     const CommandResult result = runFile(file.path(), folders.inside("never_made"));
     expectSuccessThatPrints(result, {"Time steps: 12 steps of the solver in all, which are 0 of warm-up",
-                                     "They are shared between 2 engines, a complete solver on each GPU that lyapunov_exponents.gpu_of_each_engine lists, which step at the same time: "
+                                     "They are shared between 2 engines, a complete solver on each GPU that program.use_gpus lists, which step at the same time: "
                                      "the busiest has 1 of the 2 paths of every interval, so the measurement takes as long as 6 steps in a row.",
                                      "holding engine 1, engine 2.",
-                                     "The Lyapunov exponents were not measured: program.what_to_do_with_this_file is \"check\" in this file. Set it to \"run\" to measure them."});
+                                     "The Lyapunov exponents were not measured: program.what_to_do_with_this_file is \"check_settings\" in this file. Set it to \"run\" to measure them."});
     EXPECT_FALSE(contains(result.out, "lambda 1")) << "nothing was measured\n" << result.out;
     EXPECT_FALSE(std::filesystem::exists(folders.inside("never_made")));
 }
 
-/// A file that lists two engines and says "measure_speed" is told how long the busiest engine's steps take, and that the steps timed are the first engine's.
-TEST(CfdEnginesFileTest, AFileThatListsEnginesAndSaysToMeasureTheSpeedIsToldHowLongTheBusiestEngineTakes) {
+/// A file that lists two engines and says "check_settings" is told, on a computer with a GPU, how long the busiest engine's steps take, and that the steps timed are the first engine's.
+TEST(CfdEnginesFileTest, AFileThatListsEnginesAndSaysToCheckItsSettingsIsToldHowLongTheBusiestEngineTakes) {
     if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
     const TemporaryFolder folders("cfd_engines_file_test_");
-    const TemporaryFile file("cfd_engines_speed_test.json", sayingToDo(askingToMeasureOnEnginesAt("[0, 0]"), "measure_speed"));
+    const TemporaryFile file("cfd_engines_speed_test.json", sayingToDo(askingToMeasureOnEnginesAt("[0, 0]"), "check_settings"));
     const CommandResult result = runFile(file.path(), folders.inside("never_made"));
     expectSuccessThatPrints(result, {"The measurement: 6 steps in a row on the busiest of 2 engines, which are 0 of warm-up and then 1 paths times 2 intervals times 3 steps, so about ",
                                      "The steps timed are the first engine's, which stands for the others"});
@@ -850,6 +962,6 @@ TEST(CfdEnginesFileTest, AFileThatListsAGpuTheComputerLacksIsRefusedWithoutMakin
     const CommandResult result = runFile(file.path(), folders.inside("never_made"));
     EXPECT_EQ(result.status, 2) << result.out;
     EXPECT_TRUE(contains(flat(result.err), "GPU 1000 (engine 2)")) << result.err;
-    EXPECT_TRUE(contains(flat(result.err), "Set lyapunov_exponents.gpu_of_each_engine to GPUs that this computer has.")) << result.err;
+    EXPECT_TRUE(contains(flat(result.err), "Set program.use_gpus to GPUs that this computer has.")) << result.err;
     EXPECT_FALSE(std::filesystem::exists(folders.inside("never_made")));
 }

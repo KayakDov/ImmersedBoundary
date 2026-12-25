@@ -115,7 +115,7 @@ bool seedIsTooLarge(const SimulationConfig& config, int runNumber) { return seed
 std::string tooLargeSeed(const SimulationConfig& config, int runNumber) {
     return "The seed of run " + std::to_string(runNumber) + " is initial.random_seed (" + seedText(config) + ") plus " + std::to_string(runNumber - 1) + ", which is " +
            std::to_string(seedOfRun(*config.initialRandomSeed, runNumber)) + ", and a seed must not exceed " + std::to_string(std::numeric_limits<int>::max()) +
-           ". Give initial.random_seed a smaller number, or program.number_of_runs fewer runs.";
+           ". Give initial.random_seed a smaller number, or ask program.what_to_do_with_this_file for fewer runs.";
 }
 
 /// @return The seed that the random starts of the run that the configuration is are drawn from.
@@ -166,7 +166,7 @@ std::string seedPhrase(const SimulationConfig& config) {
 
 /// @return The line that says which of several runs this is, and for a file with ranges, at which constants.
 std::string runNote(const SimulationConfig& config) {
-    const std::string where = config.sweep.axes().empty() ? " (program.number_of_runs)." : ", with " + config.sweep.describePoint((size_t)config.sweepPoint - 1) + ".";
+    const std::string where = config.sweep.axes().empty() ? " (program.what_to_do_with_this_file)." : ", with " + config.sweep.describePoint((size_t)config.sweepPoint - 1) + ".";
     return " This is " + run_words::nameOf(config) + where;
 }
 

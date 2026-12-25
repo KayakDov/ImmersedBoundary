@@ -9,6 +9,7 @@
 #define CFDSOLVER_CFDLYAPUNOV_H
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -29,10 +30,23 @@ struct LyapunovResult {
 
 /**
  * @ingroup cfd_solver
+ * @brief What a measurement tells while it goes, so that someone who waits for it can read how far it has got.
+ *
+ * The warm-up is told after every `everyIntervals * stepsPerInterval` steps, and the intervals after every `everyIntervals` of them. Telling makes the program wait for the GPUs and read a few numbers
+ * from them, so `everyIntervals` should not be 1 for a measurement of short intervals.
+ */
+struct LyapunovProgress {
+    size_t everyIntervals;                                                                     ///< The intervals between the tellings; at least 1.
+    std::function<void(size_t)> warmedUp;                                                      ///< Given the warm-up steps taken so far.
+    std::function<void(size_t, const std::vector<double>&, double)> measured;                  ///< Given the intervals done, the exponents that they give, and the Kaplan-Yorke dimension of those exponents.
+};
+
+/**
+ * @ingroup cfd_solver
  * @brief Measures the largest Lyapunov exponents of the flow that a configuration describes, and their Kaplan-Yorke dimension, in the configuration's precision.
  *
  * The flow starts where a run of the configuration starts, from its restart file if it names one. The exponents are those of the time step of the configuration, per unit of
- * simulated time, found with LyapunovExponent on a CfdTimeSequence; or, if the configuration lists the GPU of each engine (lyapunov_exponents.gpu_of_each_engine), on a CfdEngines,
+ * simulated time, found with LyapunovExponent on a CfdTimeSequence; or, if the configuration lists the GPU of each engine (program.use_gpus, for one run), on a CfdEngines,
  * which shares the paths of the measurement between a solver on each of those GPUs.
  * @param config The configuration, already read; every field must be on one GPU, unless it lists the GPUs of the engines, which place the fields themselves.
  * @param plan What to measure.
@@ -41,6 +55,18 @@ struct LyapunovResult {
  * @throws std::runtime_error if the flow cannot be set up or started, this computer lacks a GPU of an engine, or an exponent is not finite.
  */
 LyapunovResult measureLyapunov(const SimulationConfig& config, const LyapunovPlan& plan);
+
+/**
+ * @ingroup cfd_solver
+ * @brief Measures as the other measureLyapunov() does, and tells `progress` how far it has got while it goes. The result is what the other gives.
+ * @param config The configuration, already read; as for the other measureLyapunov().
+ * @param plan What to measure.
+ * @param progress Told the warm-up and the intervals; its callbacks run on the thread that measures, and what they throw ends the measurement and is thrown from here.
+ * @return The exponents, largest first, and the dimension.
+ * @throws std::invalid_argument as the other measureLyapunov(), and if progress.everyIntervals is 0.
+ * @throws std::runtime_error as the other measureLyapunov().
+ */
+LyapunovResult measureLyapunov(const SimulationConfig& config, const LyapunovPlan& plan, const LyapunovProgress& progress);
 
 /**
  * @ingroup cfd_solver
@@ -60,9 +86,15 @@ resource_estimate::SpeedMeasurement measureLyapunovSpeed(const SimulationConfig&
 /// @ingroup cfd_solver
 /// @param plan What is asked.
 /// @param engines How many solvers share the paths of the measurement; one if the configuration does not list the GPU of each engine.
-/// @return What the cfdSolver program says before it starts to measure, because it prints nothing more until it is done: how many steps of the solver the measurement takes, and, for
-/// several engines, how long it takes in steps, because they step at the same time.
+/// @return What the cfdSolver program says before it starts to measure: how many steps of the solver the measurement takes, and, for several engines, how long it takes in steps, because
+/// they step at the same time.
 std::string announceLyapunov(const LyapunovPlan& plan, size_t engines);
+
+/// @ingroup cfd_solver
+/// @param progressFile The file that the progress of the measurement is written to, as the person is to name it; empty if none is written.
+/// @param everyIntervals The intervals between the lines of that file.
+/// @return What the program says of what it tells while it measures: where the progress goes and how often, and that nothing else is printed until it is done; or only that nothing is.
+std::string tellingWhileMeasuring(const std::string& progressFile, size_t everyIntervals);
 
 /**
  * @ingroup cfd_solver

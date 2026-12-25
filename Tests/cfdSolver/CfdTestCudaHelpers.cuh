@@ -19,16 +19,40 @@
 #include <gtest/gtest.h>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
+
+#include "deviceArrays/headers/Support/GpuIndex.cuh"
 
 namespace cfdtest {
 
-/// @return The bytes of free memory on GPU `device`.
+/**
+ * @brief Makes `device` the GPU that the calling thread uses, the one way that the tests move a thread.
+ *
+ * GpuIndex remembers which GPU each thread is on, and does not ask CUDA again. A thread moved with cudaSetDevice() behind its back is on another GPU than GpuIndex
+ * believes, and the next GpuIndex::switchDevice() to the GPU it believes in does nothing: the work is launched with the other GPU current.
+ * @param device The GPU to use.
+ */
+inline void moveThreadTo(int device) { GpuIndex(static_cast<size_t>(device)).switchDevice(); }
+
+/**
+ * @return The GPU that CUDA itself says the calling thread is using; nothing if CUDA cannot say, as on a computer without a GPU.
+ *
+ * The tests ask CUDA and not GpuIndex, because they check what GpuIndex, and the code that moves threads through it, believe against what is so.
+ */
+inline std::optional<int> gpuOfTheThread() {
+    int device = 0;
+    if (cudaGetDevice(&device) != cudaSuccess) return std::nullopt;
+    return device;
+}
+
+/// @return The bytes of free memory on GPU `device`, asked on that GPU; the thread stays on the GPU it was using.
 inline uint64_t freeBytesOf(int device) {
-    EXPECT_EQ(cudaSetDevice(device), cudaSuccess);
-    size_t free = 0, total = 0;
-    EXPECT_EQ(cudaMemGetInfo(&free, &total), cudaSuccess);
-    return free;
+    return GpuIndex::switchDevice(GpuIndex(static_cast<size_t>(device)), [] {
+        size_t free = 0, total = 0;
+        EXPECT_EQ(cudaMemGetInfo(&free, &total), cudaSuccess);
+        return static_cast<uint64_t>(free);
+    });
 }
 
 /// @return The GPU whose memory holds `devicePointer`.
@@ -41,21 +65,20 @@ inline int gpuHolding(const void* devicePointer) {
 /**
  * @brief The fixture of every test that asks about GPUs or runs on them: each test finds the thread using the GPU it was using, and leaves it using that GPU.
  *
- * Asking a GPU for its memory, or running a simulation on several, moves the thread to another GPU. The tests that run after these expect the thread where it
+ * Moving the thread with moveThreadTo(), or running a simulation on several GPUs, leaves the thread on another GPU. The tests that run after these expect the thread where it
  * was, as they would find it if these had not run.
  */
 class RestoresTheCurrentGpu : public testing::Test {
 protected:
-    /// @brief Remembers the GPU that is current when the test starts.
-    void SetUp() override { known_ = cudaGetDevice(&current_) == cudaSuccess; }
+    /// @brief Remembers the GPU that is current when the test starts, if CUDA says which it is.
+    void SetUp() override { current_ = gpuOfTheThread(); }
     /// @brief Makes the remembered GPU current again.
     void TearDown() override {
-        if (known_) cudaSetDevice(current_);
+        if (current_) moveThreadTo(*current_);
     }
 
 private:
-    int current_ = 0;
-    bool known_ = false;
+    std::optional<int> current_;
 };
 
 /// @brief Allocates device memory and copies `hostData` into it, or returns

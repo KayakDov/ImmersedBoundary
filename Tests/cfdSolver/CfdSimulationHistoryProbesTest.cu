@@ -73,6 +73,12 @@ constexpr double kSameRun = 1e-10;    ///< How closely two runs that go through 
 /// What the names of the folders that the tests of this file make start with.
 constexpr const char* kFolderName = "cfd_history_probes_test_";
 
+/// The setting of the output section that writes Serie.dat and History.dat, which is false or a number.
+const std::string kSerieAndHistorySetting = "write_serie_dat_and_history_dat_every_this_many_time_steps";
+
+/// The entry of the output section that writes neither Serie.dat nor History.dat, which begins with a comma as the further entries do.
+const std::string kSerieAndHistoryOff = ", \"" + kSerieAndHistorySetting + "\": false";
+
 /// @brief The three lists of extra probe positions, each as JSON text between its brackets.
 struct ProbeLists {
     std::vector<double> x, y, z;
@@ -396,11 +402,11 @@ TEST(HistoryProbesSettingTest, AtMostAHundredExtraProbesAreAcceptedAndMoreAreRef
 /// With History.dat switched off nothing writes the History files either, and a file that still asks for probes is told so.
 TEST(HistoryProbesSettingTest, ExtraProbesAreRefusedWhileHistoryDatIsNotWritten) {
     RunSettings off = withExtraProbes({{0.3}, {}, {}}, kSixSteps);
-    off.outputEntries = R"(, "write_serie_dat_and_history_dat": false)";
+    off.outputEntries = kSerieAndHistoryOff;
     const std::string problems = problemsOf(off);
-    EXPECT_TRUE(contains(problems, "give 1 extra probe, but output.write_serie_dat_and_history_dat is off")) << problems;
+    EXPECT_TRUE(contains(problems, "give 1 extra probe, but output." + kSerieAndHistorySetting + " is false")) << problems;
     RunSettings noProbes = unitCavity(kSixSteps);
-    noProbes.outputEntries = R"(, "write_serie_dat_and_history_dat": false)";
+    noProbes.outputEntries = kSerieAndHistoryOff;
     EXPECT_EQ(problemsOf(noProbes), "") << "with no extra probe, switching History.dat off is as it was";
 }
 
@@ -419,11 +425,11 @@ TEST(HistoryProbesSettingTest, AListThatIsNotAListOfNumbersIsRefusedByNamingTheS
 /// Every problem of the lists is reported together, as every problem of a file is.
 TEST(HistoryProbesSettingTest, EveryProblemOfTheListsIsReportedTogether) {
     RunSettings bad = withExtraProbes({{0.2, 1.5}, {}, {0.1}}, kSixSteps);
-    bad.outputEntries = R"(, "write_serie_dat_and_history_dat": false)";
+    bad.outputEntries = kSerieAndHistoryOff;
     const std::string problems = problemsOf(bad);
     EXPECT_TRUE(contains(problems, "must be as long as each other")) << problems;
     EXPECT_TRUE(contains(problems, "has 1.5 as entry 2")) << problems;
-    EXPECT_TRUE(contains(problems, "output.write_serie_dat_and_history_dat is off")) << problems;
+    EXPECT_TRUE(contains(problems, "output." + kSerieAndHistorySetting + " is false")) << problems;
 }
 
 /// The documentation gives the file names and the rule for an empty list in the text of the section, which the manual and the example files print, and the limit that the program enforces in the details of x, which --explain prints.
@@ -613,7 +619,7 @@ TEST(HistoryProbesRunTest, ThinningHistoryDatThinsTheExtraFilesTheSame) {
     if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
     const TemporaryFolder folders(kFolderName);
     RunSettings settings = withExtraProbes({{0.3, 0.9}, {}, {}}, kSixSteps);
-    settings.outputEntries = R"(, "write_serie_dat_and_history_dat_every_this_many_time_steps": 2)";
+    settings.outputEntries = ", \"" + kSerieAndHistorySetting + "\": 2";
     const FinishedRun run = runOf(folders, "run", settings);
     EXPECT_EQ(lineCountOf(run.folder / "History.dat"), 3u);
     EXPECT_EQ(lineCountOf(run.folder / "History_extra_1.dat"), 3u);

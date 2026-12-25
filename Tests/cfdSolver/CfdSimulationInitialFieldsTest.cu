@@ -12,9 +12,9 @@
  * What agrees is judged to 1e-10 and not exactly, though the two runs do the same arithmetic, so that a GPU whose sums are not
  * reproduced to the last digit does not fail the test. The runs need a CUDA device and skip themselves without one.
  *
- * The last tests give the program a file that asks for several runs (program.number_of_runs): run n must go through the states of a single run that is given the seed of the
+ * The last tests give the program a file that asks for several runs (run(n) in program.what_to_do_with_this_file): run n must go through the states of a single run that is given the seed of the
  * file plus n - 1, each run has a folder of its own, and the terminal and Conv.out say which run it is. Then the same for a file that gives a constant of the physics as a range, which
- * makes the runs at each of its points, and for a file that makes its runs at the same time on the GPUs that it lists (program.gpu_of_each_run_at_the_same_time): every run must go through
+ * makes the runs at each of its points, and for a file that makes its runs at the same time on the GPUs that it lists (program.use_gpus): every run must go through
  * the states that it goes through when the runs are made one after the other. The runs that go at the same time on two GPUs need two CUDA devices and skip themselves without; the same on one
  * GPU, which two workers share, needs one.
  */
@@ -118,8 +118,8 @@ struct RunSettings {
     std::optional<StartingFile> startingFile; ///< The file that gives some of the fields, or none.
     std::optional<std::string> restartFile;   ///< The restart file, or none.
     std::optional<RandomStarts> randomStarts; ///< The fields that the run draws at random, or none.
-    int runs = 1;                             ///< How many runs the file asks for, program.number_of_runs.
-    std::vector<int> runGpus;                 ///< The GPUs that the runs go at the same time on, program.gpu_of_each_run_at_the_same_time; none for runs that go one after the other.
+    int runs = 1;                             ///< How many runs the file asks for, in brackets after program.what_to_do_with_this_file.
+    std::vector<int> runGpus;                 ///< The GPUs that the runs go at the same time on, program.use_gpus; none for runs that go one after the other.
     std::string grashof = "1000.0";           ///< The text that physics.grashof is given: a number, or a range in quotes such as "range(1000, 3000, 1000)".
 };
 
@@ -149,11 +149,11 @@ std::string initialSectionOf(const RunSettings& settings) {
            R"(, "z": )" + startingTextOf(settings, Field::VelocityZ) + " }" + seedTextOf(settings) + " }";
 }
 
-/// @return The settings of the program section that `settings` gives, each as the file writes it: the number of runs, if more than one, and the GPUs of the runs that go at the same time, if it lists some.
+/// @return The settings of the program section that `settings` gives, each as the file writes it: the action with the number of runs in brackets, if more than one, and the GPUs of the runs that go at the same time, if it lists some.
 std::vector<std::string> programSettingsOf(const RunSettings& settings) {
     std::vector<std::string> given;
-    if (settings.runs > 1) given.push_back(R"("number_of_runs": )" + std::to_string(settings.runs));
-    if (!settings.runGpus.empty()) given.push_back(R"("gpu_of_each_run_at_the_same_time": [)" + plain_text::commaSeparated(plain_text::numbersAsText(settings.runGpus)) + "]");
+    if (settings.runs > 1) given.push_back("\"what_to_do_with_this_file\": \"run(" + std::to_string(settings.runs) + ")\"");
+    if (!settings.runGpus.empty()) given.push_back(R"("use_gpus": [)" + plain_text::commaSeparated(plain_text::numbersAsText(settings.runGpus)) + "]");
     return given;
 }
 
@@ -163,9 +163,17 @@ std::string programSectionOf(const RunSettings& settings) {
     return given.empty() ? "" : R"("program": { )" + plain_text::commaSeparated(given) + " },\n  ";
 }
 
+/// @return The gpu section that puts every field on GPU 0, with the comma and the line break before it, for runs that go one after the other; nothing for runs that go at the same time, which put a complete solver on each GPU that program.use_gpus lists.
+std::string fieldPlacementsOf(const RunSettings& settings) {
+    if (!settings.runGpus.empty()) return "";
+    const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
+    return R"(,
+  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity": { "x": )" + onDevice0 + R"(, "y": )" + onDevice0 + R"(, "z": )" + onDevice0 +
+           R"( }, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + " }";
+}
+
 /// @return The text of a configuration file for the run `settings` asks for.
 std::string configText(const RunSettings& settings) {
-    const std::string onDevice0 = R"({ "gpu_index_that_holds_and_solves_this_field": 0 })";
     const std::string cells = std::to_string(kCells);
     const std::string restart = settings.restartFile ? R"(, "restart": { "resume_from_this_restart_file": ")" + *settings.restartFile + R"(" })" : "";
     return R"({
@@ -175,10 +183,7 @@ std::string configText(const RunSettings& settings) {
   "numerics": { "total_time": 5.5e-4, "stop_early_when_largest_residual_is_below": 0, "floating_point_precision": ")" + settings.precision + R"(" },
   "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
   "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
-  )" + programSectionOf(settings) + initialSectionOf(settings) + restart + R"(,
-  "gpu": { "temperature": )" + onDevice0 + R"(, "velocity": { "x": )" + onDevice0 + R"(, "y": )" + onDevice0 + R"(, "z": )" + onDevice0 +
-           R"( }, "pressure": )" + onDevice0 + R"(, "electric_potential": )" + onDevice0 + R"( }
-})";
+  )" + programSectionOf(settings) + initialSectionOf(settings) + restart + fieldPlacementsOf(settings) + "\n}";
 }
 
 /**
@@ -545,7 +550,7 @@ TEST(InitialFieldsRunTest, SeveralRunsAreMadeOneAfterTheOtherEachInAFolderOfItsO
         const FinishedRun left = runLeftBy(folders, "several", run);
         EXPECT_TRUE(left.left("several.json")) << "each run's folder holds a copy of the file";
         EXPECT_TRUE(contains(result.out, "Run " + number + " of 3: its random starting values are drawn with the seed " + seed + ".")) << result.out;
-        EXPECT_TRUE(contains(left.convOut, " This is run " + number + " of 3 (program.number_of_runs).")) << left.convOut;
+        EXPECT_TRUE(contains(left.convOut, " This is run " + number + " of 3 (program.what_to_do_with_this_file).")) << left.convOut;
         EXPECT_TRUE(contains(left.convOut, "with the seed " + seed + " (initial.random_seed = 4 plus " + std::to_string(run - 1) + ")")) << left.convOut;
     }
     EXPECT_FALSE(std::filesystem::exists(folders.inside("several") / "output_4")) << "three runs make three folders";
@@ -564,7 +569,7 @@ TEST(InitialFieldsRunTest, SeveralRunsThatStartFromNumbersOnlyNeedNoSeedGoThroug
     cfd_runs::expectTheSameRun<double>(runLeftBy(folders, "same", 1), runLeftBy(folders, "same", 2), testGrid(), 1e-10);
     EXPECT_TRUE(contains(result.out, "Run 2 of 2: no starting value is random, so it starts from the same state as the other runs.")) << result.out;
     const std::string convOut = runLeftBy(folders, "same", 2).convOut;
-    EXPECT_TRUE(contains(convOut, " This is run 2 of 2 (program.number_of_runs).")) << convOut;
+    EXPECT_TRUE(contains(convOut, " This is run 2 of 2 (program.what_to_do_with_this_file).")) << convOut;
     EXPECT_FALSE(contains(convOut, "seed")) << "nothing was drawn";
 }
 
@@ -577,7 +582,7 @@ TEST(InitialFieldsRunTest, AFileThatAsksForOneRunSaysNothingOfRunsAndDrawsWithTh
     EXPECT_FALSE(contains(result.out, "Run 1 of")) << result.out;
     EXPECT_FALSE(contains(result.out, "folders that hold their files")) << result.out;
     const FinishedRun left = runLeftBy(folders, "one", 1);
-    EXPECT_FALSE(contains(left.convOut, "program.number_of_runs")) << left.convOut;
+    EXPECT_FALSE(contains(left.convOut, "This is run")) << left.convOut;
     EXPECT_TRUE(contains(left.convOut, "with initial.random_seed = 4: temperature_deviation from gaussian(0, 0.001)")) << left.convOut;
     cfd_runs::expectTheSameRun<double>(left, runOf(folders, "direct", {"double", kOriginalsConstants, std::nullopt, std::nullopt, kEveryFieldAtRandom}), testGrid(), 1e-10);
 }
@@ -679,7 +684,7 @@ TEST(InitialFieldsRunTest, AGpuTheComputerLacksInTheListOfRunsIsRefusedBeforeAny
     settings.runGpus = {0, countGpus()};
     const CommandResult result = runsOfAFile(folders, "lacking", settings);
     EXPECT_EQ(result.status, 2) << result.out;
-    EXPECT_TRUE(contains(test_text::flat(result.err), "Set program.gpu_of_each_run_at_the_same_time to GPUs that this computer has.")) << result.err;
+    EXPECT_TRUE(contains(test_text::flat(result.err), "Set program.use_gpus to GPUs that this computer has.")) << result.err;
     EXPECT_FALSE(std::filesystem::exists(folders.inside("lacking") / "output_1")) << "no folder is made for a run that cannot start";
 }
 

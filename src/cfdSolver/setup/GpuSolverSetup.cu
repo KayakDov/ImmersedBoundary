@@ -13,6 +13,7 @@
 #include "../fields/StaggeredGrid.h"
 #include "LibraryAxis.h"
 #include "deviceArrays/headers/Handles.h"
+#include "deviceArrays/headers/Support/GpuSystem.h"
 #include "poisson/BoundaryConfig.cuh"
 #include "solvers/EigenDecomp/EigenDecomp3d.cuh"
 #include "solvers/EigenDecomp/EigenDecompThomas.cuh"
@@ -114,10 +115,7 @@ void allowPeerAccess(int user, int owner) {
         throw std::runtime_error("cfdSolver: GPU " + std::to_string(user) + " cannot access GPU " + std::to_string(owner) +
                                  " as a peer -- this configuration's field-to-GPU assignment is not usable on this hardware. Set gpu.how_gpus_share_fields "
                                  "to \"automatic\" or \"copy\" to have the fields copied between the GPUs instead");
-    GpuIndex(user).switchDevice();
-    const cudaError_t result = cudaDeviceEnablePeerAccess(owner, 0);
-    if (result == cudaErrorPeerAccessAlreadyEnabled) cudaGetLastError();
-    else CHECK_CUDA_ERROR(result);
+    GpuSystem::instance().allowReading(GpuIndex(user), GpuIndex(owner));
 }
 
 /// @brief Lets the GPUs that hold fields read each other's memory.

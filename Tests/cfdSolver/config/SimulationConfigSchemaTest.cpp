@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <set>
@@ -98,6 +99,9 @@ json fullDocumentFor(config_schema::ExampleFor machine) {
 /// @return The document for a computer with one GPU, which every computer can run; the tests that are not about the GPUs start from it.
 json fullDocument() { return fullDocumentFor(config_schema::ExampleFor::OneGpu); }
 
+/// The setting that has a measurement of the Lyapunov exponents write its progress to Lyapunov.dat as it goes.
+const std::string kProgressSetting = "output.write_lyapunov_progress_every_this_many_intervals";
+
 /// The settings of lyapunov_exponents, each with a value that makes a measurement short.
 const std::vector<std::pair<std::string, json>> kShortMeasurement = {{"number_of_exponents_to_find", 2},
                                                                       {"number_of_intervals", 3},
@@ -141,6 +145,16 @@ json without(json document, const std::string& section, const std::string& name)
     return document;
 }
 
+/// @return A value for a setting that is false or a number that differs from `current`: false if it holds a number, and a number in its range if it holds false.
+json alternativeToFalseOrANumber(const Setting& setting, const json& current) {
+    if (current.is_number()) return json(false);
+    const bool whole = setting.kind == ValueKind::WholeNumberOrOff;
+    for (double candidate : {2.0, 5.0, 0.25, 3.5})
+        if (setting.range.contains(candidate) && (!whole || candidate == std::floor(candidate))) return whole ? json((int)candidate) : json(candidate);
+    ADD_FAILURE() << setting.path() << " has no number to try";
+    return current;
+}
+
 /// @return A value for the setting that is legal and differs from `current`. A list's numbers lie between 0 and 1, which is inside the cavity of every document here, because the lists of extra history probe positions must.
 json alternativeValue(const Setting& setting, const json& current) {
     switch (setting.kind) {
@@ -157,6 +171,8 @@ json alternativeValue(const Setting& setting, const json& current) {
                 if (candidate != base && setting.range.contains(candidate)) return json(candidate);
             break;
         }
+        case ValueKind::WholeNumberOrOff:
+        case ValueKind::RealNumberOrOff: return alternativeToFalseOrANumber(setting, current);
         case ValueKind::Switch: return json(current.is_null() ? true : !current.get<bool>());
         case ValueKind::Text: return json(current.is_null() ? std::string("alternative") : current.get<std::string>() + "_alternative");
         case ValueKind::RealNumberList: return current == json::array({0.25, 0.75}) ? json::array({0.5}) : json::array({0.25, 0.75});
@@ -186,7 +202,7 @@ CommandResult runCommand(std::vector<std::string> arguments) {
 }
 
 /**
- * @param what What the file is to say to do: "run", "check" or "measure_speed".
+ * @param what What the file is to say to do: "run", "check_settings" or "find_largest_grid".
  * @param exampleText The text of an example file, which says "run".
  * @return The text with the value of program.what_to_do_with_this_file changed to `what`.
  */
@@ -198,9 +214,37 @@ std::string sayingTo(const std::string& what, std::string exampleText) {
     return exampleText;
 }
 
-/// @return `document` with every setting of lyapunov_exponents given a value that makes a short measurement, which is what asks the program to measure the exponents.
+/// @return A value that switches `setting`, one of those that write or print while a run goes, on.
+json valueThatIsOn(const Setting& setting) { return setting.kind == ValueKind::Switch ? json(true) : json(2); }
+
+/// @return `document` with every setting that a measurement does not use given as on.
+json withTheOutputsOn(json document) {
+    for (const std::string& path : config_schema::settingsAMeasurementDoesNotUse()) {
+        const Setting* setting = config_schema::findSettingByPath(path);
+        document = with(document, setting->section, setting->name, valueThatIsOn(*setting));
+    }
+    return document;
+}
+
+/// @return `document` with every setting that writes or prints while a run goes given as false, as a file that measures the Lyapunov exponents must give them or leave them out.
+json withTheOutputsOff(json document) {
+    for (const std::string& path : config_schema::settingsAMeasurementDoesNotUse()) {
+        const Setting* setting = config_schema::findSettingByPath(path);
+        document = with(document, setting->section, setting->name, false);
+    }
+    return document;
+}
+
+/// @return `document` with every setting of lyapunov_exponents given a value that makes a short measurement, which is what asks the program to measure the exponents, and the outputs off.
 json askingForAShortMeasurement(json document) {
     for (const auto& [name, value] : kShortMeasurement) document = with(document, "lyapunov_exponents", name, value);
+    return withTheOutputsOff(document);
+}
+
+/// @return `document` without the settings that put a field on a GPU, which a file that lists the GPUs to use leaves out.
+json withoutFieldPlacements(json document) {
+    for (const Setting& setting : config_schema::allSettings())
+        if (setting.name == "gpu_index_that_holds_and_solves_this_field") document = without(document, setting.section, setting.name);
     return document;
 }
 
@@ -210,17 +254,25 @@ json askingTheEarlierWayToMeasure(json document, bool withTheSettings) {
     return withTheSettings ? askingForAShortMeasurement(document) : document;
 }
 
-/// @return The four values that program.what_to_do_with_this_file can have.
-std::vector<const char*> everythingAFileCanBeToldToDo() { return {"run", "check", "measure_speed", "find_largest_grid"}; }
+/// @return The three values that program.what_to_do_with_this_file can have.
+std::vector<const char*> everythingAFileCanBeToldToDo() { return {"run", "check_settings", "find_largest_grid"}; }
 
 /// @return `document` with program.what_to_do_with_this_file given as `what`.
 json toldTo(const json& document, const char* what) { return with(document, "program", "what_to_do_with_this_file", what); }
 
-/// @return `document` asking for a short measurement, whose 2 exponents have 3 paths, with lyapunov_exponents.gpu_of_each_engine given as `gpus`.
-json measuringOnEnginesAt(const json& document, const json& gpus) { return with(askingForAShortMeasurement(document), "lyapunov_exponents", "gpu_of_each_engine", gpus); }
+/// @return `document` asking for `runs` runs, with program.use_gpus given as `gpus` and no field placed.
+json makingRunsAt(const json& document, int runs, const json& gpus) {
+    return with(withoutFieldPlacements(with(document, "program", "what_to_do_with_this_file", "run(" + std::to_string(runs) + ")")), "program", "use_gpus", gpus);
+}
 
-/// @return What loading the ordinary document, asking for a short measurement on engines at `gpus`, says is wrong with it, or an empty string.
-std::string problemsOfEnginesAt(const json& gpus) { return problemsOf(measuringOnEnginesAt(fullDocument(), gpus)); }
+/// @return `document` asking for one short measurement, whose 2 exponents have 3 paths, with program.use_gpus given as `gpus` and no field placed.
+json measuringOnGpusAt(const json& document, const json& gpus) { return with(withoutFieldPlacements(askingForAShortMeasurement(document)), "program", "use_gpus", gpus); }
+
+/// @return What loading the ordinary document, asking for one short measurement on `gpus`, says is wrong with it, or an empty string.
+std::string problemsOfMeasuringOnGpusAt(const json& gpus) { return problemsOf(measuringOnGpusAt(fullDocument(), gpus)); }
+
+/// @return What loading the ordinary document, asking for two runs on `gpus`, says is wrong with it, or an empty string.
+std::string problemsOfTwoRunsAt(const json& gpus) { return problemsOf(makingRunsAt(fullDocument(), 2, gpus)); }
 
 } // namespace
 
@@ -392,10 +444,11 @@ std::string evenGridLines(const SimulationConfig& config) {
 
 namespace {
 
-/// @return The document in which to give `setting`: the settings of the lyapunov_exponents section are accepted only together, so a document that gives one of them gives all of them.
+/// @return The document in which to give `setting`: the settings of the lyapunov_exponents section are accepted only together, so a document that gives one of them gives all of them, with the outputs off; the GPUs to use are for several runs, and place no field.
 json documentToGive(const Setting& setting) {
     const json document = documentWithWhatTheSwitchesNeed();
-    return setting.section == "lyapunov_exponents" ? askingForAShortMeasurement(document) : document;
+    if (setting.section == "lyapunov_exponents" || setting.path() == kProgressSetting) return askingForAShortMeasurement(document);
+    return setting.path() == kUseGpusSetting ? makingRunsAt(document, 2, nullptr) : document;
 }
 
 } // namespace
@@ -453,9 +506,9 @@ void expectTheExampleLoadsAndExplainsEverySetting(config_schema::ExampleFor mach
         EXPECT_EQ(setting.valueOf(loaded.config), shown);
         EXPECT_TRUE(contains(example, "\"" + setting.name + "\": " + shown.dump())) << "the example shows the value on one line";
         EXPECT_TRUE(printsSentence(example, setting.summary)) << "the example explains the setting above it";
-        if (!setting.fortranOrigin.empty()) EXPECT_TRUE(printsSentence(example, "Fortran: " + setting.fortranOrigin));
         for (const config_schema::ChoiceOption& option : setting.choices) EXPECT_TRUE(printsSentence(example, option.meaning)) << option.name;
     }
+    EXPECT_FALSE(contains(example, "Fortran: ")) << nameOf(machine) << ": the example names no variable of the original";
     for (const config_schema::SectionInfo& section : config_schema::allSections()) {
         EXPECT_TRUE(printsSentence(example, section.title)) << nameOf(machine) << ": " << section.path;
         EXPECT_TRUE(printsSentence(example, section.description)) << nameOf(machine) << ": " << section.path;
@@ -572,7 +625,7 @@ TEST(ConfigSchemaTest, BothExampleFilesSolveEveryFieldTheWayTheProgramDefaultsTo
     }
 }
 
-TEST(ConfigSchemaTest, TheManualTheListAndTheHelpMentionEverySettingAndWhatItReplaces) {
+TEST(ConfigSchemaTest, TheManualTheListAndTheHelpMentionEverySettingAndPrintNoLineAboutTheOriginal) {
     const std::string manual = config_schema::renderReferenceMarkdown();
     const std::string list = config_schema::renderSettingList();
     for (const Setting& setting : config_schema::allSettings()) {
@@ -585,7 +638,7 @@ TEST(ConfigSchemaTest, TheManualTheListAndTheHelpMentionEverySettingAndWhatItRep
         for (const std::string& printed : {help, manual}) {
             EXPECT_TRUE(printsSentence(printed, setting.summary));
             EXPECT_TRUE(printsSentence(printed, setting.details)) << "the whole story is printed, not a part";
-            if (!setting.fortranOrigin.empty()) EXPECT_TRUE(printsSentence(printed, "Fortran: " + setting.fortranOrigin));
+            EXPECT_FALSE(contains(printed, "Fortran: ")) << "the documentation names no variable of the original";
             if (!setting.cost.empty()) EXPECT_TRUE(printsSentence(printed, "Cost: " + setting.cost));
             for (const config_schema::ChoiceOption& option : setting.choices) EXPECT_TRUE(printsSentence(printed, option.meaning)) << option.name;
         }
@@ -602,38 +655,37 @@ TEST(ConfigSchemaTest, TheManualTheListAndTheHelpMentionEverySettingAndWhatItRep
     }
 }
 
-/// The walls are chosen by words that say what they do, so a wall's documentation is its place, its type, its default and the Fortran line.
-TEST(ConfigSchemaTest, AWallSettingIsExplainedByItsChoicesAndItsFortranLineAlone) {
+/// The walls are chosen by words that say what they do, so a wall's documentation is its place, its type and its default.
+TEST(ConfigSchemaTest, AWallSettingIsExplainedByItsChoicesAlone) {
     const config_schema::Setting* wall = config_schema::findSetting("temperature_boundary", "x1");
     ASSERT_NE(wall, nullptr);
     EXPECT_EQ(wall->summary, "The wall at the smallest x.");
     EXPECT_EQ(wall->details, "");
     EXPECT_TRUE(contains(wall->fortranOrigin, "EVD_BCx")) << wall->fortranOrigin;
-    EXPECT_TRUE(contains(wall->fortranOrigin, "0 is dirichlet, 1 is neumann")) << "the Fortran line says how the original wrote the two kinds";
+    EXPECT_TRUE(contains(wall->fortranOrigin, "0 is dirichlet, 1 is neumann")) << "the table keeps how the original wrote the two kinds, for the search";
     const std::string help = config_schema::renderSettingHelp(*wall);
     EXPECT_TRUE(contains(help, "Type:        one of \"dirichlet\", \"neumann\""));
-    EXPECT_TRUE(contains(help, "Fortran: EVD_BCx")) << help;
+    EXPECT_FALSE(contains(help, "EVD_BCx")) << help;
     EXPECT_FALSE(contains(help, "\"dirichlet\":")) << "no line explains a choice whose name says it";
     const std::string manual = config_schema::renderReferenceMarkdown();
     EXPECT_TRUE(contains(manual, "\n#### `temperature_boundary.x1`\n\n**The wall at the smallest x.**\n\n- Type: one of \"dirichlet\", \"neumann\"\n"
-                                 "- Default: none, required\n- Fortran: EVD_BCx, Conv.dat (0 is dirichlet, 1 is neumann)\n\n#### `temperature_boundary.x2`\n"));
+                                 "- Default: none, required\n\n#### `temperature_boundary.x2`\n"));
     EXPECT_FALSE(contains(manual, "- Choices:\n  - \"dirichlet\"")) << "no line in the manual explains a choice whose name says it";
 }
 
-/// A setting that the original's variable explains has no text of its own; its entry is its facts, and no line of it is empty.
+/// A setting that its name explains has no text of its own; its entry is its facts, and no line of it is empty.
 TEST(ConfigSchemaTest, ASettingWithNoTextOfItsOwnPrintsItsFactsAndNothingElse) {
     const config_schema::Setting* aspect = config_schema::findSetting("physics", "aspect_ratio");
     ASSERT_NE(aspect, nullptr);
     EXPECT_EQ(aspect->summary, "");
     EXPECT_EQ(aspect->details, "");
     const std::string help = config_schema::renderSettingHelp(*aspect);
-    EXPECT_EQ(help, "physics.aspect_ratio\n    Type:        number, greater than 0\n    Default:     none: the file must give it\n    Fortran: AspRa, Conv.dat\n");
+    EXPECT_EQ(help, "physics.aspect_ratio\n    Type:        number, greater than 0\n    Default:     none: the file must give it\n");
     const std::string manual = config_schema::renderReferenceMarkdown();
-    EXPECT_TRUE(contains(manual, "\n#### `physics.aspect_ratio`\n\n- Type: number, greater than 0\n- Default: none, required\n- Fortran: AspRa, Conv.dat\n"));
+    EXPECT_TRUE(contains(manual, "\n#### `physics.aspect_ratio`\n\n- Type: number, greater than 0\n- Default: none, required\n"));
     EXPECT_FALSE(contains(manual, "****")) << "an empty summary is not printed in bold";
     const std::string example = config_schema::renderExampleConfig(config_schema::ExampleFor::OneGpu);
-    EXPECT_TRUE(contains(example, "\n    // Fortran: AspRa, Conv.dat\n    // Allowed: number, greater than 0.\n    \"aspect_ratio\": 1.0"))
-        << "the comment above the setting is its Fortran line and what it allows";
+    EXPECT_TRUE(contains(example, "\n    // Allowed: number, greater than 0.\n    \"aspect_ratio\": 1.0")) << "the comment above the setting is what it allows";
 }
 
 TEST(ConfigSchemaTest, TheHelpStatesTheTypeAndRangeOfEachSettingInWords) {
@@ -647,9 +699,15 @@ TEST(ConfigSchemaTest, TheHelpStatesTheTypeAndRangeOfEachSettingInWords) {
     ASSERT_NE(restart, nullptr);
     EXPECT_TRUE(contains(config_schema::renderSettingHelp(*restart), "or null for \"not set\""));
     EXPECT_TRUE(contains(config_schema::renderSettingHelp(*restart), "Default:     null (not set)"));
-    const config_schema::Setting* serieAndHistory = config_schema::findSetting("output", "write_serie_dat_and_history_dat");
+    const config_schema::Setting* mesh = config_schema::findSetting("output", "print_mesh_tables_to_conv_out");
+    ASSERT_NE(mesh, nullptr);
+    EXPECT_TRUE(contains(config_schema::renderSettingHelp(*mesh), "Type:        true or false"));
+    const config_schema::Setting* serieAndHistory = config_schema::findSetting("output", "write_serie_dat_and_history_dat_every_this_many_time_steps");
     ASSERT_NE(serieAndHistory, nullptr);
-    EXPECT_TRUE(contains(config_schema::renderSettingHelp(*serieAndHistory), "Type:        true or false"));
+    EXPECT_TRUE(contains(config_schema::renderSettingHelp(*serieAndHistory), "Type:        false, or a whole number that is at least 1; 0 means false")) << config_schema::renderSettingHelp(*serieAndHistory);
+    const config_schema::Setting* stopEarly = config_schema::findSetting("numerics", "stop_early_when_largest_residual_is_below");
+    ASSERT_NE(stopEarly, nullptr);
+    EXPECT_TRUE(contains(config_schema::renderSettingHelp(*stopEarly), "Type:        false, or a number that is greater than 0; 0 means false")) << config_schema::renderSettingHelp(*stopEarly);
 }
 
 TEST(ConfigSchemaTest, SearchFindsSettingsByTheOriginalsVariableAndProgramNames) {
@@ -863,12 +921,12 @@ TEST(ConfigSchemaTest, ASectionWrittenWhereASettingBelongsIsRefusedAsAValueOfThe
 
 TEST(ConfigSchemaTest, ASwitchWrittenAsANumberOrAListWrittenAsOneNumberIsRefused) {
     json document = fullDocument();
-    document["output"]["write_serie_dat_and_history_dat"] = 1;
+    document["output"]["print_mesh_tables_to_conv_out"] = 1;
     document["time_averaging"]["fourier_angular_frequencies"] = 3.0;
     document["grid_length"]["z"] = 1e20;
     const std::string problems = problemsOf(document);
     EXPECT_TRUE(contains(problems, "has 3 problems")) << problems;
-    EXPECT_TRUE(contains(problems, "output.write_serie_dat_and_history_dat must be true or false (written without quotes, and not 0 or 1), but the file gives 1.")) << problems;
+    EXPECT_TRUE(contains(problems, "output.print_mesh_tables_to_conv_out must be true or false (written without quotes, and not 0 or 1), but the file gives 1.")) << problems;
     EXPECT_TRUE(contains(problems, "time_averaging.fourier_angular_frequencies must be a list of numbers such as [1.5, 2.5], but the file gives 3.0 (a number).")) << problems;
     EXPECT_TRUE(contains(problems, "grid_length.z is too large to be a whole-number setting")) << problems;
 }
@@ -1033,7 +1091,7 @@ TEST(ConfigSchemaTest, TheCrossSettingRulesAreNotCheckedWhileTheFileHasOtherProb
     EXPECT_FALSE(contains(problems, "write_pres_av_dat_pressure_average")) << "fix the first kind of problem, and the second is reported next";
 }
 
-/// A file that gives every setting of the lyapunov_exponents section measures the exponents, whatever it says to do with the file, so that "check" and "measure_speed" can say what the measurement takes.
+/// A file that gives every setting of the lyapunov_exponents section measures the exponents, whatever it says to do with the file, so that "check_settings" can say what the measurement takes.
 TEST(ConfigSchemaTest, AFileThatGivesEverySettingOfTheLyapunovSectionMeasuresWhateverItIsToldToDo) {
     for (const char* what : everythingAFileCanBeToldToDo())
         EXPECT_TRUE(load(toldTo(askingForAShortMeasurement(fullDocument()), what)).measuresLyapunovExponents()) << what;
@@ -1065,7 +1123,7 @@ TEST(ConfigSchemaTest, OneLyapunovSettingThatIsNullIsNamedAlone) {
     EXPECT_FALSE(contains(problems.substr(problems.find("but null for ")), "number_of_exponents_to_find")) << "that one was given:\n" << problems;
 }
 
-/// The measurement keeps every field on one GPU, and a file that asks for it with the fields on two is refused whatever it says to do, so that "check" says so before the run does.
+/// The measurement keeps every field on one GPU, and a file that asks for it with the fields on two is refused whatever it says to do, so that "check_settings" says so before the run does.
 TEST(ConfigSchemaTest, MeasuringTheLyapunovExponentsNeedsEveryFieldOnOneGpuWhateverTheFileIsToldToDo) {
     for (const char* what : everythingAFileCanBeToldToDo()) {
         const std::string problems = problemsOf(toldTo(askingForAShortMeasurement(fullDocumentFor(config_schema::ExampleFor::TwoGpus)), what));
@@ -1085,7 +1143,7 @@ TEST(ConfigSchemaTest, TheValuesOfWhatToDoDoNotIncludeTheOneThatEarlierVersionsM
     ASSERT_NE(setting, nullptr);
     std::vector<std::string> names;
     for (const config_schema::ChoiceOption& option : setting->choices) names.push_back(option.name);
-    EXPECT_EQ(names, (std::vector<std::string>{"run", "check", "measure_speed", "find_largest_grid"}));
+    EXPECT_EQ(names, (std::vector<std::string>{"run", "check_settings", "find_largest_grid"}));
 }
 
 /// A file written for earlier versions, which says "measure_lyapunov_exponents" and gives the settings, loads as it measured: as a run that measures.
@@ -1104,44 +1162,75 @@ TEST(ConfigSchemaTest, TheEarlierValueForMeasuringWithoutTheSettingsIsRefusedAsE
 }
 
 // ------------------------------------------------------------------------------------------------------------------
-// The engines of a measurement of the Lyapunov exponents
+// The GPUs to use
 // ------------------------------------------------------------------------------------------------------------------
 
-/// The list of engines is an optional list of whole numbers in the lyapunov_exponents section, null unless the file gives it, and the name that the program's code refers to it by is the setting's.
-TEST(ConfigSchemaTest, TheEnginesAreAnOptionalListOfWholeNumbersInTheLyapunovSection) {
-    const Setting* setting = config_schema::findSetting("lyapunov_exponents", "gpu_of_each_engine");
+/// The GPUs to use are an optional list of whole numbers in the program section, null unless the file gives it, and the name that the program's code refers to it by is the setting's.
+TEST(ConfigSchemaTest, TheGpusToUseAreAnOptionalListOfWholeNumbersInTheProgramSection) {
+    const Setting* setting = config_schema::findSetting("program", "use_gpus");
     ASSERT_NE(setting, nullptr);
-    EXPECT_EQ(setting->path(), kEngineGpusSetting);
+    EXPECT_EQ(setting->path(), kUseGpusSetting);
     EXPECT_EQ(setting->kind, ValueKind::WholeNumberList);
     EXPECT_TRUE(setting->mayBeNull);
     EXPECT_FALSE(setting->isRequired);
     EXPECT_TRUE(setting->range.contains(0));
     EXPECT_FALSE(setting->range.contains(-1));
-    EXPECT_FALSE(load(fullDocument()).lyapunov.gpuOfEachEngine.has_value());
-    EXPECT_TRUE(setting->valueOf(load(fullDocument())).is_null());
-}
-
-/// The documentation says what the list holds and what its entries may be.
-TEST(ConfigSchemaTest, TheHelpOfTheEnginesSaysItIsAListOfWholeNumbersFromZeroThatMayBeNull) {
-    const Setting* setting = config_schema::findSetting("lyapunov_exponents", "gpu_of_each_engine");
-    ASSERT_NE(setting, nullptr);
+    const SimulationConfig config = load(fullDocument());
+    EXPECT_FALSE(config.gpuOfEachRunAtTheSameTime.has_value());
+    EXPECT_FALSE(config.lyapunov.gpuOfEachEngine.has_value());
+    EXPECT_TRUE(setting->valueOf(config).is_null());
     EXPECT_TRUE(contains(config_schema::renderSettingHelp(*setting), "list of whole numbers, each at least 0, or null for \"not set\"")) << config_schema::renderSettingHelp(*setting);
 }
 
-/// A file that asks for a measurement and lists the GPUs of the engines loads with them in the order given, and a GPU may be listed twice, which puts two solvers on it.
-TEST(ConfigSchemaTest, AFileThatListsTheGpusOfTheEnginesLoadsWithThemInTheOrderGiven) {
+/// The two lists that earlier versions had are not settings any more: the translator of earlier files turns them into this one.
+TEST(ConfigSchemaTest, TheEarlierListsOfTheGpusOfTheRunsAndOfTheEnginesAreNotSettingsAnyMore) {
+    EXPECT_EQ(config_schema::findSetting("program", "gpu_of_each_run_at_the_same_time"), nullptr);
+    EXPECT_EQ(config_schema::findSetting("lyapunov_exponents", "gpu_of_each_engine"), nullptr);
+}
+
+/// For several runs the list puts a run on each GPU, in the order given, a GPU may be listed twice, which makes two runs at once on it, and the setting reads back as the list.
+TEST(ConfigSchemaTest, SeveralRunsOnListedGpusGoOneOnEachInTheOrderGiven) {
     for (const json& gpus : {json::array({0, 1}), json::array({1, 0}), json::array({0, 0}), json::array({2}), json::array({0, 1, 1})}) {
         SCOPED_TRACE(gpus.dump());
-        const SimulationConfig config = load(measuringOnEnginesAt(fullDocument(), gpus));
-        EXPECT_EQ(*config.lyapunov.gpuOfEachEngine, gpus.get<std::vector<int>>());
-        EXPECT_EQ(config.lyapunov.engines(), gpus.size());
-        EXPECT_TRUE(config.measuresLyapunovExponents());
+        const SimulationConfig config = load(makingRunsAt(fullDocument(), 3, gpus));
+        EXPECT_EQ(*config.gpuOfEachRunAtTheSameTime, gpus.get<std::vector<int>>());
+        EXPECT_FALSE(config.lyapunov.gpuOfEachEngine.has_value());
+        EXPECT_EQ(config.runsAtTheSameTime(), gpus.size());
+        EXPECT_EQ(config_schema::findSetting("program", "use_gpus")->valueOf(config), gpus);
     }
 }
 
+/// A file that does not list the GPUs makes its runs one after the other, which is one at a time.
+TEST(ConfigSchemaTest, AFileThatDoesNotListTheGpusToUseMakesItsRunsOneAtATime) {
+    EXPECT_EQ(SimulationConfig{}.runsAtTheSameTime(), 1u);
+    EXPECT_EQ(load(makingRunsAt(fullDocument(), 3, nullptr)).runsAtTheSameTime(), 1u);
+}
+
+/// For one measurement of the exponents the list gives an engine to each GPU, in the order given, a GPU may be listed twice, which puts two solvers on it, and the setting reads back as the list.
+TEST(ConfigSchemaTest, OneMeasurementOnListedGpusSharesItsPathsBetweenThemInTheOrderGiven) {
+    for (const json& gpus : {json::array({0, 1}), json::array({1, 0}), json::array({0, 0}), json::array({2}), json::array({0, 1, 1})}) {
+        SCOPED_TRACE(gpus.dump());
+        const SimulationConfig config = load(measuringOnGpusAt(fullDocument(), gpus));
+        EXPECT_EQ(*config.lyapunov.gpuOfEachEngine, gpus.get<std::vector<int>>());
+        EXPECT_FALSE(config.gpuOfEachRunAtTheSameTime.has_value());
+        EXPECT_EQ(config.lyapunov.engines(), gpus.size());
+        EXPECT_TRUE(config.measuresLyapunovExponents());
+        EXPECT_EQ(config_schema::findSetting("program", "use_gpus")->valueOf(config), gpus);
+    }
+}
+
+/// Several measurements go one on each GPU, as several runs do, and each measurement has the one solver of its GPU.
+TEST(ConfigSchemaTest, SeveralMeasurementsOnListedGpusGoOneOnEachAndShareNothing) {
+    const SimulationConfig config = load(makingRunsAt(askingForAShortMeasurement(fullDocument()), 4, json::array({0, 1})));
+    EXPECT_EQ(*config.gpuOfEachRunAtTheSameTime, (std::vector<int>{0, 1}));
+    EXPECT_FALSE(config.lyapunov.gpuOfEachEngine.has_value());
+    EXPECT_EQ(config.lyapunov.engines(), 1u);
+    EXPECT_TRUE(config.measuresLyapunovExponents());
+}
+
 /// A whole number is a whole number whether the file writes 1 or 1.0, as for every other setting that takes one.
-TEST(ConfigSchemaTest, AnEntryOfTheEnginesMayBeWrittenWithAZeroFraction) {
-    EXPECT_EQ(*load(measuringOnEnginesAt(fullDocument(), json::array({0.0, 1.0}))).lyapunov.gpuOfEachEngine, (std::vector<int>{0, 1}));
+TEST(ConfigSchemaTest, AnEntryOfTheGpusToUseMayBeWrittenWithAZeroFraction) {
+    EXPECT_EQ(*load(makingRunsAt(fullDocument(), 2, json::array({0.0, 1.0}))).gpuOfEachRunAtTheSameTime, (std::vector<int>{0, 1}));
 }
 
 /// Without the list a measurement has one solver, and the list does not change what asks for a measurement: only the five settings do.
@@ -1155,66 +1244,82 @@ TEST(ConfigSchemaTest, TheListOfEnginesIsNotWhatAsksForAMeasurement) {
     EXPECT_FALSE(config.measuresLyapunovExponents());
 }
 
-/// A list of engines in a file that does not ask for a measurement is refused, and the message names the five settings that ask for one, so that nobody believes that the file measures.
-TEST(ConfigSchemaTest, AListOfEnginesWithoutTheSettingsThatAskForAMeasurementIsRefused) {
-    const std::string problems = problemsOf(with(fullDocument(), "lyapunov_exponents", "gpu_of_each_engine", json::array({0, 1})));
+/// One run that is no measurement has nothing to share between GPUs, and one run alone needs no list, so the list is refused, and the message says what the list is for and what to do.
+TEST(ConfigSchemaTest, TheGpusToUseForOneRunThatIsNoMeasurementAreRefused) {
+    const std::string problems = problemsOf(makingRunsAt(fullDocument(), 1, json::array({0, 1})));
     EXPECT_TRUE(contains(problems, "has 1 problem:")) << problems;
-    EXPECT_TRUE(contains(problems, "The file gives lyapunov_exponents.gpu_of_each_engine, which only a measurement of the Lyapunov exponents uses, but null for ")) << problems;
-    for (const auto& [name, value] : kShortMeasurement) EXPECT_TRUE(contains(problems, "lyapunov_exponents." + name)) << name << " is not named in:\n" << problems;
-    EXPECT_TRUE(contains(problems, "Give them, or set lyapunov_exponents.gpu_of_each_engine to null.")) << problems;
+    EXPECT_TRUE(contains(problems, "The file gives program.use_gpus, which makes several runs at the same time, one on each GPU, or shares one measurement of the Lyapunov exponents between GPUs, "
+                                   "but it asks for one run that does not measure the exponents.")) << problems;
+    EXPECT_TRUE(contains(problems, "Ask for several runs, as in run(8), or give the settings of lyapunov_exponents, or set program.use_gpus to null.")) << problems;
 }
 
-/// The list is not one of the settings that a file gives together: a file that gives it with only some of the five is told about the five, and the list is not named as null.
-TEST(ConfigSchemaTest, TheListOfEnginesIsNotCountedAmongTheSettingsThatAFileGivesTogether) {
-    const json document = with(with(fullDocument(), "lyapunov_exponents", "number_of_intervals", 3), "lyapunov_exponents", "gpu_of_each_engine", json::array({0, 1}));
-    const std::string problems = problemsOf(document);
-    EXPECT_TRUE(contains(problems, "has 1 problem:")) << problems;
-    ASSERT_TRUE(contains(problems, "but null for ")) << problems;
-    EXPECT_FALSE(contains(problems.substr(problems.find("but null for ")), "gpu_of_each_engine")) << problems;
+/// The list is allowed for two runs or more, however the file is told to do them, and for one measurement.
+TEST(ConfigSchemaTest, TheGpusToUseAreAllowedForSeveralRunsAndForOneMeasurement) {
+    for (const char* what : {"run(2)", "run(5)", "check_settings(3)"}) EXPECT_EQ(problemsOf(with(makingRunsAt(fullDocument(), 2, json::array({0, 1})), "program", "what_to_do_with_this_file", what)), "") << what;
+    EXPECT_EQ(problemsOf(makingRunsAt(askingForAShortMeasurement(fullDocument()), 1, json::array({0, 1}))), "");
+}
+
+/// The list is of use to plain runs too, so a file that gives it for several runs and no setting of a measurement loads, and does not measure.
+TEST(ConfigSchemaTest, TheGpusToUseNeedNoMeasurementForSeveralRuns) {
+    EXPECT_EQ(problemsOfTwoRunsAt(json::array({0, 1})), "");
+    EXPECT_FALSE(load(makingRunsAt(fullDocument(), 2, json::array({0, 1}))).measuresLyapunovExponents());
 }
 
 /// What is not a list of at least one whole number is refused, and the message says what the setting takes and what the file gave.
-TEST(ConfigSchemaTest, TheListOfEnginesMustBeAListOfAtLeastOneWholeNumber) {
+TEST(ConfigSchemaTest, TheGpusToUseMustBeAListOfAtLeastOneWholeNumber) {
     for (const json& wrong : {json(2), json("0, 1"), json(true), json::array()}) {
         SCOPED_TRACE(wrong.dump());
-        const std::string problems = problemsOfEnginesAt(wrong);
-        EXPECT_TRUE(contains(problems, "lyapunov_exponents.gpu_of_each_engine must be a list of whole numbers such as [0, 1], with at least one, but the file gives " + wrong.dump())) << problems;
+        EXPECT_TRUE(contains(problemsOfTwoRunsAt(wrong), "program.use_gpus must be a list of whole numbers such as [0, 1], with at least one, but the file gives " + wrong.dump()));
     }
 }
 
 /// An entry that is negative, has a fraction, is text or is too large for a whole number is refused, and the message numbers the entry, counting from 1.
-TEST(ConfigSchemaTest, EachEntryOfTheListOfEnginesMustBeAWholeNumberFromZero) {
-    const std::string name = "lyapunov_exponents.gpu_of_each_engine, entry ";
-    EXPECT_TRUE(contains(problemsOfEnginesAt(json::array({0, -1})), name + "2, must be at least 0, but the file gives -1."));
-    EXPECT_TRUE(contains(problemsOfEnginesAt(json::array({0.5, 1})), name + "1, must be a whole number, but the file gives 0.5 (a number)."));
-    EXPECT_TRUE(contains(problemsOfEnginesAt(json::array({0, "1"})), name + "2, must be a whole number, but the file gives \"1\" (text)."));
-    EXPECT_TRUE(contains(problemsOfEnginesAt(json::array({0, 1e12})), name + "2, is too large to be a whole-number setting: "));
+TEST(ConfigSchemaTest, EachEntryOfTheGpusToUseMustBeAWholeNumberFromZero) {
+    const std::string name = "program.use_gpus, entry ";
+    EXPECT_TRUE(contains(problemsOfTwoRunsAt(json::array({0, -1})), name + "2, must be at least 0, but the file gives -1."));
+    EXPECT_TRUE(contains(problemsOfTwoRunsAt(json::array({0.5, 1})), name + "1, must be a whole number, but the file gives 0.5 (a number)."));
+    EXPECT_TRUE(contains(problemsOfTwoRunsAt(json::array({0, "1"})), name + "2, must be a whole number, but the file gives \"1\" (text)."));
+    EXPECT_TRUE(contains(problemsOfTwoRunsAt(json::array({0, 1e12})), name + "2, is too large to be a whole-number setting: "));
 }
 
 /// Every entry that is wrong is named, not only the first.
-TEST(ConfigSchemaTest, EveryWrongEntryOfTheListOfEnginesIsNamed) {
-    const std::string problems = problemsOfEnginesAt(json::array({-1, 0, -2}));
+TEST(ConfigSchemaTest, EveryWrongEntryOfTheGpusToUseIsNamed) {
+    const std::string problems = problemsOfTwoRunsAt(json::array({-1, 0, -2}));
     EXPECT_TRUE(contains(problems, "has 2 problems:")) << problems;
     EXPECT_TRUE(contains(problems, "entry 1, must be at least 0, but the file gives -1.")) << problems;
     EXPECT_TRUE(contains(problems, "entry 3, must be at least 0, but the file gives -2.")) << problems;
 }
 
-/// As many engines as paths are allowed: 2 exponents are followed along 3 paths. More are refused, because an engine without a path does nothing and holds a solver's memory.
-TEST(ConfigSchemaTest, MoreEnginesThanPathsAreRefusedAndAsManyAsThePathsAreNot) {
-    EXPECT_EQ(problemsOfEnginesAt(json::array({0, 1, 2})), "");
-    const std::string problems = problemsOfEnginesAt(json::array({0, 1, 2, 3}));
-    EXPECT_TRUE(contains(problems, "lyapunov_exponents.gpu_of_each_engine lists 4 engines, but a measurement of 2 exponents has 3 paths (the flow, and a perturbed copy of it for each exponent)")) << problems;
-    EXPECT_TRUE(contains(problems, "List at most 3 engines, or ask for more exponents.")) << problems;
+/// As many GPUs as paths are allowed for one measurement: 2 exponents are followed along 3 paths. More are refused, because an engine without a path does nothing and holds a solver's memory.
+TEST(ConfigSchemaTest, MoreGpusThanPathsAreRefusedForOneMeasurementAndAsManyAsThePathsAreNot) {
+    EXPECT_EQ(problemsOfMeasuringOnGpusAt(json::array({0, 1, 2})), "");
+    const std::string problems = problemsOfMeasuringOnGpusAt(json::array({0, 1, 2, 3}));
+    EXPECT_TRUE(contains(problems, "program.use_gpus lists 4 GPUs for the engines of the measurement, but a measurement of 2 exponents has 3 paths (the flow, and a perturbed copy of it for each exponent)")) << problems;
+    EXPECT_TRUE(contains(problems, "List at most 3 GPUs, or ask for more exponents.")) << problems;
 }
 
-/// Fields on two GPUs are no problem for a measurement that lists its engines, because each engine puts every field on its own GPU; the same file without the list is refused and is told of the list.
-TEST(ConfigSchemaTest, FieldsOnTwoGpusAreNoProblemForAMeasurementThatListsItsEngines) {
+/// Several measurements go one on each GPU, so the number of paths limits nothing.
+TEST(ConfigSchemaTest, TheNumberOfPathsDoesNotLimitTheGpusOfSeveralMeasurements) {
+    EXPECT_EQ(problemsOf(makingRunsAt(askingForAShortMeasurement(fullDocument()), 6, json::array({0, 1, 2, 3, 4, 5}))), "");
+}
+
+/// A file that lists the GPUs to use puts a complete solver on each, so it places no field: one that does is refused, for several runs and for a measurement, and the settings that place fields are named.
+TEST(ConfigSchemaTest, FieldsThatAreGivenPlacesAreRefusedBesideTheGpusToUse) {
+    for (const json& document : {with(fullDocument(), "program", "what_to_do_with_this_file", "run(2)"), askingForAShortMeasurement(fullDocument())}) {
+        const std::string problems = problemsOf(with(document, "program", "use_gpus", json::array({0, 1})));
+        EXPECT_TRUE(contains(problems, "The file gives program.use_gpus, which puts a complete solver with every field on each GPU that it lists, and also gives gpu.temperature.gpu_index_that_holds_and_solves_this_field")) << problems;
+        EXPECT_TRUE(contains(problems, "which place fields on GPUs and would do nothing. Leave them out.")) << problems;
+    }
+}
+
+/// Fields on two GPUs are no problem for a measurement that lists the GPUs to use, because each solver puts every field on its own GPU; the same file without the list is refused and is told of the list.
+TEST(ConfigSchemaTest, FieldsOnTwoGpusAreNoProblemForAMeasurementThatListsTheGpusToUse) {
     const json twoGpus = fullDocumentFor(config_schema::ExampleFor::TwoGpus);
     for (const char* what : everythingAFileCanBeToldToDo()) {
         SCOPED_TRACE(what);
-        EXPECT_EQ(problemsOf(toldTo(measuringOnEnginesAt(twoGpus, json::array({0, 1})), what)), "");
+        EXPECT_EQ(problemsOf(toldTo(measuringOnGpusAt(twoGpus, json::array({0, 1})), what)), "");
         const std::string problems = problemsOf(toldTo(askingForAShortMeasurement(twoGpus), what));
-        EXPECT_TRUE(contains(problems, "Or give lyapunov_exponents.gpu_of_each_engine, which puts a complete solver on each GPU that it lists.")) << problems;
+        EXPECT_TRUE(contains(problems, "Or give program.use_gpus, which puts a complete solver on each GPU that it lists.")) << problems;
     }
 }
 
@@ -1232,88 +1337,96 @@ TEST(ConfigSchemaTest, WithEveryFieldOnPutsEveryFieldOnOneGpuAndChangesNothingEl
 }
 
 // ------------------------------------------------------------------------------------------------------------------
-// The GPUs of the runs that go at the same time
+// What a measurement of the Lyapunov exponents does not use
 // ------------------------------------------------------------------------------------------------------------------
 
-/// @return `document` with program.gpu_of_each_run_at_the_same_time given as `gpus`.
-json makingRunsAt(const json& document, const json& gpus) { return with(document, "program", "gpu_of_each_run_at_the_same_time", gpus); }
-
-/// @return What loading the ordinary document, with its runs made at the same time on `gpus`, says is wrong with it, or an empty string.
-std::string problemsOfRunsAt(const json& gpus) { return problemsOf(makingRunsAt(fullDocument(), gpus)); }
-
-/// The list of the GPUs of the runs is an optional list of whole numbers in the program section, null unless the file gives it, and the name that the program's code refers to it by is the setting's.
-TEST(ConfigSchemaTest, TheRunsAtTheSameTimeAreAnOptionalListOfWholeNumbersInTheProgramSection) {
-    const Setting* setting = config_schema::findSetting("program", "gpu_of_each_run_at_the_same_time");
-    ASSERT_NE(setting, nullptr);
-    EXPECT_EQ(setting->path(), kRunGpusSetting);
-    EXPECT_EQ(setting->kind, ValueKind::WholeNumberList);
-    EXPECT_TRUE(setting->mayBeNull);
-    EXPECT_FALSE(setting->isRequired);
-    EXPECT_TRUE(setting->range.contains(0));
-    EXPECT_FALSE(setting->range.contains(-1));
-    EXPECT_FALSE(load(fullDocument()).gpuOfEachRunAtTheSameTime.has_value());
-    EXPECT_TRUE(setting->valueOf(load(fullDocument())).is_null());
-    EXPECT_TRUE(contains(config_schema::renderSettingHelp(*setting), "list of whole numbers, each at least 0, or null for \"not set\"")) << config_schema::renderSettingHelp(*setting);
-}
-
-/// A file that lists the GPUs loads with them in the order given, a GPU may be listed twice, which makes two runs at once on it, and the setting reads back as the list.
-TEST(ConfigSchemaTest, AFileThatListsTheGpusOfTheRunsLoadsWithThemInTheOrderGiven) {
-    for (const json& gpus : {json::array({0, 1}), json::array({1, 0}), json::array({0, 0}), json::array({2}), json::array({0, 1, 1})}) {
-        SCOPED_TRACE(gpus.dump());
-        const SimulationConfig config = load(makingRunsAt(fullDocument(), gpus));
-        EXPECT_EQ(*config.gpuOfEachRunAtTheSameTime, gpus.get<std::vector<int>>());
-        EXPECT_EQ(config.runsAtTheSameTime(), gpus.size());
-        EXPECT_EQ(config_schema::findSetting("program", "gpu_of_each_run_at_the_same_time")->valueOf(config), gpus);
+/// Every setting that a measurement does not use is a setting that can be switched off, and reads back as false when it is.
+TEST(ConfigSchemaTest, EverySettingAMeasurementDoesNotUseIsASettingThatCanBeFalse) {
+    EXPECT_FALSE(config_schema::settingsAMeasurementDoesNotUse().empty());
+    for (const std::string& path : config_schema::settingsAMeasurementDoesNotUse()) {
+        SCOPED_TRACE(path);
+        const Setting* setting = config_schema::findSettingByPath(path);
+        ASSERT_NE(setting, nullptr);
+        SimulationConfig config = load(fullDocument());
+        setting->assign(config, json(false));
+        EXPECT_EQ(setting->valueOf(config), json(false));
     }
 }
 
-/// A file that does not list the GPUs makes its runs one after the other, which is one at a time.
-TEST(ConfigSchemaTest, AFileThatDoesNotListTheGpusOfTheRunsMakesThemOneAtATime) {
-    EXPECT_EQ(SimulationConfig{}.runsAtTheSameTime(), 1u);
-    EXPECT_EQ(load(makingRunsAt(fullDocument(), nullptr)).runsAtTheSameTime(), 1u);
+/// A file that measures the exponents and leaves out the settings that write or print has them off, though a run would have some on.
+TEST(ConfigSchemaTest, AFileThatMeasuresTheExponentsHasEverythingThatWritesOrPrintsOffWhenItLeavesThemOut) {
+    json document = askingForAShortMeasurement(fullDocument());
+    for (const std::string& path : config_schema::settingsAMeasurementDoesNotUse()) {
+        const Setting* setting = config_schema::findSettingByPath(path);
+        document = without(document, setting->section, setting->name);
+    }
+    const SimulationConfig config = load(document);
+    for (const std::string& path : config_schema::settingsAMeasurementDoesNotUse()) EXPECT_EQ(config_schema::findSettingByPath(path)->valueOf(config), json(false)) << path;
 }
 
-/// The list may be given with any number of runs, with one, and with none that asks for several: it only says how the runs that the file asks for are made.
-TEST(ConfigSchemaTest, TheListOfTheGpusOfTheRunsIsAllowedWhateverTheNumberOfRuns) {
-    for (const int runs : {1, 2, 5}) EXPECT_EQ(problemsOf(makingRunsAt(with(fullDocument(), "program", "number_of_runs", runs), json::array({0, 1}))), "") << runs;
+/// The same settings, left out of a file that does not measure, are what a run has: the checkpoints and the Serie.dat and History.dat files are on.
+TEST(ConfigSchemaTest, AFileThatDoesNotMeasureHasWhatItLeavesOutAsARunHasIt) {
+    json document = fullDocument();
+    for (const std::string& path : config_schema::settingsAMeasurementDoesNotUse()) {
+        const Setting* setting = config_schema::findSettingByPath(path);
+        document = without(document, setting->section, setting->name);
+    }
+    const SimulationConfig config = load(document);
+    EXPECT_TRUE(config.writeSerieAndHistory);
+    EXPECT_EQ(config.serieEvery, 1);
+    EXPECT_EQ(config.checkpointEvery, 1000);
 }
 
-/// What is not a list of at least one whole number is refused, and the message says what the setting takes and what the file gave.
-TEST(ConfigSchemaTest, TheListOfTheGpusOfTheRunsMustBeAListOfAtLeastOneWholeNumber) {
-    for (const json& wrong : {json(2), json("0, 1"), json(true), json::array()}) {
-        SCOPED_TRACE(wrong.dump());
-        EXPECT_TRUE(contains(problemsOfRunsAt(wrong), "program.gpu_of_each_run_at_the_same_time must be a list of whole numbers such as [0, 1], with at least one, but the file gives " + wrong.dump()));
+/// A file that measures and gives the settings that write or print as false loads, as one that leaves them out does.
+TEST(ConfigSchemaTest, AFileThatMeasuresTheExponentsMayGiveWhatWritesOrPrintsAsFalse) {
+    EXPECT_EQ(problemsOf(askingForAShortMeasurement(fullDocument())), "");
+}
+
+/// A file that measures may give the settings that write or print and take a number as 0, which is false.
+TEST(ConfigSchemaTest, AFileThatMeasuresTheExponentsMayGiveWhatWritesOrPrintsAsZeroWhereItTakesANumber) {
+    json document = askingForAShortMeasurement(fullDocument());
+    for (const std::string& path : config_schema::settingsAMeasurementDoesNotUse()) {
+        const Setting* setting = config_schema::findSettingByPath(path);
+        if (config_schema::isFalseOrANumber(setting->kind)) document = with(document, setting->section, setting->name, 0);
+    }
+    EXPECT_EQ(problemsOf(document), "");
+}
+
+/// A file that measures the exponents and switches on a setting that writes or prints is refused, and the message names it, since a measurement writes only its progress file and prints nothing while it goes.
+TEST(ConfigSchemaTest, AFileThatMeasuresTheExponentsAndSwitchesOnWhatWritesOrPrintsIsRefusedAndEachIsNamed) {
+    for (const std::string& path : config_schema::settingsAMeasurementDoesNotUse()) {
+        SCOPED_TRACE(path);
+        const Setting* setting = config_schema::findSettingByPath(path);
+        const std::string problems = problemsOf(with(askingForAShortMeasurement(fullDocument()), setting->section, setting->name, valueThatIsOn(*setting)));
+        EXPECT_TRUE(contains(problems, "writes only its progress file and prints nothing while it goes, but the file switches on " + path)) << problems;
+        EXPECT_TRUE(contains(problems, "Leave them out, or give them as false.")) << problems;
     }
 }
 
-/// An entry that is negative or has a fraction is refused, and the message numbers the entry, counting from 1.
-TEST(ConfigSchemaTest, EachEntryOfTheListOfTheGpusOfTheRunsMustBeAWholeNumberFromZero) {
-    const std::string name = "program.gpu_of_each_run_at_the_same_time, entry ";
-    EXPECT_TRUE(contains(problemsOfRunsAt(json::array({0, -1})), name + "2, must be at least 0, but the file gives -1."));
-    EXPECT_TRUE(contains(problemsOfRunsAt(json::array({0.5, 1})), name + "1, must be a whole number, but the file gives 0.5 (a number)."));
+/// Expects every setting that a measurement does not use to be off in `config`.
+void expectWhatAMeasurementDoesNotUseToBeOff(const SimulationConfig& config) {
+    for (const std::string& path : config_schema::settingsAMeasurementDoesNotUse())
+        EXPECT_EQ(config_schema::findSettingByPath(path)->valueOf(config), json(false)) << path;
 }
 
-/// The list of the engines of a measurement and the list of the GPUs of the runs are two ways to use several GPUs, which do not combine, and a file that gives both is refused with the way out.
-TEST(ConfigSchemaTest, TheListsOfTheEnginesAndOfTheRunsAreNotGivenTogether) {
-    const std::string problems = problemsOf(makingRunsAt(measuringOnEnginesAt(fullDocument(), json::array({0, 1})), json::array({0, 1})));
-    EXPECT_TRUE(contains(problems, "The file gives both program.gpu_of_each_run_at_the_same_time and lyapunov_exponents.gpu_of_each_engine")) << problems;
-    EXPECT_TRUE(contains(problems, "Give one of them, and null for the other.")) << problems;
-    EXPECT_EQ(problemsOf(makingRunsAt(askingForAShortMeasurement(fullDocument()), json::array({0, 1}))), "") << "the list of the runs alone makes a measurement per GPU";
-    EXPECT_EQ(problemsOf(measuringOnEnginesAt(fullDocument(), json::array({0, 1}))), "") << "the list of the engines alone shares each measurement";
+/// A file of earlier versions that measures the exponents loads with what writes or prints switched off, however it gave them: their example files had some on, and a measurement ignored them.
+TEST(ConfigSchemaTest, AnEarlierFileThatMeasuresTheExponentsLoadsWithWhatWritesOrPrintsSwitchedOff) {
+    const json earlier = with(withTheOutputsOn(askingForAShortMeasurement(fullDocument())), "program", "number_of_runs", 1);
+    EXPECT_EQ(problemsOf(earlier), "");
+    expectWhatAMeasurementDoesNotUseToBeOff(load(earlier));
 }
 
-/// Fields on two GPUs are no problem for a measurement whose runs are listed, because each run puts every field on its own GPU; without the list the file is refused and is told of the list.
-TEST(ConfigSchemaTest, FieldsOnTwoGpusAreNoProblemForAMeasurementWhoseRunsAreListed) {
-    const json twoGpus = fullDocumentFor(config_schema::ExampleFor::TwoGpus);
-    EXPECT_EQ(problemsOf(makingRunsAt(askingForAShortMeasurement(twoGpus), json::array({0, 1}))), "");
-    const std::string problems = problemsOf(askingForAShortMeasurement(twoGpus));
-    EXPECT_TRUE(contains(problems, "Or give program.gpu_of_each_run_at_the_same_time, which makes each run on one GPU.")) << problems;
+/// The same holds for a file that says the earlier value of the action, "measure_lyapunov_exponents".
+TEST(ConfigSchemaTest, AnEarlierFileThatSaysToMeasureTheEarlierWayLoadsWithWhatWritesOrPrintsSwitchedOff) {
+    const json earlier = withTheOutputsOn(askingTheEarlierWayToMeasure(fullDocument(), true));
+    EXPECT_EQ(problemsOf(earlier), "");
+    expectWhatAMeasurementDoesNotUseToBeOff(load(earlier));
 }
 
-/// The list of the GPUs of the runs is of use to a plain run too, and so a file that gives it without the settings of a measurement loads.
-TEST(ConfigSchemaTest, TheListOfTheGpusOfTheRunsNeedsNoMeasurement) {
-    EXPECT_EQ(problemsOfRunsAt(json::array({0, 1})), "");
-    EXPECT_FALSE(load(makingRunsAt(fullDocument(), json::array({0, 1}))).measuresLyapunovExponents());
+/// An earlier file that does not measure keeps what it switches on: only a measurement has no use for them.
+TEST(ConfigSchemaTest, AnEarlierFileThatDoesNotMeasureKeepsWhatWritesOrPrintsSwitchedOn) {
+    const SimulationConfig config = load(with(with(fullDocument(), "program", "number_of_runs", 1), "output", "print_initial_nusselt_and_kinetic_energy", true));
+    EXPECT_TRUE(config.printInitialDiagnostics);
 }
 
 TEST(ConfigSchemaTest, TheSineWaveCountAndTheGridLineFileAreSettingsWithTheOriginalsMeshAsTheirDefault) {
@@ -1387,6 +1500,248 @@ TEST(ConfigSchemaTest, CrossCheckOfADefaultConfigurationFindsNothing) {
 }
 
 // ------------------------------------------------------------------------------------------------------------------
+// Settings that are false or a number
+// ------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+/// A setting that is false or a number, with what it takes besides false and what the configuration holds for each.
+struct FalseOrANumber {
+    std::string path;                                  ///< The setting.
+    json number;                                       ///< A number that it takes.
+    std::string kind;                                  ///< What kind of number it takes, in words: "a whole number" or "a number".
+    std::string range;                                 ///< What the number must be, in words, as the refusal says it.
+    std::function<json(const SimulationConfig&)> held; ///< What the configuration holds: the number where the setting is on, and false where it is off.
+
+    /// @return What the setting takes besides false, as the refusal says it.
+    std::string takes() const { return kind + " that is " + range; }
+};
+
+/// @return The settings that are false or a number.
+const std::vector<FalseOrANumber>& falseOrANumberSettings() {
+    static const std::vector<FalseOrANumber> table = {
+        {"output.write_serie_dat_and_history_dat_every_this_many_time_steps", 7, "a whole number", "at least 1",
+         [](const SimulationConfig& c) { return c.writeSerieAndHistory ? json(c.serieEvery) : json(false); }},
+        {"diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps", 7, "a whole number", "at least 1",
+         [](const SimulationConfig& c) { return c.runConservationChecks ? json(c.conservationCheckEvery) : json(false); }},
+        {"output.write_tecplot_field_snapshots_every_this_many_time_steps", 7, "a whole number", "at least 1",
+         [](const SimulationConfig& c) { return c.snapshotEvery > 0 ? json(c.snapshotEvery) : json(false); }},
+        {"numerics.stop_early_when_largest_residual_is_below", 0.001, "a number", "greater than 0",
+         [](const SimulationConfig& c) { return c.epsConvergence > 0 ? json(c.epsConvergence) : json(false); }},
+        {"restart.write_checkpoint_every_this_many_time_steps", 7, "a whole number", "at least 1",
+         [](const SimulationConfig& c) { return c.checkpointEvery != kNoCheckpointsWhileRunning ? json(c.checkpointEvery) : json(false); }},
+    };
+    return table;
+}
+
+/// @return `document` with the setting at `path`, which is its section, a dot and its name, given as `value`.
+json withSettingAt(const json& document, const std::string& path, const json& value) {
+    const std::size_t dot = path.rfind('.');
+    return with(document, path.substr(0, dot), path.substr(dot + 1), value);
+}
+
+/// @return What loading `document` says is wrong with the setting at `path`, or an empty string if it loads.
+std::string problemsOfGiving(const std::string& path, const json& value) { return problemsOf(withSettingAt(fullDocument(), path, value)); }
+
+}  // namespace
+
+/// @return What loading the measurement of a short experiment that gives the progress setting as `value` says is wrong with it, or an empty string if it loads.
+std::string problemsOfMeasuringWithProgress(const json& value) { return problemsOf(withSettingAt(askingForAShortMeasurement(fullDocument()), kProgressSetting, value)); }
+
+/// A measurement that gives no number for its progress writes none, and one that gives a whole number of at least 1 writes a line after that many intervals.
+TEST(ConfigSchemaTest, AMeasurementWritesItsProgressOnlyWhereTheFileAsksForIt) {
+    const SimulationConfig left = load(askingForAShortMeasurement(fullDocument()));
+    EXPECT_EQ(left.lyapunovProgressEvery, 0);
+    EXPECT_FALSE(left.writesLyapunovProgress());
+    const SimulationConfig asked = load(withSettingAt(askingForAShortMeasurement(fullDocument()), kProgressSetting, 2));
+    EXPECT_EQ(asked.lyapunovProgressEvery, 2);
+    EXPECT_TRUE(asked.writesLyapunovProgress());
+}
+
+/// False and 0, written as a whole number or with a fraction, are one and the same answer: no progress file.
+TEST(ConfigSchemaTest, FalseAndZeroBothMeanThatNoProgressIsWritten) {
+    for (const json& off : {json(false), json(0), json(0.0)}) {
+        const SimulationConfig config = load(withSettingAt(askingForAShortMeasurement(fullDocument()), kProgressSetting, off));
+        EXPECT_EQ(config.lyapunovProgressEvery, 0) << off.dump();
+        EXPECT_FALSE(config.writesLyapunovProgress()) << off.dump();
+        EXPECT_EQ(config_schema::findSettingByPath(kProgressSetting)->valueOf(config), json(false)) << off.dump();
+    }
+}
+
+/// The setting says what it takes, as the settings that are false or a number do: true, text, a list, a number below 1 and a fraction are refused, and the refusal names what the file gave.
+TEST(ConfigSchemaTest, TheProgressSettingRefusesWhatIsNeitherFalseNorAWholeNumberOfAtLeastOne) {
+    const std::string wanted = kProgressSetting + " must be false, or a whole number that is at least 1, but the file gives ";
+    EXPECT_TRUE(contains(problemsOfMeasuringWithProgress(true), wanted + "true.")) << problemsOfMeasuringWithProgress(true);
+    EXPECT_TRUE(contains(problemsOfMeasuringWithProgress("5"), wanted + "\"5\" (text).")) << problemsOfMeasuringWithProgress("5");
+    EXPECT_TRUE(contains(problemsOfMeasuringWithProgress(-1), kProgressSetting + " must be at least 1, but the file gives -1.")) << problemsOfMeasuringWithProgress(-1);
+    EXPECT_TRUE(contains(problemsOfMeasuringWithProgress(2.5), kProgressSetting + " must be a whole number, but the file gives 2.5 (a number).")) << problemsOfMeasuringWithProgress(2.5);
+}
+
+/// A file that asks for progress and gives no settings of lyapunov_exponents makes no measurement and has none to write, so it is refused and the message says what to change.
+TEST(ConfigSchemaTest, AProgressFileIsRefusedForAFileThatMeasuresNothing) {
+    const std::string problems = problemsOf(withSettingAt(fullDocument(), kProgressSetting, 5));
+    EXPECT_TRUE(contains(problems, kProgressSetting + " is 5, but the file does not give the settings of lyapunov_exponents, so it makes no measurement and has no progress to write. "
+                                    "Set it to false, or give the settings of lyapunov_exponents.")) << problems;
+    EXPECT_EQ(problemsOf(withSettingAt(fullDocument(), kProgressSetting, false)), "") << "false asks for none";
+}
+
+/// The progress is asked for the same way whatever the file is told to do with the measurement, so that "check_settings" can say what its file takes.
+TEST(ConfigSchemaTest, TheProgressOfAMeasurementIsAskedForWhateverTheFileIsToldToDo) {
+    for (const char* what : {"run", "check_settings", "run(3)", "check_settings(3)"})
+        EXPECT_TRUE(load(toldTo(withSettingAt(askingForAShortMeasurement(fullDocument()), kProgressSetting, 4), what)).writesLyapunovProgress()) << what;
+}
+
+/// A file of earlier versions that asks for a measurement and gives no progress loads as it always did, with none written.
+TEST(ConfigSchemaTest, AnEarlierFileThatMeasuresWritesNoProgress) {
+    const SimulationConfig config = load(askingTheEarlierWayToMeasure(fullDocument(), true));
+    EXPECT_TRUE(config.measuresLyapunovExponents());
+    EXPECT_FALSE(config.writesLyapunovProgress());
+}
+
+/// A setting that is false or a number is of a kind that says so, and is never null: switching it off is false.
+TEST(ConfigSchemaTest, ASettingThatIsFalseOrANumberIsOfAKindThatSaysSo) {
+    for (const FalseOrANumber& row : falseOrANumberSettings()) {
+        const Setting* setting = config_schema::findSettingByPath(row.path);
+        ASSERT_NE(setting, nullptr) << row.path;
+        EXPECT_EQ(setting->kind, row.kind == "a whole number" ? ValueKind::WholeNumberOrOff : ValueKind::RealNumberOrOff) << row.path;
+        EXPECT_FALSE(setting->mayBeNull) << row.path;
+    }
+}
+
+/// False and a number are read back as the file gave them, and the configuration holds what they stand for.
+TEST(ConfigSchemaTest, FalseAndANumberReadBackAsTheFileGaveThem) {
+    for (const FalseOrANumber& row : falseOrANumberSettings()) {
+        for (const json& given : {json(false), row.number}) {
+            SCOPED_TRACE(row.path + " = " + given.dump());
+            const SimulationConfig config = load(withSettingAt(fullDocument(), row.path, given));
+            EXPECT_EQ(config_schema::findSettingByPath(row.path)->valueOf(config), given);
+            EXPECT_EQ(row.held(config), given);
+        }
+    }
+}
+
+/// True, text and a list are refused, and the refusal says what the setting takes and what the file gave.
+TEST(ConfigSchemaTest, ASettingThatIsFalseOrANumberRefusesWhatIsNeitherAndSaysWhatItTakes) {
+    for (const FalseOrANumber& row : falseOrANumberSettings()) {
+        SCOPED_TRACE(row.path);
+        const std::string wanted = row.path + " must be false, or " + row.takes() + ", but the file gives ";
+        EXPECT_TRUE(contains(problemsOfGiving(row.path, true), wanted + "true.")) << problemsOfGiving(row.path, true);
+        EXPECT_TRUE(contains(problemsOfGiving(row.path, "5"), wanted + "\"5\" (text).")) << problemsOfGiving(row.path, "5");
+        EXPECT_TRUE(contains(problemsOfGiving(row.path, json::array({5})), wanted + "[5] (a list).")) << problemsOfGiving(row.path, json::array({5}));
+    }
+}
+
+/// A number below what the setting takes is refused as a setting that is a number alone would refuse it, naming the number.
+TEST(ConfigSchemaTest, ANumberBelowWhatTheSettingTakesIsRefusedAsForANumberAlone) {
+    for (const FalseOrANumber& row : falseOrANumberSettings()) {
+        SCOPED_TRACE(row.path);
+        EXPECT_TRUE(contains(problemsOfGiving(row.path, -1), row.path + " must be " + row.range + ", but the file gives -1.")) << problemsOfGiving(row.path, -1);
+    }
+}
+
+/// A fraction is no whole number of time steps, and is refused for the settings that count them.
+TEST(ConfigSchemaTest, AFractionIsRefusedForTheSettingsThatCountTimeSteps) {
+    for (const FalseOrANumber& row : falseOrANumberSettings()) {
+        if (row.kind != "a whole number") continue;
+        EXPECT_TRUE(contains(problemsOfGiving(row.path, 2.5), row.path + " must be a whole number, but the file gives 2.5 (a number).")) << row.path;
+    }
+}
+
+/// 0, written as a whole number or with a fraction, is false for every setting that is false or a number, and the configuration holds what false stands for.
+TEST(ConfigSchemaTest, ZeroIsFalseForASettingThatIsFalseOrANumber) {
+    for (const FalseOrANumber& row : falseOrANumberSettings()) {
+        for (const json& zero : {json(0), json(0.0)}) {
+            SCOPED_TRACE(row.path + " = " + zero.dump());
+            const SimulationConfig config = load(withSettingAt(fullDocument(), row.path, zero));
+            EXPECT_EQ(config_schema::findSettingByPath(row.path)->valueOf(config), json(false));
+            EXPECT_EQ(row.held(config), json(false));
+        }
+    }
+}
+
+/// Only false and the number 0 read as false, whichever way the 0 is written, and nothing else does.
+TEST(ConfigSchemaTest, OnlyFalseAndTheNumberZeroReadAsFalse) {
+    for (const json& off : {json(false), json(0), json(0.0), json(-0.0)}) EXPECT_TRUE(config_schema::readsAsFalse(off)) << off.dump();
+    for (const json& on : {json(true), json(1), json(0.5), json(-1), json("0"), json("false"), json(nullptr), json::array({0}), json::object()})
+        EXPECT_FALSE(config_schema::readsAsFalse(on)) << on.dump();
+}
+
+/// A file that gives the run settings of earlier versions loads as the file of today that says the same: the number of runs, the list of the GPUs of the runs, and a switch with its number.
+TEST(ConfigSchemaTest, AFileOfEarlierRunSettingsLoadsAsTheFileOfTodayThatSaysTheSame) {
+    json today = withSettingAt(makingRunsAt(fullDocument(), 3, json::array({0, 0})), "output.write_serie_dat_and_history_dat_every_this_many_time_steps", false);
+    today = withSettingAt(today, "diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps", 5);
+    json earlier = with(makingRunsAt(fullDocument(), 3, nullptr), "program", "what_to_do_with_this_file", "run");
+    earlier = with(with(earlier, "program", "number_of_runs", 3), "program", "gpu_of_each_run_at_the_same_time", json::array({0, 0}));
+    earlier = with(with(earlier, "output", "write_serie_dat_and_history_dat", false), "output", "write_serie_dat_and_history_dat_every_this_many_time_steps", 4);
+    earlier = with(with(earlier, "diagnostics", "print_conservation_checks_to_terminal", true), "diagnostics", "conservation_check_every_this_many_time_steps", 5);
+    earlier = without(earlier, "diagnostics", "print_conservation_checks_to_terminal_every_this_many_time_steps");
+    const SimulationConfig a = load(earlier);
+    const SimulationConfig b = load(today);
+    for (const Setting& setting : config_schema::allSettings()) EXPECT_EQ(setting.valueOf(a), setting.valueOf(b)) << setting.path();
+}
+
+/// An earlier file that gives a number of runs and says the earlier value for a measurement loads as that many measurements, since the earlier value is read as run before the runs are counted.
+TEST(ConfigSchemaTest, AnEarlierFileThatMeasuresSeveralTimesLoadsAsSeveralMeasurements) {
+    json earlier = with(askingForAShortMeasurement(fullDocument()), "program", "what_to_do_with_this_file", "measure_lyapunov_exponents");
+    earlier = with(earlier, "program", "number_of_runs", 4);
+    const SimulationConfig config = load(earlier);
+    EXPECT_EQ(config.totalRuns(), 4u);
+    EXPECT_TRUE(config.measuresLyapunovExponents());
+}
+
+/// A file of earlier versions that lists the GPUs of its engines and also places fields, as the example files did, loads with the places left out, as it always ran: no field placed, a complete solver on each GPU.
+TEST(ConfigSchemaTest, AnEarlierFileThatListsTheGpusOfItsEnginesAndPlacesFieldsLoadsWithoutThePlaces) {
+    const json placed = askingForAShortMeasurement(fullDocumentFor(config_schema::ExampleFor::TwoGpus));
+    const SimulationConfig config = load(with(placed, "lyapunov_exponents", "gpu_of_each_engine", json::array({0, 1})));
+    EXPECT_EQ(*config.lyapunov.gpuOfEachEngine, (std::vector<int>{0, 1}));
+    EXPECT_TRUE(config.measuresLyapunovExponents());
+}
+
+/// A file of earlier versions that lists the GPUs of its runs and also places fields loads in the same way.
+TEST(ConfigSchemaTest, AnEarlierFileThatListsTheGpusOfItsRunsAndPlacesFieldsLoadsWithoutThePlaces) {
+    const json placed = with(fullDocumentFor(config_schema::ExampleFor::TwoGpus), "program", "number_of_runs", 4);
+    const SimulationConfig config = load(with(placed, "program", "gpu_of_each_run_at_the_same_time", json::array({0, 1})));
+    EXPECT_EQ(*config.gpuOfEachRunAtTheSameTime, (std::vector<int>{0, 1}));
+    EXPECT_EQ(config.totalRuns(), 4u);
+}
+
+/// A file of earlier versions that gives both lists of GPUs is refused for it, and the refusal names both.
+TEST(ConfigSchemaTest, AnEarlierFileThatGivesBothListsOfGpusIsRefusedNamingBoth) {
+    json earlier = with(askingForAShortMeasurement(fullDocument()), "lyapunov_exponents", "gpu_of_each_engine", json::array({0}));
+    earlier = with(earlier, "program", "gpu_of_each_run_at_the_same_time", json::array({0}));
+    const std::string problems = problemsOf(earlier);
+    EXPECT_TRUE(contains(problems, "program.gpu_of_each_run_at_the_same_time and lyapunov_exponents.gpu_of_each_engine, which are now one setting, program.use_gpus")) << problems;
+}
+
+/// A number of runs of earlier versions that is no whole number of at least 1 is refused for it, and the refusal says where the number is now.
+TEST(ConfigSchemaTest, AnEarlierNumberOfRunsThatIsNoWholeNumberIsRefused) {
+    const std::string problems = problemsOf(with(fullDocument(), "program", "number_of_runs", 0));
+    EXPECT_TRUE(contains(problems, "program.number_of_runs must be a whole number of at least 1, but the file gives 0.")) << problems;
+    EXPECT_TRUE(contains(problems, "It is now the number in brackets after program.what_to_do_with_this_file, as in run(8).")) << problems;
+}
+
+/// The option of a choice is found by the name that the file typed, in any case, and not by a name with brackets, which the loader splits before it looks.
+TEST(ConfigSchemaTest, TheOptionOfAChoiceIsFoundByItsNameInAnyCase) {
+    const Setting* action = config_schema::findSettingByPath("program.what_to_do_with_this_file");
+    ASSERT_NE(action, nullptr);
+    const std::vector<std::pair<std::string, std::string>> typedAndNamed = {{"run", "run"}, {"RUN", "run"}, {"Check_Settings", "check_settings"}, {"CHECK_SETTINGS", "check_settings"}, {"Find_Largest_Grid", "find_largest_grid"}};
+    for (const auto& [typed, named] : typedAndNamed) {
+        const config_schema::ChoiceOption* option = action->optionNamed(typed);
+        ASSERT_NE(option, nullptr) << typed;
+        EXPECT_EQ(option->name, named) << typed;
+    }
+    for (const char* typed : {"", "walk", "run(8)", " run", "runs", "check", "measure_speed"}) EXPECT_EQ(action->optionNamed(typed), nullptr) << typed << " is the name of no action; earlier versions' names are rewritten before the loader looks";
+}
+
+/// The actions that make or rehearse runs take a number of runs in brackets, and the one that finds the largest grid does not.
+TEST(ConfigSchemaTest, TheActionsThatMakeOrRehearseRunsTakeANumberOfRuns) {
+    const Setting* action = config_schema::findSettingByPath("program.what_to_do_with_this_file");
+    ASSERT_NE(action, nullptr);
+    for (const char* name : {"run", "check_settings"}) EXPECT_TRUE(action->optionNamed(name)->takesARunCount) << name;
+    EXPECT_FALSE(action->optionNamed("find_largest_grid")->takesARunCount);
+}
+
+// ------------------------------------------------------------------------------------------------------------------
 // The command-line requests
 // ------------------------------------------------------------------------------------------------------------------
 
@@ -1453,10 +1808,10 @@ TEST(ConfigCommandsTest, ExplainPrintsEverySettingThatMentionsTheWordAndSaysSoWh
     EXPECT_TRUE(contains(result.out, "No setting mentions \"qqqqzzzz\"."));
 }
 
-TEST(ConfigCommandsTest, AFileThatSaysToCheckItIsAcceptedForBothExampleFilesAndShowsEverySetting) {
+TEST(ConfigCommandsTest, AFileThatSaysToCheckItsSettingsIsAcceptedForBothExampleFilesAndShowsEverySetting) {
     for (config_schema::ExampleFor machine : bothMachines()) {
         SCOPED_TRACE(config_schema::exampleFileName(machine));
-        const TemporaryFile file("cfd_schema_test_example.json", sayingTo("check", config_schema::renderExampleConfig(machine)));
+        const TemporaryFile file("cfd_schema_test_example.json", sayingTo("check_settings", config_schema::renderExampleConfig(machine)));
         const CommandResult result = runFile(file.path(), testing::TempDir());
         EXPECT_EQ(result.status, 0) << result.err << "a file is valid wherever it is checked; whether this computer can run it is for the report to say";
         EXPECT_TRUE(contains(result.out, file.path() + " is a valid configuration.")) << result.out;
@@ -1465,8 +1820,8 @@ TEST(ConfigCommandsTest, AFileThatSaysToCheckItIsAcceptedForBothExampleFilesAndS
     }
 }
 
-TEST(ConfigCommandsTest, AFileThatSaysToCheckItShowsTheValueOfASettingThatItLeavesOutWithoutComment) {
-    json minimal = with(fullDocument(), "program", "what_to_do_with_this_file", "check");
+TEST(ConfigCommandsTest, AFileThatSaysToCheckItsSettingsShowsTheValueOfASettingThatItLeavesOutWithoutComment) {
+    json minimal = with(fullDocument(), "program", "what_to_do_with_this_file", "check_settings");
     minimal.erase("restart");
     const TemporaryFile file("cfd_schema_test_minimal.json", minimal.dump(2));
     const CommandResult result = runFile(file.path(), testing::TempDir());
@@ -1476,8 +1831,8 @@ TEST(ConfigCommandsTest, AFileThatSaysToCheckItShowsTheValueOfASettingThatItLeav
     EXPECT_FALSE(contains(result.out, "(default)") || contains(result.out, "(from the file)")) << result.out;
 }
 
-TEST(ConfigCommandsTest, AFileThatSaysToCheckItIsRefusedWhenBadListingEveryProblemAndReturnsOne) {
-    json broken = with(fullDocument(), "program", "what_to_do_with_this_file", "check");
+TEST(ConfigCommandsTest, AFileThatSaysToCheckItsSettingsIsRefusedWhenBadListingEveryProblemAndReturnsOne) {
+    json broken = with(fullDocument(), "program", "what_to_do_with_this_file", "check_settings");
     broken["grid_length"]["x"] = 1;
     broken["physics"]["prandtl"] = "slow";
     const TemporaryFile file("cfd_schema_test_broken.json", broken.dump(2));

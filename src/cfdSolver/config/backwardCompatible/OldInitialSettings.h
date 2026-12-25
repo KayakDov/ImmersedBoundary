@@ -37,9 +37,6 @@ public:
     std::vector<std::string> translate();
 
 private:
-    /// @return The value of the earlier setting `name` of the earlier section `section`, or null if the file does not give it.
-    nlohmann::json* settingNamed(const std::string& section, const std::string& name);
-
     /// @return The section of the new settings with the dotted path `path`, made if the file does not have it; null, with a problem noted, if the file has something else there.
     nlohmann::json* sectionNamed(const std::string& path);
 
