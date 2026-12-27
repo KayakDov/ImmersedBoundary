@@ -29,19 +29,37 @@ CfdTimeSequence<Real>::CfdTimeSequence(const SimulationConfig& config) : gpu_(th
 
 template<typename Real>
 void CfdTimeSequence<Real>::startingPoint(Vec<Real> point, Handle& hand) {
-    simulation_.initialize();
+    startFlow();
     simulation_.copyStateTo(point, hand);
     hand.synch();
 }
 
-/// The copy in and the copy out each wait for `hand`: the solver's fields are the one place that every path steps in, so a path that left its copy out unfinished could be written over by the next path's copy in.
+template<typename Real>
+void CfdTimeSequence<Real>::copyIntoTheSolver(const Vec<Real>& point, Handle& hand) const {
+    simulation_.copyStateFrom(point, hand);
+    hand.synch();
+}
+
+/// The copy out waits for `hand`: the solver's fields are the one place that every path steps in, so a path that left its copy out unfinished could be written over by the next path's copy in.
+template<typename Real>
+void CfdTimeSequence<Real>::copyOutOfTheSolver(Vec<Real> point, Handle& hand) const {
+    simulation_.copyStateTo(point, hand);
+    hand.synch();
+}
+
 template<typename Real>
 void CfdTimeSequence<Real>::nextPoint(const Vec<Real>& currentPoint, Vec<Real> nextPoint, Handle& hand, Mat<Real>) const {
-    simulation_.copyStateFrom(currentPoint, hand);
-    hand.synch();
-    simulation_.takeBareStep();
-    simulation_.copyStateTo(nextPoint, hand);
-    hand.synch();
+    copyIntoTheSolver(currentPoint, hand);
+    takeStepInTheSolver();
+    copyOutOfTheSolver(nextPoint, hand);
+}
+
+template<typename Real>
+void CfdTimeSequence<Real>::advancePoint(Vec<Real> point, size_t steps, Handle& hand, Mat<Real>) const {
+    if (steps == 0) return;
+    copyIntoTheSolver(point, hand);
+    for (size_t stepIndex = 0; stepIndex < steps; ++stepIndex) takeStepInTheSolver();
+    copyOutOfTheSolver(point, hand);
 }
 
 template class CfdTimeSequence<double>;

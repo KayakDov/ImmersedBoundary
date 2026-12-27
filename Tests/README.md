@@ -7,6 +7,7 @@
 | `src/deviceArrays/defFiles/Vec.cu` (and `headers/Vec.h`) | `Tests/deviceArrays/VecTest.cpp` |
 | `src/deviceArrays/defFiles/sparse/SparseCSR.cpp` | `Tests/deviceArrays/sparse/SparseCSRTest.cpp` |
 | `src/ODE/LyapunovExponent.h` | `Tests/ODE/LyapunovExponentTest.cu` |
+| `src/ODE/TimeSequence.h` | `Tests/ODE/TimeSequenceTest.cu` |
 | `src/cfdSolver/physics/Operators.cuh` | `Tests/cfdSolver/physics/OperatorsTest.cpp` and the other `Operators*Test.cpp` files there |
 
 ## Run the tests of one file or folder

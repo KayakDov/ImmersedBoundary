@@ -15,12 +15,13 @@
  * @brief A run of the solver seen as a map from one state to the next.
  *
  * The state is the flow between steps: the nine arrays of FlowFields::stateFields() one after the other, which is what a checkpoint holds, as stateSize() numbers on the
- * GPU that holds the fields. nextPoint() sets the solver's fields to the point it is given, takes one time step of the configuration, and copies the flow back out.
+ * GPU that holds the fields. nextPoint() sets the solver's fields to the point it is given, takes one time step of the configuration, and copies the flow back out; advancePoint() does
+ * the same for any number of steps, and copies the flow in and out once for all of them, which is what a path of a measurement uses.
  *
  * The configuration is read once, by the caller, and this object is built from what was read.
  *
  * Unlike a sequence of the ODE module, this one is not stateless: it owns the solver, and every path that walks it uses the solver's fields in turn. Paths may be interleaved,
- * as LyapunovExponent interleaves them, because each step sets the fields afresh; but two threads must not step it at once. Every step waits for the GPU, so that the next
+ * as LyapunovExponent interleaves them, because each call sets the fields afresh; but two threads must not step it at once. Every call waits for the GPU, so that the next
  * path finds the fields as it expects. The step needs no scratch, so scratchColumns() is zero.
  *
  * Nothing makes a point that is not a state of the solver one: a perturbed point is stepped as it is, and the step's projection removes the part of the perturbation that
@@ -45,7 +46,13 @@ public:
     GpuIndex gpuIndex() const { return gpu_; }
 
     /**
-     * @brief Sets the solver's starting flow as a run would, from the restart file, the initial fields file or the constants of the configuration, and copies it into a point. Call once.
+     * @brief Sets the solver's starting flow as a run would, from the restart file, the initial fields file or the constants of the configuration. Call once.
+     * @throws std::runtime_error if the restart file or the initial fields file cannot be read, is damaged, or is for another grid.
+     */
+    void startFlow() { simulation_.initialize(); }
+
+    /**
+     * @brief Starts the flow, as startFlow() does, and copies it into a point. Call once.
      * @param point stateSize() numbers on this sequence's GPU, completely overwritten.
      * @param hand Carries the copy; the call waits for it.
      * @throws std::runtime_error if the restart file or the initial fields file cannot be read, is damaged, or is for another grid.
@@ -62,9 +69,36 @@ public:
      */
     void nextPoint(const Vec<Real>& currentPoint, Vec<Real> nextPoint, Handle& hand, Mat<Real> scratch) const override;
 
+    /**
+     * @brief Takes `steps` time steps of the configuration from a point, in place. The call waits for the GPU.
+     *
+     * The point goes into the solver's fields once, the solver takes every step with the flow where the last step left it, and the flow comes out once, where `steps` calls of
+     * nextPoint() copy the state in and out of the fields at every step. The point that results is the same, since what comes out of the fields is what goes back in; the copies, which
+     * move the whole state, and the waits for them are not made between the steps.
+     * @param point The state to step, on this sequence's GPU; advanced in place.
+     * @param steps How many steps to take; none leaves the point as it is, and the solver untouched.
+     * @param hand Carries the copy in and the copy out; it is on this sequence's GPU.
+     * @param scratch Not used.
+     * @throws std::invalid_argument if the point does not have stateSize() numbers.
+     */
+    void advancePoint(Vec<Real> point, size_t steps, Handle& hand, Mat<Real> scratch) const override;
+
+    /**
+     * @brief Takes one time step of the flow that the solver holds, with no copy in or out. The call waits for the GPU.
+     *
+     * Call after startFlow(), startingPoint() or a copy of a point into the solver. It is the step that advancePoint() repeats, and the one that a rehearsal of a measurement times.
+     */
+    void takeStepInTheSolver() const { simulation_.takeBareStep(); }
+
 private:
     GpuIndex gpu_;
     mutable CfdSimulation<Real> simulation_;
+
+    /// @brief Sets the solver's fields to `point` and waits for the copy.
+    void copyIntoTheSolver(const Vec<Real>& point, Handle& hand) const;
+
+    /// @brief Copies the flow that the solver holds into `point` and waits for the copy.
+    void copyOutOfTheSolver(Vec<Real> point, Handle& hand) const;
 };
 
 #endif //CFDSOLVER_CFDTIMESEQUENCE_H

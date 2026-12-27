@@ -58,6 +58,9 @@ virtual size_t scratchColumns() const;                       // default 0
 virtual void nextPoint(const Vec<Real>& currentPoint, Vec<Real> nextPoint,
                        Handle& hand, Mat<Real> scratch) const = 0;
 
+virtual void advancePoint(Vec<Real> point, size_t steps,
+                          Handle& hand, Mat<Real> scratch) const;   // default: nextPoint, steps times
+
 Iterator iterator(Vec<Real> startingPoint, Handle& hand, Mat<Real> scratch) const;
 
 void trajectory(Mat<Real>& points, Handle& hand, Mat<Real> scratch) const;
@@ -71,6 +74,11 @@ void pointAt(size_t t, const Vec<Real>& initialPoint, Vec<Real> result,
   `currentPoint` and `nextPoint` have equal length and **may be the same
   storage**: `Iterator` steps in place, so every implementation must
   support that. Nothing is synchronized.
+- **`advancePoint`** — advances `point` by `steps` steps, in place: `steps`
+  calls of `nextPoint`, unless a sequence does better. A sequence whose step
+  begins by putting the state into a solver and ends by taking it out, as the
+  CFD solver's does, overrides it to do that once for all the steps and
+  leaves the same point. `Iterator::advance` calls it.
 - **`iterator`** — starts a path at `startingPoint`, advanced in place (the
   caller loses the original contents).
 - **`trajectory`** — fills `points` column by column. Column 0 is the
@@ -84,8 +92,8 @@ void pointAt(size_t t, const Vec<Real>& initialPoint, Vec<Real> result,
 One path through a sequence.
 
 ```cpp
-void next();                  // one step
-void advance(size_t steps);   // several steps
+void next();                  // one step, through nextPoint
+void advance(size_t steps);   // several steps, through advancePoint
 Vec<Real> point() const;      // current state, a view of the path's storage
 Handle& handle() const;
 ```
@@ -333,7 +341,8 @@ All methods must be called from the same GUI thread.
 ## Tests — `Tests/ODE/`
 
 `LyapunovExponentTest.cu` holds the Lyapunov tests, `AttractorDimTest.cu` the attractor-dimension tests,
-`NormTest.cu` the tests of the norms, and `PhasePortrait3dTest.cu` the portrait test, the only one that needs VTK. Run them with
+`NormTest.cu` the tests of the norms, `TimeSequenceTest.cu` the tests of how a path advances (`nextPoint` for every step, or `advancePoint` where a sequence does better), and
+`PhasePortrait3dTest.cu` the portrait test, the only one that needs VTK. Run them with
 `bash Tests/run_tests_for.sh src/ODE`.
 
 | Test | What it checks |

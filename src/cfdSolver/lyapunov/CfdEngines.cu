@@ -47,7 +47,7 @@ void CfdEngines<Real>::Helper::advance(std::vector<Iterator>& paths, const std::
 template<typename Real>
 void CfdEngines<Real>::Helper::advanceOne(Vec<Real> home, size_t steps) {
     stage.set(home, hands[0]);
-    for (size_t step = 0; step < steps; ++step) solver.nextPoint(stage, stage, hands[0], Mat<Real>::empty());
+    solver.advancePoint(stage, steps, hands[0], Mat<Real>::empty());
     home.set(stage, hands[0]);
     hands[0].synch();
 }

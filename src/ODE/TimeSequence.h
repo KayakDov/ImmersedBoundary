@@ -63,10 +63,9 @@ public:
             sequence_.nextPoint(point_, point_, hand_, scratch_);
         }
 
-        /** Advances the path by @p steps steps. Enqueued, not synchronized. */
+        /** Advances the path by @p steps steps, through TimeSequence::advancePoint(). Enqueued, not synchronized, unless the sequence's steps are. */
         void advance(size_t steps) {
-            for (size_t stepIndex = 0; stepIndex < steps; ++stepIndex)
-                next();
+            sequence_.advancePoint(point_, steps, hand_, scratch_);
         }
 
         /** The path's current state, as a shallow view of its storage. */
@@ -111,6 +110,21 @@ public:
         Handle& hand,
         Mat<Real> scratch
     ) const = 0;
+
+    /**
+     * @brief Advances a point by @p steps steps, in place: what @p steps calls of nextPoint() do, which is what this does unless a sequence can do better.
+     *
+     * A sequence for which putting a state into its solver and taking it out costs as much as a step overrides this to pay that cost once for all the steps; the point it
+     * leaves is the one that the steps one at a time leave. Nothing is synchronized, unless the sequence's steps are.
+     * @param point   The state, advanced in place.
+     * @param steps   How many steps to take; none leaves the point as it is.
+     * @param hand    Handle whose stream all work is enqueued on.
+     * @param scratch scratchColumns() columns of workspace, used by this call alone for its duration.
+     */
+    virtual void advancePoint(Vec<Real> point, size_t steps, Handle& hand, Mat<Real> scratch) const {
+        for (size_t stepIndex = 0; stepIndex < steps; ++stepIndex)
+            nextPoint(point, point, hand, scratch);
+    }
 
     /**
      * @brief Starts a path at @p startingPoint, to be advanced on @p hand.

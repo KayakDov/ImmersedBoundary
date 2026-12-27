@@ -282,20 +282,27 @@ Vec<double> steppedAlone(Cavity& cavity, const Vec<double>& point, size_t times)
     return alone;
 }
 
-/// Steps `a` and `b` `turns` times each, one step of each in turn.
-void stepInTurns(Cavity& cavity, Vec<double> a, Vec<double> b, size_t turns) {
+/// @return A copy of `point` that has been stepped `times` times, with a call of nextPoint() for each step, which copies the flow into the solver and out of it at every one.
+Vec<double> steppedByNextPoint(Cavity& cavity, const Vec<double>& point, size_t times) {
+    Vec<double> stepped = cavity.clone(point);
+    for (size_t step = 0; step < times; ++step) cavity.sequence.nextPoint(stepped, stepped, cavity.hand, Mat<double>::empty());
+    return stepped;
+}
+
+/// Steps `a` and `b` `turns` times each, `stepsPerTurn` steps of each in turn.
+void stepInTurns(Cavity& cavity, Vec<double> a, Vec<double> b, size_t turns, size_t stepsPerTurn) {
     for (size_t turn = 0; turn < turns; ++turn) {
-        cavity.step(a, 1);
-        cavity.step(b, 1);
+        cavity.step(a, stepsPerTurn);
+        cavity.step(b, stepsPerTurn);
     }
 }
 
-/// Expects `a` and `b`, stepped `steps` times each in turns, to end where they end when each is stepped alone.
-void expectTurnsAgreeWithAlone(Cavity& cavity, const Vec<double>& a, const Vec<double>& b, size_t steps) {
+/// Expects `a` and `b`, stepped in `turns` turns of `stepsPerTurn` steps each, to end where they end when each is stepped alone the same number of steps.
+void expectTurnsAgreeWithAlone(Cavity& cavity, const Vec<double>& a, const Vec<double>& b, size_t turns, size_t stepsPerTurn) {
     Vec<double> turnsA = cavity.clone(a), turnsB = cavity.clone(b);
-    stepInTurns(cavity, turnsA, turnsB, steps);
-    expectSamePoints(cavity, turnsA, steppedAlone(cavity, a, steps));
-    expectSamePoints(cavity, turnsB, steppedAlone(cavity, b, steps));
+    stepInTurns(cavity, turnsA, turnsB, turns, stepsPerTurn);
+    expectSamePoints(cavity, turnsA, steppedAlone(cavity, a, turns * stepsPerTurn));
+    expectSamePoints(cavity, turnsB, steppedAlone(cavity, b, turns * stepsPerTurn));
 }
 
 /// @return `count` numbers that differ from one another.
@@ -532,7 +539,30 @@ TEST(CfdTimeSequenceTest, PathsThatTakeTurnsAreNotDisturbedByEachOther) {
     if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
     Cavity cavity;
     const Vec<double> first = cavity.started();
-    expectTurnsAgreeWithAlone(cavity, first, steppedAlone(cavity, first, 3), 2);
+    expectTurnsAgreeWithAlone(cavity, first, steppedAlone(cavity, first, 3), 2, 1);
+}
+
+/// Two paths that take turns of several steps each end where they end when each walks alone: the solver's fields are set afresh by every call, whatever the other path left in them.
+TEST(CfdTimeSequenceTest, PathsThatTakeTurnsOfSeveralStepsAreNotDisturbedByEachOther) {
+    Cavity cavity;
+    const Vec<double> first = cavity.started();
+    expectTurnsAgreeWithAlone(cavity, first, steppedAlone(cavity, first, 3), 2, 3);
+}
+
+/// Steps taken at once end where the same steps taken one at a time end: the flow that stays in the solver between steps is the flow that a copy out and back in gives.
+TEST(CfdTimeSequenceTest, StepsTakenAtOnceEndWhereStepsTakenOneAtATimeEnd) {
+    Cavity cavity;
+    const Vec<double> start = cavity.started();
+    expectSamePoints(cavity, steppedAlone(cavity, start, 5), steppedByNextPoint(cavity, start, 5));
+}
+
+/// No steps leave a point as it was.
+TEST(CfdTimeSequenceTest, NoStepsLeaveAPointAsItWas) {
+    Cavity cavity;
+    const Vec<double> point = cavity.started();
+    const std::vector<double> before = cavity.onHost(point);
+    cavity.step(point, 0);
+    expectSameNumbers(cavity.onHost(point), before, 0.0);
 }
 
 /// A point of another length than the state's is refused, before any of the fields is changed.

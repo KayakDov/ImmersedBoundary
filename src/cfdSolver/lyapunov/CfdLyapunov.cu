@@ -80,12 +80,11 @@ void requireTellable(const LyapunovProgress& progress) {
     if (!progress.warmedUp || !progress.measured) throw std::invalid_argument("a measurement that tells its progress needs a function for the warm-up and one for the intervals");
 }
 
-/// @return The times of the steps of one path through `sequence`, taken as the measurement takes them, from `point` on `hand`'s GPU, with the seconds since `settingUpBegan` as the time of setting up.
+/// @return The times of the bare steps that the solver of `sequence` takes one after another from its starting flow, as a path of the measurement takes them, with the seconds since `settingUpBegan` as the time of setting up.
 template<typename Real>
-resource_estimate::SpeedMeasurement timeStepsOf(CfdTimeSequence<Real>& sequence, Vec<Real> point, Handle& hand, const resource_estimate::SpeedPlan& plan,
-                                                std::chrono::steady_clock::time_point settingUpBegan) {
+resource_estimate::SpeedMeasurement timeStepsOf(const CfdTimeSequence<Real>& sequence, const resource_estimate::SpeedPlan& plan, std::chrono::steady_clock::time_point settingUpBegan) {
     const double setupSeconds = resource_estimate::secondsSince(settingUpBegan);
-    const auto step = [&] { sequence.nextPoint(point, point, hand, Mat<Real>::empty()); };
+    const auto step = [&] { sequence.takeStepInTheSolver(); };
     return resource_estimate::withSetupSeconds(resource_estimate::timeSteps(plan, resource_estimate::precisionOfNumbers<Real>(), step), setupSeconds);
 }
 
@@ -94,8 +93,8 @@ template<typename Real>
 resource_estimate::SpeedMeasurement rehearseAMeasurementIn(const SimulationConfig& config, const resource_estimate::SpeedPlan& plan) {
     const auto started = std::chrono::steady_clock::now();
     const std::unique_ptr<CfdTimeSequence<Real>> sequence = sequenceOf<Real>(config);
-    Handles hands(1, sequence->gpuIndex());
-    return timeStepsOf(*sequence, startOf(*sequence, hands[0]), hands[0], plan, started);
+    sequence->startFlow();
+    return timeStepsOf(*sequence, plan, started);
 }
 
 } // namespace
