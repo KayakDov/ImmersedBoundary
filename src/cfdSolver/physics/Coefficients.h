@@ -38,6 +38,9 @@ struct Coefficients {
         setTimeStepCoefficients(config);
     }
 
+    /// @return Whether the Lorentz force has a coefficient other than 0, so that the velocity depends on the electric potential. With no magnetic field, a Hartmann number of 0, it does not.
+    bool electricPotentialActs() const { return electromagnetic != Real(0); }
+
 private:
     /// @brief Sets the scales of the equations, from the Grashof, Prandtl and Hartmann numbers.
     void setScales(const SimulationConfig& config) {

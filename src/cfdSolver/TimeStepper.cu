@@ -117,6 +117,7 @@ void TimeStepper<Real>::launchTemperature() {
 
 template<typename Real>
 void TimeStepper<Real>::launchPotential() {
+    if (!coefficients_.electricPotentialActs()) return;
     SolvedField<Real>& potential = fields_.potential;
     const XYZ<FieldView<Real>> velocity = fields_.currentVelocityOn(potential.handle());
     launchRightHandSideAndSolve(potential, potentialRightHandSideKernel<Real>, velocity.x, velocity.z, meshOf(potential).spacing());

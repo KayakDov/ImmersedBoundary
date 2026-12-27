@@ -68,7 +68,12 @@ private:
     /// @brief Launches the right-hand side and the solve of the temperature.
     void launchTemperature();
 
-    /// @brief Launches the right-hand side and the solve of the electric potential, then shifts the solution so that its first cell is zero, as the original does. The shift follows the solve on the same stream.
+    /**
+     * @brief Launches the right-hand side and the solve of the electric potential, then shifts the solution so that its first cell is zero, as the original does. The shift follows the solve on the same stream.
+     *
+     * Does nothing where the Lorentz force has no coefficient, which is where there is no magnetic field: nothing reads the potential then but the output, and the solve
+     * is one of the larger parts of a step. The potential field stays at zero, which is what its file then holds.
+     */
     void launchPotential();
 
     /// @brief Launches the right-hand side and the solve of the x velocity, whose right-hand side reads the new potential.

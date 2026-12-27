@@ -278,24 +278,28 @@ void Vec<T>::mult(const Singleton<T> &alpha, Handle *handle) {
 }
 
 
-extern "C" __global__ void setup_kernel_float(curandState *state, uint64_t seed, size_t size) {
-    if (unsigned int id = blockIdx.x * blockDim.x + threadIdx.x; id < size) curand_init(seed, id, 0, &state[id]);
+namespace {
+
+/// @return The next uniform number in (0, 1] of `state`, as a float; the unnamed argument picks the type.
+__device__ float uniformDraw(curandState *state, float) { return curand_uniform(state); }
+
+/// @return The next uniform number in (0, 1] of `state`, as a double; the unnamed argument picks the type.
+__device__ double uniformDraw(curandState *state, double) { return curand_uniform_double(state); }
+
+/**
+ * @brief Sets each number of `array` to the first uniform number of a generator that is started from `seed` with the number's index as its sequence.
+ * The generator lives in registers, so no array of 48 bytes for each number is needed.
+ */
+template<typename T>
+__global__ void fillRandomKernel(DeviceData1d<T> array, uint64_t seed) {
+    if (const size_t id = blockIdx.x * blockDim.x + threadIdx.x; id < array.cols) {
+        curandState state;
+        curand_init(seed, id, 0, &state);
+        array[id] = uniformDraw(&state, T());
+    }
 }
 
-extern "C" __global__ void
-setup_kernel_double(curandState *state, uint64_t seed, size_t size) {
-    if (unsigned int id = blockIdx.x * blockDim.x + threadIdx.x; id < size) curand_init(seed, id, 0, &state[id]);
-}
-
-__global__ void fillRandomKernel_float(DeviceData1d<float> array, curandState *state) {
-    if (const size_t id = blockIdx.x * blockDim.x + threadIdx.x; id < array.cols)
-        array[id] = curand_uniform(&state[id]);
-}
-
-__global__ void fillRandomKernel_double(DeviceData1d<double> array, curandState *state) {
-    if (unsigned int id = blockIdx.x * blockDim.x + threadIdx.x; id < array.cols)
-        array[id] = curand_uniform_double(&state[id]);
-}
+} // namespace
 
 template<typename T>
 void Vec<T>::fillRandom(Handle *handle, uint64_t seed) {
@@ -305,20 +309,11 @@ void Vec<T>::fillRandom(Handle *handle, uint64_t seed) {
     dim3 threadsPerBlock(256);
     dim3 numBlocks((this->_cols + threadsPerBlock.x - 1) / threadsPerBlock.x);
 
-    curandState *rawDevStates = nullptr;
-    CHECK_CUDA_ERROR(cudaMalloc(&rawDevStates, this->_cols * sizeof(curandState)));
-
-    std::unique_ptr<curandState, CudaFreeDeleter> devStates(rawDevStates);
-
-    if constexpr (std::is_same_v<T, float>) {
-        setup_kernel_float<<<numBlocks, threadsPerBlock, 0, *h>>>(devStates.get(), seed, this->size());
-        h->synch();
-        fillRandomKernel_float<<<numBlocks, threadsPerBlock, 0, *h>>>(this->toKernel1d(), devStates.get());
-    } else if constexpr (std::is_same_v<T, double>) {
-        setup_kernel_double<<<numBlocks, threadsPerBlock, 0, *h>>>(devStates.get(), seed, this->size());
-        h->synch();
-        fillRandomKernel_double<<<numBlocks, threadsPerBlock, 0, *h>>>(this->toKernel1d(),  devStates.get());
-    } else throw std::invalid_argument("Unsupported type.");
+    if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>)
+        fillRandomKernel<T><<<numBlocks, threadsPerBlock, 0, *h>>>(this->toKernel1d(), seed);
+    else throw std::invalid_argument("Unsupported type.");
+    CHECK_CUDA_ERROR(cudaGetLastError());
+    h->synch();
 }
 
 

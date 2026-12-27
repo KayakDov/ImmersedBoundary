@@ -1,14 +1,16 @@
 /**
  * @file VecTest.cpp
- * @brief Tests for Vec (src/deviceArrays/headers/Vec.h): the create methods that take host values.
+ * @brief Tests for Vec (src/deviceArrays/headers/Vec.h): the create methods that take host values, and fillRandom.
  */
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <numeric>
 #include <vector>
 
+#include "common/ArrayComparison.h"
 #include "deviceArrays/headers/Vec.h"
 #include "deviceArrays/headers/handle.h"
 
@@ -89,4 +91,86 @@ TEST(VecCreateFilled, IntegerValueFillsEveryElement) {
 TEST(VecCreateFilled, LengthIsTheRequestedLength) {
     Handle hand;
     EXPECT_EQ(Vec<float>::createFilled(17, 1.0f, hand).size(), 17u);
+}
+
+namespace {
+
+/**
+ * @brief The numbers that fillRandom puts in a new vector of `length` when it is given `seed`.
+ */
+template<typename T>
+std::vector<T> randomNumbers(size_t length, uint64_t seed) {
+    Handle hand;
+    auto vec = Vec<T>::create(length, hand);
+    vec.fillRandom(&hand, seed);
+    return vec.toHost(hand);
+}
+
+/**
+ * @return Whether every number is above 0 and at most 1, the range of the uniform numbers that fillRandom draws.
+ */
+template<typename T>
+bool allAboveZeroAtMostOne(const std::vector<T>& numbers) {
+    return std::all_of(numbers.begin(), numbers.end(), [](T x) { return x > T(0) && x <= T(1); });
+}
+
+/**
+ * @return The mean of `numbers`.
+ */
+template<typename T>
+double meanOf(const std::vector<T>& numbers) {
+    return std::accumulate(numbers.begin(), numbers.end(), 0.0) / numbers.size();
+}
+
+}  // namespace
+
+/**
+ * @brief Every double that fillRandom draws is above 0 and at most 1.
+ */
+TEST(VecFillRandom, DoublesLieAboveZeroAndAtMostOne) {
+    EXPECT_TRUE(allAboveZeroAtMostOne(randomNumbers<double>(100000, 7)));
+}
+
+/**
+ * @brief Every float that fillRandom draws is above 0 and at most 1.
+ */
+TEST(VecFillRandom, FloatsLieAboveZeroAndAtMostOne) {
+    EXPECT_TRUE(allAboveZeroAtMostOne(randomNumbers<float>(100000, 7)));
+}
+
+/**
+ * @brief The doubles are uniform: their mean is within 0.01 of a half, which is ten standard errors for this many numbers.
+ */
+TEST(VecFillRandom, DoublesHaveAMeanOfAboutAHalf) {
+    EXPECT_NEAR(meanOf(randomNumbers<double>(100000, 7)), 0.5, 0.01);
+}
+
+/**
+ * @brief The floats are uniform: their mean is within 0.01 of a half.
+ */
+TEST(VecFillRandom, FloatsHaveAMeanOfAboutAHalf) {
+    EXPECT_NEAR(meanOf(randomNumbers<float>(100000, 7)), 0.5, 0.01);
+}
+
+/**
+ * @brief The same seed gives the same numbers.
+ */
+TEST(VecFillRandom, TheSameSeedGivesTheSameNumbers) {
+    EXPECT_EQ(test_arrays::cellsThatDiffer(randomNumbers<double>(5000, 11), randomNumbers<double>(5000, 11), 0.0), 0u);
+}
+
+/**
+ * @brief Another seed gives other numbers: of 5000, more than 4950 differ from those of the first seed.
+ */
+TEST(VecFillRandom, AnotherSeedGivesOtherNumbers) {
+    EXPECT_GT(test_arrays::cellsThatDiffer(randomNumbers<double>(5000, 11), randomNumbers<double>(5000, 12), 0.0), 4950u);
+}
+
+/**
+ * @brief Each number has a generator of its own, started from the seed with the number's position as its sequence, so a longer vector starts with the numbers of a
+ * shorter one.
+ */
+TEST(VecFillRandom, ALongerVectorStartsWithTheNumbersOfAShorterOne) {
+    const auto shorter = randomNumbers<double>(3000, 5), longer = randomNumbers<double>(9001, 5);
+    EXPECT_EQ(test_arrays::cellsThatDiffer(shorter, std::vector<double>(longer.begin(), longer.begin() + shorter.size()), 0.0), 0u);
 }

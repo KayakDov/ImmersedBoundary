@@ -36,6 +36,7 @@
 #include "common/TemporaryFolder.h"
 #include "common/CapturedStreams.h"
 #include "ConfigInFolder.h"
+#include "SmallCavity.h"
 
 namespace {
 
@@ -50,22 +51,6 @@ constexpr double kSameRun = 1e-10; ///< How closely two runs that go through the
 
 /// What the names of the folders that the tests of this file make start with.
 constexpr const char* kFolderName = "cfd_residual_measurement_test_";
-
-/// @return A small cavity with every field on GPU 0, a heated wall along x and walls that let no heat through along y and z.
-SimulationConfig smallCavity() {
-    SimulationConfig config;
-    config.gridIntervals = XYZ<int>(6, 5, 7);
-    config.aspectRatio = 1.5;
-    config.widthRatio = 0.8;
-    config.grashof = 1000.0;
-    config.prandtl = 0.054;
-    config.hartmann = 10.0;
-    config.timeStep = 1e-4;
-    config.temperatureBoundaries = WallBoundaries(BoundaryKind::Dirichlet, BoundaryKind::Neumann, BoundaryKind::Neumann);
-    for (FieldGpuConfig* field : {&config.gpuTemperature, &config.gpuVelocity.x, &config.gpuVelocity.y, &config.gpuVelocity.z, &config.gpuPressure, &config.gpuPotential})
-        field->device = 0;
-    return config;
-}
 
 /// @brief Starts a run as a run from rest starts: every field at the small constant of the configuration.
 template<typename Real>
@@ -180,7 +165,7 @@ size_t cellsThatDifferBetween(const FinishedRun& first, const FinishedRun& secon
  */
 TEST(ResidualMeasurementTest, AStepThatIsNotAskedForItsResidualsGivesNoneAndLeavesTheFlowAsAMeasuringStepLeavesIt) {
     if (countGpus() < 1) GTEST_SKIP() << "needs a CUDA device";
-    StartedRun<double> measuring(smallCavity()), leavingOut(smallCavity());
+    StartedRun<double> measuring(cfdtest::smallCavity(10.0)), leavingOut(cfdtest::smallCavity(10.0));
     TimeStepper<double> measuringStepper(measuring.config, measuring.coefficients, measuring.meshes, measuring.fields);
     TimeStepper<double> leavingOutStepper(leavingOut.config, leavingOut.coefficients, leavingOut.meshes, leavingOut.fields);
     constexpr int steps = 5;

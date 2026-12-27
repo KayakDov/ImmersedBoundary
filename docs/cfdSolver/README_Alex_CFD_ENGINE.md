@@ -81,7 +81,7 @@ All of it goes into the run's folder, `output_1` and so on:
 | `History_extra_1.dat`, `History_extra_2.dat`, and so on | One for each extra probe that `history_probe_extra_positions.x` and its y and z twins give, in the form of `History.dat`. None unless the lists are filled in. |
 | `checkpoint.cfdc` | The flow at the end, to continue from. `Conv.ddd` beside it is the same flow in the original's format. |
 | `Psi_Yaverage.dat`, `Tmpr_Yaverage.dat` | The stream function and the temperature averaged along y (Tecplot text). |
-| `Tmpr.dat`, `Vx.dat`, `Vy.dat`, `Vz.dat`, `Pres.dat`, `Potential.dat` | Tecplot snapshots of the final fields, if `output.write_tecplot_field_snapshots_at_end_of_run` is true. |
+| `Tmpr.dat`, `Vx.dat`, `Vy.dat`, `Vz.dat`, `Pres.dat`, `Potential.dat` | Tecplot snapshots of the final fields, if `output.write_tecplot_field_snapshots_at_end_of_run` is true. With `physics.hartmann` at 0 there is no magnetic field, so no step solves the electric potential, which shortens every step, and `Potential.dat` holds zeros. |
 | `Tmpr_av.dat`, `Vx_av.dat`, `Vy_av.dat`, `Vz_av.dat`, `Amplitudes.dat` | The time averages and the Fourier amplitudes, with time averaging on. |
 
 Other files may appear and be empty, as in the original. A checkpoint is written every
