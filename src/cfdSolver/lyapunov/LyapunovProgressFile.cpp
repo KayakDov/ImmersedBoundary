@@ -42,7 +42,7 @@ std::string whatIsMeasured(const LyapunovPlan& plan, double timeStep) {
     std::ostringstream out;
     out << "# " << plan.numExponents << " exponents from " << plan.numIntervals << " intervals of " << plan.stepsPerInterval << " steps of " << timeStep << " time units ("
         << static_cast<double>(plan.numIntervals * plan.stepsPerInterval) * timeStep << " time units), perturbations of length " << plan.epsilon << ", after "
-        << plan.warmupSteps << " warm-up steps (" << static_cast<double>(plan.warmupSteps) * timeStep << " time units).\n";
+        << plan.warmupSteps << " warm-up steps (" << static_cast<double>(plan.warmupSteps) * timeStep << " time units)" << plan.inSinglePrecisionNote() << ".\n";
     return out.str();
 }
 
@@ -78,12 +78,15 @@ void requireAStretch(const LyapunovPlan& plan, size_t everyIntervals) {
     if (everyIntervals == 0 || plan.stepsPerInterval == 0) throw std::invalid_argument("a progress file needs a line at least every interval, and an interval of at least one step");
 }
 
+/// @return How many stretches of `stretch` steps, the last of them shorter if need be, `steps` steps take; the warm-up in each precision ends a stretch of its own.
+size_t stretchesOf(size_t steps, size_t stretch) { return (steps + stretch - 1) / stretch; }
+
 } // namespace
 
 size_t linesOfTheFile(const LyapunovPlan& plan, size_t everyIntervals) {
     requireAStretch(plan, everyIntervals);
     const size_t stretch = everyIntervals * plan.stepsPerInterval;
-    return (plan.warmupSteps + stretch - 1) / stretch + plan.numIntervals / everyIntervals + 1;
+    return stretchesOf(plan.singlePrecisionWarmupSteps, stretch) + stretchesOf(plan.warmupStepsInThePrecisionOfTheRun(), stretch) + plan.numIntervals / everyIntervals + 1;
 }
 
 uint64_t largestFileBytes(const LyapunovPlan& plan, size_t everyIntervals) {

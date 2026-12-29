@@ -534,11 +534,11 @@ void applyInTableOrder(const Walk& walked, LoadedConfig& loaded, Problems& probl
     }
 }
 
-/// @return The settings of the lyapunov_exponents section, which all ask for a measurement, that `config` gives as null, if `nullOnes`, and the ones that it gives otherwise, each as a path.
+/// @return The settings of the lyapunov_exponents section that ask for a measurement, which may be null, that `config` gives as null, if `nullOnes`, and the ones that it gives otherwise, each as a path.
 std::vector<std::string> lyapunovSettingsGiven(const SimulationConfig& config, bool nullOnes) {
     std::vector<std::string> paths;
     for (const Setting& setting : allSettings())
-        if (setting.section == "lyapunov_exponents" && setting.valueOf(config).is_null() == nullOnes) paths.push_back(setting.path());
+        if (setting.section == "lyapunov_exponents" && setting.mayBeNull && setting.valueOf(config).is_null() == nullOnes) paths.push_back(setting.path());
     return paths;
 }
 
@@ -591,10 +591,41 @@ std::vector<std::string> progressWithoutAMeasurementProblems(const SimulationCon
             "measurement and has no progress to write. Set it to false, or give the settings of lyapunov_exponents."};
 }
 
-/// @return What is wrong with the Lyapunov settings and the GPUs to use of `config`: some Lyapunov settings given and not all, fields on more than one GPU where all are given, GPUs to use for one run that is no measurement, a list of engines that does not fit the measurement, and the progress of a measurement that the file does not make. Nothing is wrong with a file that gives none.
+/// The setting that has the warm-up of a measurement take its first steps in single precision.
+constexpr const char* kSinglePrecisionWarmUpSetting = "lyapunov_exponents.warm_up_time_steps_taken_in_single_precision";
+
+/// @return What is wrong with a file that has warm-up steps taken in single precision and gives no settings of lyapunov_exponents, so that it makes no measurement and has no warm-up; or nothing.
+std::vector<std::string> singlePrecisionWarmUpWithoutAMeasurementProblems(const SimulationConfig& config) {
+    if (config.measuresLyapunovExponents()) return {};
+    return {std::string(kSinglePrecisionWarmUpSetting) + " is " + std::to_string(config.lyapunov.singlePrecisionWarmupSteps) + ", but the file does not give the settings of lyapunov_exponents, "
+            "so it makes no measurement and has no warm-up to take. Set it to false, or give the settings of lyapunov_exponents."};
+}
+
+/// @return What is wrong with a file that has warm-up steps taken in single precision for a run that is in single precision already; or nothing.
+std::vector<std::string> singlePrecisionWarmUpInSinglePrecisionProblems(const SimulationConfig& config) {
+    if (config.precision != Precision::Single) return {};
+    return {std::string(kSinglePrecisionWarmUpSetting) + " is " + std::to_string(config.lyapunov.singlePrecisionWarmupSteps) + ", but numerics.floating_point_precision is single, so every step is "
+            "taken in single precision already. Set it to false, or set numerics.floating_point_precision to double."};
+}
+
+/// @return What is wrong with a file that has more warm-up steps taken in single precision than the warm-up has; or nothing.
+std::vector<std::string> singlePrecisionWarmUpLongerThanTheWarmUpProblems(const SimulationConfig& config) {
+    if (!config.lyapunov.warmupSteps || config.lyapunov.singlePrecisionWarmupSteps <= *config.lyapunov.warmupSteps) return {};
+    return {std::string(kSinglePrecisionWarmUpSetting) + " is " + std::to_string(config.lyapunov.singlePrecisionWarmupSteps) + ", but lyapunov_exponents.warm_up_time_steps_before_measuring is " +
+            std::to_string(*config.lyapunov.warmupSteps) + ", and the steps in single precision are some of those. Give at most " + std::to_string(*config.lyapunov.warmupSteps) + "."};
+}
+
+/// @return What is wrong with a file that has warm-up steps taken in single precision: no measurement to have a warm-up, a run in single precision already, or more steps than the warm-up has; or nothing where it has none.
+std::vector<std::string> singlePrecisionWarmUpProblems(const SimulationConfig& config) {
+    if (config.lyapunov.singlePrecisionWarmupSteps <= 0) return {};
+    return plain_text::concatenated({singlePrecisionWarmUpWithoutAMeasurementProblems(config), singlePrecisionWarmUpInSinglePrecisionProblems(config),
+                                     singlePrecisionWarmUpLongerThanTheWarmUpProblems(config)});
+}
+
+/// @return What is wrong with the Lyapunov settings and the GPUs to use of `config`: some Lyapunov settings given and not all, fields on more than one GPU where all are given, GPUs to use for one run that is no measurement, a list of engines that does not fit the measurement, warm-up steps in single precision that do not fit it, and the progress of a measurement that the file does not make. Nothing is wrong with a file that gives none.
 std::vector<std::string> lyapunovProblems(const SimulationConfig& config) {
     return plain_text::concatenated({partlyGivenLyapunovProblems(config), severalGpuProblems(config), useGpusForOneRunProblems(config), moreEnginesThanPathsProblems(config),
-                                     progressWithoutAMeasurementProblems(config)});
+                                     progressWithoutAMeasurementProblems(config), singlePrecisionWarmUpProblems(config)});
 }
 
 /// @return What is wrong with a file that says "measure_lyapunov_exponents", which earlier versions took for a measurement, and gives no setting of lyapunov_exponents; or nothing.

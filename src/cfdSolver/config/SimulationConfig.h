@@ -96,8 +96,9 @@ constexpr int kNoCheckpointsWhileRunning = std::numeric_limits<int>::max();
 /**
  * @ingroup cfd_solver
  * @brief What a measurement of the Lyapunov exponents is asked to do: the settings of lyapunov_exponents. Every member is absent until the file gives it, because how long a
- * measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows. The list of engines is the exception that asks nothing: it says
- * where the measurement is done, and a file that leaves it out is measured by one solver, on the GPU that the gpu settings name.
+ * measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows. The list of engines and the steps in single precision are the exceptions
+ * that ask nothing: the list says where the measurement is done, and a file that leaves it out is measured by one solver, on the GPU that the gpu settings name; the steps say how the
+ * warm-up is taken, and a file that leaves them out takes every step in the precision of the run.
  */
 struct LyapunovSettings {
     std::optional<int> numExponents;     ///< How many of the largest exponents to find.
@@ -108,6 +109,9 @@ struct LyapunovSettings {
 
     /// The GPU of each engine, where an engine is a complete solver with every field on its GPU, and the engines take the paths of the measurement between them; absent for one solver, on the GPU that the gpu settings name.
     std::optional<std::vector<int>> gpuOfEachEngine;
+
+    /// Of the warm-up steps, how many are taken first in single precision, which is faster, before the rest of them and the measurement are taken in the precision of the run, which must be double; 0 takes none, which the file writes as false or 0.
+    int singlePrecisionWarmupSteps = 0;
 
     /// @return Whether the file gives every setting, which a measurement needs.
     bool isComplete() const { return numExponents.has_value() && numIntervals.has_value() && stepsPerInterval.has_value() && epsilon.has_value() && warmupSteps.has_value(); }
@@ -228,6 +232,13 @@ struct SimulationConfig {
     /// @return The index of every GPU that holds a field, each once.
     std::set<int> fieldDevices() const {
         return {gpuTemperature.device, gpuVelocity.x.device, gpuVelocity.y.device, gpuVelocity.z.device, gpuPressure.device, gpuPotential.device};
+    }
+
+    /// @return A copy of this configuration whose numbers are of type `other`: only the precision changes.
+    SimulationConfig withPrecision(Precision other) const {
+        SimulationConfig copy = *this;
+        copy.precision = other;
+        return copy;
     }
 
     /// @return A copy of this configuration with every field on GPU `device`, each solved as this configuration says: only where the fields are changes.

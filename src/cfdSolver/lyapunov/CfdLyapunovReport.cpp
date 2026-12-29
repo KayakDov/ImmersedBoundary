@@ -36,7 +36,8 @@ size_t nonNegativeCount(int count, const char* name) {
 /// @return The plan that `settings` give, which must all be given.
 LyapunovPlan planOf(const LyapunovSettings& settings) {
     return {nonNegativeCount(*settings.numExponents, "number_of_exponents_to_find"), nonNegativeCount(*settings.numIntervals, "number_of_intervals"),
-            nonNegativeCount(*settings.stepsPerInterval, "time_steps_per_interval"), *settings.epsilon, nonNegativeCount(*settings.warmupSteps, "warm_up_time_steps_before_measuring")};
+            nonNegativeCount(*settings.stepsPerInterval, "time_steps_per_interval"), *settings.epsilon, nonNegativeCount(*settings.warmupSteps, "warm_up_time_steps_before_measuring"),
+            nonNegativeCount(settings.singlePrecisionWarmupSteps, "warm_up_time_steps_taken_in_single_precision")};
 }
 
 /// @return The size of a state and the precision of the run, as the first lines of the report say them.
@@ -51,7 +52,7 @@ std::string describeState(const LyapunovResult& result, const SimulationConfig& 
 std::string describeRun(const LyapunovResult& result, const LyapunovPlan& plan, const SimulationConfig& config) {
     std::ostringstream out;
     out << "  Run: " << plan.numIntervals << " intervals of " << plan.stepsPerInterval << " steps of " << config.timeStep << " = " << result.timeMeasured
-        << " time units, after " << plan.warmupSteps << " warm-up steps; perturbations of length " << plan.epsilon << "\n";
+        << " time units, after " << plan.warmupSteps << " warm-up steps" << plan.inSinglePrecisionNote() << "; perturbations of length " << plan.epsilon << "\n";
     return out.str();
 }
 
@@ -239,6 +240,11 @@ std::string notesUnderTheTable(const std::vector<LyapunovResult>& results, const
 void LyapunovPlan::requireUsable() const {
     if (numExponents < 1 || numIntervals < 1 || stepsPerInterval < 1) throw std::invalid_argument("a measurement needs at least one exponent, one interval and one step in an interval");
     if (!(epsilon > 0.0) || !std::isfinite(epsilon)) throw std::invalid_argument("the length of the perturbations must be a positive number");
+    if (singlePrecisionWarmupSteps > warmupSteps) throw std::invalid_argument("the warm-up steps taken in single precision are some of the warm-up steps, so there cannot be more of them");
+}
+
+std::string LyapunovPlan::inSinglePrecisionNote() const {
+    return singlePrecisionWarmupSteps == 0 ? "" : ", the first " + std::to_string(singlePrecisionWarmupSteps) + " of them in single precision";
 }
 
 LyapunovPlan LyapunovPlan::from(const LyapunovSettings& settings) {
@@ -257,12 +263,18 @@ std::string sharedBetweenEngines(const LyapunovPlan& plan, size_t engines) {
            " of them in a row";
 }
 
+/// @return What follows the steps of a measurement that has some of its warm-up taken in single precision: that those steps are shorter, and that "check_settings" times them too; nothing for one that has none.
+std::string stepsInSinglePrecisionNote(const LyapunovPlan& plan) {
+    if (plan.singlePrecisionWarmupSteps == 0) return "";
+    return ", except the first " + std::to_string(plan.singlePrecisionWarmupSteps) + " of the warm-up, which are taken in single precision and which it times too";
+}
+
 } // namespace
 
 std::string announceLyapunov(const LyapunovPlan& plan, size_t engines) {
     std::ostringstream out;
     out << "Measuring " << plan.numExponents << " exponents takes " << plan.solverSteps() << " steps of the solver" << sharedBetweenEngines(plan, engines)
-        << ", each as long as a step that \"check_settings\" times.\n";
+        << ", each as long as a step that \"check_settings\" times" << stepsInSinglePrecisionNote(plan) << ".\n";
     return out.str();
 }
 

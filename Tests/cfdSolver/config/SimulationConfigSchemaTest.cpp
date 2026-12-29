@@ -102,6 +102,12 @@ json fullDocument() { return fullDocumentFor(config_schema::ExampleFor::OneGpu);
 /// The setting that has a measurement of the Lyapunov exponents write its progress to Lyapunov.dat as it goes.
 const std::string kProgressSetting = "output.write_lyapunov_progress_every_this_many_intervals";
 
+/// The setting that has the warm-up of a measurement take its first steps in single precision.
+const std::string kSinglePrecisionWarmUpSetting = "lyapunov_exponents.warm_up_time_steps_taken_in_single_precision";
+
+/// The steps of the warm-up in a measurement that has some of them taken in single precision.
+constexpr int kWarmUpOfTheLongerMeasurement = 100;
+
 /// The settings of lyapunov_exponents, each with a value that makes a measurement short.
 const std::vector<std::pair<std::string, json>> kShortMeasurement = {{"number_of_exponents_to_find", 2},
                                                                       {"number_of_intervals", 3},
@@ -239,6 +245,11 @@ json withTheOutputsOff(json document) {
 json askingForAShortMeasurement(json document) {
     for (const auto& [name, value] : kShortMeasurement) document = with(document, "lyapunov_exponents", name, value);
     return withTheOutputsOff(document);
+}
+
+/// @return `document` asking for a short measurement whose warm-up is long enough for some of its steps to be taken in single precision.
+json askingForAShortMeasurementAfterAWarmUp(const json& document) {
+    return with(askingForAShortMeasurement(document), "lyapunov_exponents", "warm_up_time_steps_before_measuring", kWarmUpOfTheLongerMeasurement);
 }
 
 /// @return `document` without the settings that put a field on a GPU, which a file that lists the GPUs to use leaves out.
@@ -444,9 +455,10 @@ std::string evenGridLines(const SimulationConfig& config) {
 
 namespace {
 
-/// @return The document in which to give `setting`: the settings of the lyapunov_exponents section are accepted only together, so a document that gives one of them gives all of them, with the outputs off; the GPUs to use are for several runs, and place no field.
+/// @return The document in which to give `setting`: the settings of the lyapunov_exponents section are accepted only together, so a document that gives one of them gives all of them, with the outputs off; steps of the warm-up in single precision are some of its steps, so that document has a longer warm-up; the GPUs to use are for several runs, and place no field.
 json documentToGive(const Setting& setting) {
     const json document = documentWithWhatTheSwitchesNeed();
+    if (setting.path() == kSinglePrecisionWarmUpSetting) return askingForAShortMeasurementAfterAWarmUp(document);
     if (setting.section == "lyapunov_exponents" || setting.path() == kProgressSetting) return askingForAShortMeasurement(document);
     return setting.path() == kUseGpusSetting ? makingRunsAt(document, 2, nullptr) : document;
 }
@@ -1596,6 +1608,85 @@ TEST(ConfigSchemaTest, AnEarlierFileThatMeasuresWritesNoProgress) {
     const SimulationConfig config = load(askingTheEarlierWayToMeasure(fullDocument(), true));
     EXPECT_TRUE(config.measuresLyapunovExponents());
     EXPECT_FALSE(config.writesLyapunovProgress());
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// The warm-up steps that are taken in single precision
+// ------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+/// @return What loading a short measurement, whose warm-up is long enough for steps in single precision, says is wrong with it when it gives those steps as `value`, or an empty string if it loads.
+std::string problemsOfWarmingUpInSinglePrecision(const json& value) {
+    return problemsOf(withSettingAt(askingForAShortMeasurementAfterAWarmUp(fullDocument()), kSinglePrecisionWarmUpSetting, value));
+}
+
+/// @return The configuration of a short measurement, whose warm-up is long enough for steps in single precision, that gives those steps as `value`.
+SimulationConfig loadedWarmingUpInSinglePrecision(const json& value) {
+    return load(withSettingAt(askingForAShortMeasurementAfterAWarmUp(fullDocument()), kSinglePrecisionWarmUpSetting, value));
+}
+
+}  // namespace
+
+/// A measurement that gives no number of warm-up steps in single precision takes none, and one that gives a whole number of at least 1 takes that many.
+TEST(ConfigSchemaTest, AMeasurementWarmsUpInSinglePrecisionOnlyWhereTheFileAsksForIt) {
+    EXPECT_EQ(load(askingForAShortMeasurementAfterAWarmUp(fullDocument())).lyapunov.singlePrecisionWarmupSteps, 0);
+    EXPECT_EQ(loadedWarmingUpInSinglePrecision(40).lyapunov.singlePrecisionWarmupSteps, 40);
+}
+
+/// False and 0, written as a whole number or with a fraction, are one and the same answer: no steps in single precision, and the setting reads back as false.
+TEST(ConfigSchemaTest, FalseAndZeroBothMeanThatNoWarmUpIsTakenInSinglePrecision) {
+    for (const json& off : {json(false), json(0), json(0.0)}) {
+        const SimulationConfig config = loadedWarmingUpInSinglePrecision(off);
+        EXPECT_EQ(config.lyapunov.singlePrecisionWarmupSteps, 0) << off.dump();
+        EXPECT_EQ(config_schema::findSettingByPath(kSinglePrecisionWarmUpSetting)->valueOf(config), json(false)) << off.dump();
+    }
+}
+
+/// The setting says what it takes, as the settings that are false or a number do: true, text, a number below 1 and a fraction are refused, and the refusal names what the file gave.
+TEST(ConfigSchemaTest, TheSinglePrecisionWarmUpRefusesWhatIsNeitherFalseNorAWholeNumberOfAtLeastOne) {
+    const std::string wanted = kSinglePrecisionWarmUpSetting + " must be false, or a whole number that is at least 1, but the file gives ";
+    EXPECT_TRUE(contains(problemsOfWarmingUpInSinglePrecision(true), wanted + "true.")) << problemsOfWarmingUpInSinglePrecision(true);
+    EXPECT_TRUE(contains(problemsOfWarmingUpInSinglePrecision("5"), wanted + "\"5\" (text).")) << problemsOfWarmingUpInSinglePrecision("5");
+    EXPECT_TRUE(contains(problemsOfWarmingUpInSinglePrecision(-1), kSinglePrecisionWarmUpSetting + " must be at least 1, but the file gives -1.")) << problemsOfWarmingUpInSinglePrecision(-1);
+    EXPECT_TRUE(contains(problemsOfWarmingUpInSinglePrecision(2.5), kSinglePrecisionWarmUpSetting + " must be a whole number, but the file gives 2.5 (a number).")) << problemsOfWarmingUpInSinglePrecision(2.5);
+}
+
+/// A file that has warm-up steps taken in single precision and gives no settings of lyapunov_exponents makes no measurement and has no warm-up, so it is refused and the message says what to change.
+TEST(ConfigSchemaTest, WarmUpStepsInSinglePrecisionAreRefusedForAFileThatMeasuresNothing) {
+    const std::string problems = problemsOf(withSettingAt(fullDocument(), kSinglePrecisionWarmUpSetting, 5));
+    EXPECT_TRUE(contains(problems, kSinglePrecisionWarmUpSetting + " is 5, but the file does not give the settings of lyapunov_exponents, so it makes no measurement and has no warm-up to take. "
+                                    "Set it to false, or give the settings of lyapunov_exponents.")) << problems;
+    EXPECT_EQ(problemsOf(withSettingAt(fullDocument(), kSinglePrecisionWarmUpSetting, false)), "") << "false asks for none";
+}
+
+/// A file whose run is in single precision is refused the steps in single precision, since every step is taken so already, and the message says how to mend it either way.
+TEST(ConfigSchemaTest, WarmUpStepsInSinglePrecisionAreRefusedForARunInSinglePrecision) {
+    const json single = with(askingForAShortMeasurementAfterAWarmUp(fullDocument()), "numerics", "floating_point_precision", "single");
+    const std::string problems = problemsOf(withSettingAt(single, kSinglePrecisionWarmUpSetting, 5));
+    EXPECT_TRUE(contains(problems, kSinglePrecisionWarmUpSetting + " is 5, but numerics.floating_point_precision is single, so every step is taken in single precision already. "
+                                    "Set it to false, or set numerics.floating_point_precision to double.")) << problems;
+    EXPECT_FALSE(contains(problemsOf(withSettingAt(single, kSinglePrecisionWarmUpSetting, false)), kSinglePrecisionWarmUpSetting)) << "false asks for none";
+}
+
+/// More steps in single precision than the warm-up has are refused, and the message says the most that the warm-up allows; all of the warm-up may be taken in single precision.
+TEST(ConfigSchemaTest, MoreWarmUpStepsInSinglePrecisionThanTheWarmUpHasAreRefused) {
+    const std::string problems = problemsOfWarmingUpInSinglePrecision(kWarmUpOfTheLongerMeasurement + 1);
+    EXPECT_TRUE(contains(problems, kSinglePrecisionWarmUpSetting + " is 101, but lyapunov_exponents.warm_up_time_steps_before_measuring is 100, and the steps in single precision are some of those. "
+                                    "Give at most 100.")) << problems;
+    EXPECT_EQ(problemsOfWarmingUpInSinglePrecision(kWarmUpOfTheLongerMeasurement), "");
+}
+
+/// The steps in single precision are asked for the same way whatever the file is told to do, so that "check_settings" can time them.
+TEST(ConfigSchemaTest, TheWarmUpInSinglePrecisionIsAskedForWhateverTheFileIsToldToDo) {
+    for (const char* what : {"run", "check_settings", "run(3)", "check_settings(3)"})
+        EXPECT_EQ(load(toldTo(withSettingAt(askingForAShortMeasurementAfterAWarmUp(fullDocument()), kSinglePrecisionWarmUpSetting, 40), what)).lyapunov.singlePrecisionWarmupSteps, 40) << what;
+}
+
+/// The setting asks for nothing, so a file that gives some of the settings of lyapunov_exponents and not the rest is not told that this one is null.
+TEST(ConfigSchemaTest, TheWarmUpInSinglePrecisionIsNeverNamedAsMissingFromTheSettingsOfAMeasurement) {
+    const std::string problems = problemsOf(with(fullDocument(), "lyapunov_exponents", "number_of_intervals", 3));
+    EXPECT_FALSE(contains(problems, "warm_up_time_steps_taken_in_single_precision")) << problems;
 }
 
 /// A setting that is false or a number is of a kind that says so, and is never null: switching it off is false.

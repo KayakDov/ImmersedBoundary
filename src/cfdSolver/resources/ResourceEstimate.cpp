@@ -582,11 +582,18 @@ std::string unequalSharesSentence(const Estimate& estimate) {
            "a number of exponents that makes the paths a multiple of the engines keeps every engine busy.";
 }
 
+/// @return The sentence on the warm-up steps that are taken in single precision, with a space before it; nothing for a measurement that takes none.
+std::string singlePrecisionWarmUpSentence(const LyapunovPlan& plan) {
+    if (plan.singlePrecisionWarmupSteps == 0) return "";
+    return " The first " + std::to_string(plan.singlePrecisionWarmupSteps) + " of the warm-up steps are taken in single precision (lyapunov_exponents.warm_up_time_steps_taken_in_single_precision), "
+           "which takes less time for each, and the other " + std::to_string(plan.warmupStepsInThePrecisionOfTheRun()) + " and the measurement in double precision.";
+}
+
 /// @return The sentence that says how many steps a measurement of the Lyapunov exponents takes, where the number comes from, how the engines share them if there are several, and the simulated time that the exponents are averaged over.
 std::string measurementStepsSentence(const Estimate& estimate) {
     const LyapunovPlan& plan = *estimate.measurement;
     return "Time steps: " + std::to_string(plan.solverSteps()) + " steps of the solver" + (estimate.engines() > 1 ? " in all" : "") + ", which are " + whereTheStepsOfAMeasurementComeFrom(plan) + "." +
-           enginesSharePathsSentence(estimate) + unequalSharesSentence(estimate) + " The exponents are averaged over the simulated time of the intervals, " +
+           singlePrecisionWarmUpSentence(plan) + enginesSharePathsSentence(estimate) + unequalSharesSentence(estimate) + " The exponents are averaged over the simulated time of the intervals, " +
            shortNumber((double)(plan.numIntervals * plan.stepsPerInterval) * estimate.timeStep) + "." + stepsOfAllTheRuns(estimate) +
            " How long the steps take depends on the GPU and the grid, which the settings do not say.";
 }
@@ -744,10 +751,20 @@ std::string gpuMemoryText(const Estimate& estimate, const MachineResources& mach
     return text + noGpuText(estimate, machine, deeper) + notCountedOnTheGpusText(deeper);
 }
 
+/**
+ * @return The sentence on the computer memory that the flow takes when the warm-up steps in single precision end, with a space before it: it comes down from the GPU in single precision and is held
+ * again in double precision, which is the precision of a run that has such steps, both at once. Nothing for a measurement that takes none.
+ */
+std::string singlePrecisionHostMemorySentence(const Estimate& estimate) {
+    if (estimate.measurement->singlePrecisionWarmupSteps == 0) return "";
+    return " Not counted: when the steps in single precision end, the flow is in the computer in single precision and in double precision at once, which takes " +
+           humanBytes(estimate.stateBytes + estimate.stateBytes / 2) + ".";
+}
+
 /// @return The paragraph about the computer's memory of a measurement of the Lyapunov exponents, which writes no checkpoint.
-std::string measurementHostMemoryText(const std::string& indent) {
+std::string measurementHostMemoryText(const Estimate& estimate, const std::string& indent) {
     return config_schema::wrapText("Computer memory: nothing is counted, because a measurement writes no checkpoint, which is what takes the computer's memory in a run. "
-                                   "Not counted: reading a restart file or an initial-fields file, which holds the arrays it reads for a moment.", 100, indent) + "\n";
+                                   "Not counted: reading a restart file or an initial-fields file, which holds the arrays it reads for a moment." + singlePrecisionHostMemorySentence(estimate), 100, indent) + "\n";
 }
 
 /// @return What to say of `needed` bytes of something that `available` bytes are free of: "enough." or "that is NOT enough."
@@ -775,7 +792,7 @@ std::string runHostMemoryText(const Estimate& estimate, const MachineResources& 
 
 /// @return The paragraph about the computer's memory.
 std::string hostMemoryText(const Estimate& estimate, const MachineResources& machine, const std::string& indent) {
-    return estimate.measurement ? measurementHostMemoryText(indent) : runHostMemoryText(estimate, machine, indent);
+    return estimate.measurement ? measurementHostMemoryText(estimate, indent) : runHostMemoryText(estimate, machine, indent);
 }
 
 /// @return The sentence on what the files take at the end: of the run or measurement, or of each and of all of them when the file asks for several.

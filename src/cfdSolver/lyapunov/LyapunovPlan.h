@@ -8,6 +8,7 @@
 #define CFDSOLVER_LYAPUNOVPLAN_H
 
 #include <cstddef>
+#include <string>
 
 #include "EngineShares.h"
 #include "src/cfdSolver/config/SimulationConfig.h"
@@ -23,6 +24,7 @@ struct LyapunovPlan {
     size_t stepsPerInterval; ///< Time steps of the configuration in one interval.
     double epsilon;          ///< The length of each perturbation in the Euclidean norm over every number of the state.
     size_t warmupSteps;      ///< Steps that the unperturbed path takes first, to reach the part of the flow the exponents are wanted for; the time they take is not measured.
+    size_t singlePrecisionWarmupSteps; ///< Of those, the steps that it takes first in single precision, before the rest and the measurement are taken in the precision of the run; 0 for none, and at most warmupSteps.
 
     /**
      * @param settings The settings of lyapunov_exponents that a configuration gives.
@@ -31,8 +33,14 @@ struct LyapunovPlan {
      */
     static LyapunovPlan from(const LyapunovSettings& settings);
 
-    /// @throws std::invalid_argument if the plan asks for no exponent, no interval or no step in an interval, or for perturbations whose length is not a positive number.
+    /// @throws std::invalid_argument if the plan asks for no exponent, no interval or no step in an interval, for perturbations whose length is not a positive number, or for more warm-up steps in single precision than warm-up steps.
     void requireUsable() const;
+
+    /// @return The warm-up steps that are taken in the precision of the run, after those that are taken in single precision.
+    size_t warmupStepsInThePrecisionOfTheRun() const { return warmupSteps - singlePrecisionWarmupSteps; }
+
+    /// @return What to say after the count of the warm-up steps of how they are taken: nothing if they are all taken in the precision of the run, or ", the first N of them in single precision".
+    std::string inSinglePrecisionNote() const;
 
     /**
      * @param engines How many solvers share the paths; at least one.

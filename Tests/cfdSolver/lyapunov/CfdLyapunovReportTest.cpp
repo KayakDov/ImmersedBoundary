@@ -72,7 +72,7 @@ std::string reportOf(const LyapunovResult& result) {
     SimulationConfig config;
     config.gridIntervals = XYZ<int>(150, 150, 150);
     config.timeStep = 0.002;
-    return renderLyapunov(result, {result.exponents.size(), 100, 5000, 1e-6, 10000}, config, "alex_case.json");
+    return renderLyapunov(result, {result.exponents.size(), 100, 5000, 1e-6, 10000, 0}, config, "alex_case.json");
 }
 
 /// @return The configuration of a file that asks for `runs` runs and starts the pressure at random from the seed 100.
@@ -166,14 +166,14 @@ TEST(CfdLyapunovReportTest, AUnusablePlanIsRefused) {
 
 /// The steps that a measurement takes are the warm-up and, in each interval, the steps of the flow itself and of each perturbed flow.
 TEST(CfdLyapunovReportTest, ASolverStepIsTakenByEveryPathInEveryInterval) {
-    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000};
+    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000, 0};
     EXPECT_EQ(plan.solverSteps(), 10000u + 3u * 100u * 5000u);
     EXPECT_TRUE(contains(announceLyapunov(plan, 1), "1510000 steps of the solver, each as long as a step that \"check_settings\" times"));
 }
 
 /// Several engines share the steps, and step at the same time, so the announcement says how long the measurement takes in steps, which is the busiest engine's.
 TEST(CfdLyapunovReportTest, ASharedMeasurementIsAnnouncedWithItsEnginesAndTheStepsOfTheBusiestOne) {
-    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000};
+    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000, 0};
     expectContainsAll(announceLyapunov(plan, 2), {"1510000 steps of the solver in all. They are shared between 2 engines that step at the same time, so the measurement takes as long as 1010000 of them in a row, "
                                                   "each as long as a step that \"check_settings\" times."});
     EXPECT_FALSE(contains(announceLyapunov(plan, 1), "engines")) << "one solver has nothing to share";
@@ -192,10 +192,56 @@ TEST(CfdLyapunovReportTest, TheReportOfASharedMeasurementNamesTheEnginesAndTheir
     config.gridIntervals = XYZ<int>(150, 150, 150);
     config.timeStep = 0.002;
     const LyapunovResult result = resultOf({0.25, 0.0, -1.5}, 2.1666);
-    const LyapunovPlan plan{3, 100, 5000, 1e-6, 10000};
+    const LyapunovPlan plan{3, 100, 5000, 1e-6, 10000, 0};
     EXPECT_FALSE(contains(renderLyapunov(result, plan, config, "alex_case.json"), "Engines:"));
     config.lyapunov.gpuOfEachEngine = std::vector<int>{0, 1};
     expectContainsAll(renderLyapunov(result, plan, config, "alex_case.json"), {"Engines: 2, each a complete solver, on GPUs 0, 1; the paths of the measurement were shared between them"});
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// The warm-up steps that are taken in single precision
+// ------------------------------------------------------------------------------------------------------------------
+
+/// The steps in single precision are some of the warm-up steps of the plan, and the rest of the warm-up is what the precision of the run takes.
+TEST(CfdLyapunovReportTest, TheWarmUpStepsInSinglePrecisionAreSomeOfTheWarmUpStepsOfThePlan) {
+    const LyapunovPlan plan = LyapunovPlan::from(settingsChangedBy([](LyapunovSettings& settings) { settings.singlePrecisionWarmupSteps = 4000; }));
+    EXPECT_EQ(plan.warmupSteps, 10000u);
+    EXPECT_EQ(plan.singlePrecisionWarmupSteps, 4000u);
+    EXPECT_EQ(plan.warmupStepsInThePrecisionOfTheRun(), 6000u);
+}
+
+/// A plan that asks for none takes the whole warm-up in the precision of the run, and a plan may take all of the warm-up in single precision.
+TEST(CfdLyapunovReportTest, ThePlanTakesNoWarmUpStepsInSinglePrecisionUnlessAskedAndMayTakeAllOfThem) {
+    const LyapunovPlan none = LyapunovPlan::from(settingsChangedBy([](LyapunovSettings&) {}));
+    EXPECT_EQ(none.singlePrecisionWarmupSteps, 0u);
+    EXPECT_EQ(none.warmupStepsInThePrecisionOfTheRun(), 10000u);
+    const LyapunovPlan all = LyapunovPlan::from(settingsChangedBy([](LyapunovSettings& settings) { settings.singlePrecisionWarmupSteps = 10000; }));
+    EXPECT_EQ(all.warmupStepsInThePrecisionOfTheRun(), 0u);
+}
+
+/// More steps in single precision than the warm-up has are refused, and a count below zero is refused by the name of the setting.
+TEST(CfdLyapunovReportTest, MoreWarmUpStepsInSinglePrecisionThanWarmUpStepsAreRefused) {
+    expectRefusal([](LyapunovSettings& settings) { settings.singlePrecisionWarmupSteps = 10001; }, "there cannot be more of them");
+    expectRefusal([](LyapunovSettings& settings) { settings.singlePrecisionWarmupSteps = -1; }, "warm_up_time_steps_taken_in_single_precision");
+}
+
+/// The report says how many of the warm-up steps were taken in single precision, and says nothing of single precision for a measurement that took none.
+TEST(CfdLyapunovReportTest, TheReportSaysHowManyOfTheWarmUpStepsWereTakenInSinglePrecision) {
+    SimulationConfig config;
+    config.gridIntervals = XYZ<int>(150, 150, 150);
+    config.timeStep = 0.002;
+    const std::string report = renderLyapunov(resultOf({0.25, 0.0, -1.5}, 2.1666), {3, 100, 5000, 1e-6, 10000, 4000}, config, "alex_case.json");
+    expectContainsAll(report, {"after 10000 warm-up steps, the first 4000 of them in single precision; perturbations of length 1e-06"});
+    EXPECT_FALSE(contains(reportOf(resultOf({0.25, 0.0, -1.5}, 2.1666)), "single")) << "a measurement that took none says nothing of it";
+}
+
+/// The announcement says that the first warm-up steps are taken in single precision and that "check_settings" times them too, for one engine and for several.
+TEST(CfdLyapunovReportTest, TheAnnouncementSaysThatTheWarmUpStepsInSinglePrecisionAreTimedToo) {
+    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000, 4000};
+    const std::string note = ", except the first 4000 of the warm-up, which are taken in single precision and which it times too.\n";
+    expectContainsAll(announceLyapunov(plan, 1), {"1510000 steps of the solver, each as long as a step that \"check_settings\" times" + note});
+    expectContainsAll(announceLyapunov(plan, 2), {"so the measurement takes as long as 1010000 of them in a row, each as long as a step that \"check_settings\" times" + note});
+    EXPECT_FALSE(contains(announceLyapunov({2, 100, 5000, 1e-6, 10000, 0}, 1), "single precision"));
 }
 
 /// The report says what was run, lists the exponents in the order they were found with their sum, and gives the dimension as a value when the exponents are enough to find it.
@@ -394,7 +440,7 @@ TEST(CfdLyapunovReportTest, NoLineOfTheReportOverRangesIsWiderThanAHundredColumn
 /// The report of one run of a file with ranges says which run it is, its point and its start, and what the constants of its point are.
 TEST(CfdLyapunovReportTest, TheReportOfOneRunOverRangesNamesItsPointItsStartAndItsConstants) {
     const SimulationConfig run = several_runs::configOfRun(configOfRunsOverRanges(2), 3);
-    const std::string report = renderLyapunov(resultOf({0.2, 0.0, -1.0}, 2.2), {3, 100, 5000, 1e-6, 10000}, run, "alex_case.json");
+    const std::string report = renderLyapunov(resultOf({0.2, 0.0, -1.0}, 2.2), {3, 100, 5000, 1e-6, 10000, 0}, run, "alex_case.json");
     EXPECT_TRUE(contains(report, "Lyapunov exponents of the flow in alex_case.json, run 3 of 8 (point 2 of 4, start 1 of 2)\n")) << report;
     EXPECT_TRUE(contains(report, "\n  Constants: physics.grashof = 1000, physics.hartmann = 200\n")) << report;
 }
@@ -402,7 +448,7 @@ TEST(CfdLyapunovReportTest, TheReportOfOneRunOverRangesNamesItsPointItsStartAndI
 /// The report of one of several runs of a file with no ranges names the run and says nothing of constants, as it did before the ranges.
 TEST(CfdLyapunovReportTest, TheReportOfOneOfSeveralRunsWithoutRangesNamesTheRunAndNoConstants) {
     const SimulationConfig run = several_runs::configOfRun(configOfRuns(3), 3);
-    const std::string report = renderLyapunov(resultOf({0.2, 0.0, -1.0}, 2.2), {3, 100, 5000, 1e-6, 10000}, run, "alex_case.json");
+    const std::string report = renderLyapunov(resultOf({0.2, 0.0, -1.0}, 2.2), {3, 100, 5000, 1e-6, 10000, 0}, run, "alex_case.json");
     EXPECT_TRUE(contains(report, "Lyapunov exponents of the flow in alex_case.json, run 3 of 3\n")) << report;
     EXPECT_FALSE(contains(report, "Constants:")) << report;
 }

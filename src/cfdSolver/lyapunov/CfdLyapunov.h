@@ -47,7 +47,8 @@ struct LyapunovProgress {
  *
  * The flow starts where a run of the configuration starts, from its restart file if it names one. The exponents are those of the time step of the configuration, per unit of
  * simulated time, found with LyapunovExponent on a CfdTimeSequence; or, if the configuration lists the GPU of each engine (program.use_gpus, for one run), on a CfdEngines,
- * which shares the paths of the measurement between a solver on each of those GPUs.
+ * which shares the paths of the measurement between a solver on each of those GPUs. If the plan takes some of its warm-up steps in single precision, warmedUpInSinglePrecision() takes them
+ * first and the solver of the measurement takes the rest from the flow that it leaves.
  * @param config The configuration, already read; every field must be on one GPU, unless it lists the GPUs of the engines, which place the fields themselves.
  * @param plan What to measure.
  * @return The exponents, largest first, and the dimension.
@@ -70,11 +71,26 @@ LyapunovResult measureLyapunov(const SimulationConfig& config, const LyapunovPla
 
 /**
  * @ingroup cfd_solver
+ * @brief Takes the warm-up steps that a plan takes in single precision, which measureLyapunov() takes before the others: a solver of the configuration with its numbers in single precision is built
+ * on the first GPU of the measurement, starts the flow as a run does, and steps it; it is gone when this returns, so that the solver of the measurement is built where it was.
+ * @tparam Real The type of the numbers that the flow is returned in, which is that of the configuration: float or double.
+ * @param config The configuration, in the precision of the run, which the solver in single precision is made from.
+ * @param plan What is asked: the steps in single precision, and the steps of an interval, which with progress->everyIntervals set the stretches that the steps are taken in.
+ * @param progress Told the steps taken so far after each stretch, counting from none, if it is not null; its callbacks run on the thread that calls this.
+ * @return The flow after the steps, in the order of a state, converted to `Real`; nothing if the plan takes none.
+ * @throws std::runtime_error as measureLyapunov().
+ */
+template<typename Real>
+std::vector<Real> warmedUpInSinglePrecision(const SimulationConfig& config, const LyapunovPlan& plan, const LyapunovProgress* progress);
+
+/**
+ * @ingroup cfd_solver
  * @brief Rehearses a measurement: builds what a measurement builds, starts the flow, takes a few steps of a path the way the measurement takes them, and times them. Writes nothing.
  *
  * Each timed step is a step of CfdTimeSequence: the flow of the path is copied into the solver, one step of the time scheme is taken, and the flow is copied out again. The
  * orthonormalization at the end of each interval is not timed. For a configuration that lists the GPUs of the engines every engine is built, so that the setting up is as long as the
- * measurement's and the memory is as the measurement needs it, and the steps timed are the first engine's, which stands for the others.
+ * measurement's and the memory is as the measurement needs it, and the steps timed are the first engine's, which stands for the others. If the configuration takes some of the warm-up
+ * steps in single precision, the same is done in single precision too, and the result holds that rehearsal as inSinglePrecision.
  * @param config The configuration, already read; every field must be on one GPU, unless it lists the GPUs of the engines.
  * @param plan How many steps to take, and how many of them to time.
  * @return What was measured, with the seconds that setting up took.

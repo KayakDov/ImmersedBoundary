@@ -14,6 +14,7 @@
 
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "ResourceEstimate.h"
@@ -44,6 +45,9 @@ struct SpeedMeasurement {
     double fastestStepSeconds = 0;   ///< The shortest timed step.
     double slowestStepSeconds = 0;   ///< The longest timed step.
     Precision precision = Precision::Double; ///< The precision of the numbers that the steps were taken in, which is the run's.
+
+    /// What a rehearsal of the same measurement in single precision measured, for the warm-up steps that the measurement takes there; absent when it takes none.
+    std::shared_ptr<const SpeedMeasurement> inSinglePrecision;
 };
 
 /// @return The precision of numbers of type `Real`, which a measurement records.

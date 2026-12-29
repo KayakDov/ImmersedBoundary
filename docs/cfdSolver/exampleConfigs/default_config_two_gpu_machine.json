@@ -499,9 +499,11 @@
   // their sum is not negative it is only a lower bound, printed with >=, and more exponents are
   // needed. A measurement takes (number_of_exponents_to_find + 1) * number_of_intervals *
   // time_steps_per_interval steps of the solver, and the warm-up steps, and prints nothing until it
-  // is done, unless a progress file is asked for. Each setting is null until the file gives it,
-  // because how long a measurement must be, and how small its perturbations, depend on the flow,
-  // and only the person who asks knows.
+  // is done, unless a progress file is asked for. Each of those five settings is null until the
+  // file gives it, because how long a measurement must be, and how small its perturbations, depend
+  // on the flow, and only the person who asks knows. The sixth,
+  // warm_up_time_steps_taken_in_single_precision, asks for nothing: it is false unless the file
+  // gives a number, and then the warm-up takes that many of its first steps in single precision.
   "lyapunov_exponents": {
     // How many of the largest exponents to find.
     // Allowed: whole number, at least 1, or null for "not set".
@@ -521,6 +523,11 @@
 
     // Steps that the unperturbed flow takes first, which are not measured.
     // Allowed: whole number, at least 0, or null for "not set".
-    "warm_up_time_steps_before_measuring": null
+    "warm_up_time_steps_before_measuring": null,
+
+    // Of the warm-up steps, how many are taken first in single precision, which is faster; false
+    // takes every step in the precision of the run.
+    // Allowed: false, or a whole number that is at least 1; 0 means false.
+    "warm_up_time_steps_taken_in_single_precision": false
   }
 }

@@ -149,13 +149,45 @@ std::string steppingParagraph(const SpeedMeasurement& measurement) {
     return steps.str();
 }
 
-/// @return The seconds that the run, or the measurement, takes once: its steps at the mean time of a timed step, and the setting up.
-double secondsOfOne(const SpeedMeasurement& measurement, const Estimate& estimate) { return measurement.secondsPerStep * (double)estimate.steps + measurement.setupSeconds; }
+/// @return The steps of the measurement that are taken in single precision, which the rehearsal in single precision times; none where the measurement was not rehearsed there, or takes none.
+long long stepsInSinglePrecision(const SpeedMeasurement& measurement, const Estimate& estimate) {
+    return measurement.inSinglePrecision && estimate.measurement ? (long long)estimate.measurement->singlePrecisionWarmupSteps : 0;
+}
+
+/// @return The seconds of stepping that the run, or the measurement, takes once: its steps in the precision of the run at the mean time of a timed step, and those in single precision at the mean time of a timed step there.
+double steppingSeconds(const SpeedMeasurement& measurement, const Estimate& estimate) {
+    const long long single = stepsInSinglePrecision(measurement, estimate);
+    return measurement.secondsPerStep * (double)(estimate.steps - single) + (single > 0 ? measurement.inSinglePrecision->secondsPerStep * (double)single : 0.0);
+}
+
+/// @return The seconds of setting up that the run, or the measurement, takes once: the solver of the run, and the one in single precision if the measurement takes steps there.
+double settingUpSeconds(const SpeedMeasurement& measurement, const Estimate& estimate) {
+    return measurement.setupSeconds + (stepsInSinglePrecision(measurement, estimate) > 0 ? measurement.inSinglePrecision->setupSeconds : 0.0);
+}
+
+/// @return The seconds that the run, or the measurement, takes once: its stepping, and the setting up.
+double secondsOfOne(const SpeedMeasurement& measurement, const Estimate& estimate) { return steppingSeconds(measurement, estimate) + settingUpSeconds(measurement, estimate); }
 
 /// @return What the steps and the setting up of one run, or one measurement, add up to, such as "about 51.2 s of stepping and 1.84 s of setting up, 53.0 s in all."
 std::string aboutHowLong(const SpeedMeasurement& measurement, const Estimate& estimate) {
-    return "about " + humanDuration(measurement.secondsPerStep * (double)estimate.steps) + " of stepping and " + humanDuration(measurement.setupSeconds) + " of setting up, " +
+    return "about " + humanDuration(steppingSeconds(measurement, estimate)) + " of stepping and " + humanDuration(settingUpSeconds(measurement, estimate)) + " of setting up, " +
            humanDuration(secondsOfOne(measurement, estimate)) + " in all.";
+}
+
+/// @return How long a step in single precision takes and how well the timed steps agree, as steppingParagraph() says it of the steps of the run.
+std::string singlePrecisionStepping(const SpeedMeasurement& single) {
+    std::ostringstream text;
+    text << humanDuration(single.secondsPerStep) << " a step, the mean of " << single.timedSteps << " steps timed (the fastest took " << humanDuration(single.fastestStepSeconds) << ", the slowest "
+         << humanDuration(single.slowestStepSeconds) << ")";
+    return text.str();
+}
+
+/// @return The paragraph on the warm-up steps that are taken in single precision: how many, how long a step takes there, and how long the setting up of that solver takes; nothing where there are none.
+std::string singlePrecisionParagraph(const SpeedMeasurement& measurement, const Estimate& estimate) {
+    const long long steps = stepsInSinglePrecision(measurement, estimate);
+    if (steps == 0) return "";
+    return "Single precision: the first " + std::to_string(steps) + " steps of the warm-up take " + singlePrecisionStepping(*measurement.inSinglePrecision) + ", and setting up that solver takes " +
+           humanDuration(measurement.inSinglePrecision->setupSeconds) + ".";
 }
 
 /// @return The paragraph on how long the run takes, and how long all the runs take when the file asks for several.
@@ -206,8 +238,8 @@ std::string wholeParagraph(const SpeedMeasurement& measurement, const Estimate& 
 std::string renderSpeed(const SpeedMeasurement& measurement, const Estimate& estimate, const SimulationConfig& config) {
     std::ostringstream out;
     out << "\n" << config_schema::wrapText(headOfTheSpeedReport(estimate), 100, "") << "\n";
-    for (const std::string& paragraph : {settingUpParagraph(measurement, estimate), steppingParagraph(measurement), wholeParagraph(measurement, estimate)})
-        out << config_schema::wrapText(paragraph, 100, "  ") << "\n";
+    for (const std::string& paragraph : {settingUpParagraph(measurement, estimate), steppingParagraph(measurement), singlePrecisionParagraph(measurement, estimate), wholeParagraph(measurement, estimate)})
+        if (!paragraph.empty()) out << config_schema::wrapText(paragraph, 100, "  ") << "\n";
     out << config_schema::wrapText(estimate.measurement ? notIncludedInTheMeasurement(estimate) : notIncluded(config), 100, "  ");
     return out.str();
 }

@@ -336,10 +336,10 @@ void expectCopiesRefused(GpuField<double>& field, Vec<double> wrongLength, Handl
 }
 
 /// @return The exponents of the test configuration over a short run, `count` of them asked for.
-LyapunovResult measuredFor(const SimulationConfig& config, size_t count) { return measureLyapunov(config, {count, 4, 25, 1e-6, 10}); }
+LyapunovResult measuredFor(const SimulationConfig& config, size_t count) { return measureLyapunov(config, {count, 4, 25, 1e-6, 10, 0}); }
 
 /// @return Three exponents of the test configuration over a short run.
-LyapunovResult threeExponentsOf(const SimulationConfig& config) { return measureLyapunov(config, {3, 3, 20, 1e-6, 5}); }
+LyapunovResult threeExponentsOf(const SimulationConfig& config) { return measureLyapunov(config, {3, 3, 20, 1e-6, 5, 0}); }
 
 /// Expects `value` to be within `relative` of the size of `reference` from it, and a little more than rounding allows.
 void expectNearRelative(double value, double reference, double relative) {
@@ -354,6 +354,27 @@ std::string askingToMeasureTheLyapunovExponents() {
                           "perturbation_length": 1e-6, "warm_up_time_steps_before_measuring": 0 },)");
     return text;
 }
+
+/// @return What askingToMeasureTheLyapunovExponents() says, with a warm-up of 10 steps, the first 4 of them taken in single precision.
+std::string askingToMeasureWithAWarmUpInSinglePrecision() {
+    std::string text = askingToMeasureTheLyapunovExponents();
+    const std::string warmUp = "\"warm_up_time_steps_before_measuring\": 0";
+    text.replace(text.find(warmUp), warmUp.size(), "\"warm_up_time_steps_before_measuring\": 10, \"warm_up_time_steps_taken_in_single_precision\": 4");
+    return text;
+}
+
+/// @return The flow of a solver of `config` with its numbers in single precision, started as a run starts it and stepped `steps` times.
+std::vector<float> flowOfASolverInSinglePrecisionAfter(const SimulationConfig& config, size_t steps) {
+    CfdTimeSequence<float> sequence(config.withPrecision(Precision::Single));
+    Handles hands(1, sequence.gpuIndex());
+    Vec<float> point = Vec<float>::create(sequence.stateSize(), hands[0]);
+    sequence.startingPoint(point, hands[0]);
+    sequence.advancePoint(point, steps, hands[0], Mat<float>::empty());
+    return point.toHost(hands[0]);
+}
+
+/// @return `numbers` as numbers of double precision.
+std::vector<double> asDoubles(const std::vector<float>& numbers) { return std::vector<double>(numbers.begin(), numbers.end()); }
 
 /// @return What askingToMeasureTheLyapunovExponents() says, with the list of the GPUs of the engines, written as `gpus` such as "[0, 0]", added to its lyapunov_exponents section as earlier versions gave it, lyapunov_exponents.gpu_of_each_engine, which the loader reads as program.use_gpus and which leaves out the places of the fields that the file gives.
 std::string askingToMeasureOnEnginesAt(const std::string& gpus) {
@@ -384,7 +405,7 @@ std::vector<std::vector<std::string>> reportsOfTheProgressFile(const std::filesy
 }
 
 /// @return How many states a measurement of `exponents` exponents keeps on the GPU, which the estimate counts.
-size_t statesHeldBy(size_t exponents) { return LyapunovPlan{exponents, 1, 1, 1e-6, 0}.statesHeld(); }
+size_t statesHeldBy(size_t exponents) { return LyapunovPlan{exponents, 1, 1, 1e-6, 0, 0}.statesHeld(); }
 
 /// @return The configuration of askingToMeasureTheLyapunovExponents(), whose run would write into `folder`.
 SimulationConfig measuringConfigOf(const std::filesystem::path& folder) { return configInFolder(folder.string(), askingToMeasureTheLyapunovExponents()); }
@@ -635,13 +656,70 @@ TEST(CfdLyapunovTest, TheDimensionLiesBetweenNoneAndTheCountOfExponents) {
     EXPECT_LE(result.dimension, 3.0);
 }
 
+/// The flow that the steps in single precision hand over is the flow of a solver in single precision after those steps, converted to double precision as it is, and not the flow that they started from.
+TEST(CfdLyapunovSinglePrecisionTest, TheFlowHandedOverIsTheFlowOfASolverInSinglePrecisionAfterTheSteps) {
+    const TestSetting setting;
+    const std::vector<double> handedOver = warmedUpInSinglePrecision<double>(setting.config, {1, 2, 3, 1e-6, 10, 4}, nullptr);
+    const std::vector<double> reference = asDoubles(flowOfASolverInSinglePrecisionAfter(setting.config, 4));
+    ASSERT_EQ(handedOver.size(), reference.size());
+    EXPECT_LT(largestRelativeDifference(handedOver, reference), 1e-5);
+    EXPECT_GT(largestRelativeDifference(handedOver, asDoubles(flowOfASolverInSinglePrecisionAfter(setting.config, 0))), 1e-6) << "four steps change the flow";
+}
+
+/// A plan that takes no steps in single precision hands over nothing, and builds no solver in single precision.
+TEST(CfdLyapunovSinglePrecisionTest, APlanThatTakesNoStepsInSinglePrecisionHandsOverNothing) {
+    const TestSetting setting;
+    EXPECT_TRUE(warmedUpInSinglePrecision<double>(setting.config, {1, 2, 3, 1e-6, 10, 0}, nullptr).empty());
+}
+
+/// The steps are told after each stretch of as many steps as an interval has, for each interval that the progress is told after, the last stretch shorter if need be, counting from none.
+TEST(CfdLyapunovSinglePrecisionTest, TheStepsAreToldAfterEachStretchCountingFromNone) {
+    const TestSetting setting;
+    std::vector<size_t> told;
+    const LyapunovProgress progress{1, [&](size_t taken) { told.push_back(taken); }, [](size_t, const std::vector<double>&, double) {}};
+    warmedUpInSinglePrecision<double>(setting.config, {1, 2, 3, 1e-6, 10, 7}, &progress);
+    EXPECT_EQ(told, (std::vector<size_t>{3, 6, 7}));
+}
+
+/// A measurement that takes some of its warm-up in single precision tells the warm-up of both stages as one count, the steps of the second counted on from those of the first.
+TEST(CfdLyapunovSinglePrecisionTest, AMeasurementTellsTheWarmUpOfBothStagesAsOneCount) {
+    const TestSetting setting;
+    std::vector<size_t> warmUp, intervals;
+    const LyapunovProgress progress{1, [&](size_t taken) { warmUp.push_back(taken); }, [&](size_t done, const std::vector<double>&, double) { intervals.push_back(done); }};
+    measureLyapunov(setting.config, {1, 2, 3, 1e-6, 10, 4}, progress);
+    EXPECT_EQ(warmUp, (std::vector<size_t>{3, 4, 7, 10}));
+    EXPECT_EQ(intervals, (std::vector<size_t>{1, 2}));
+}
+
+/// A measurement that takes some of its warm-up in single precision, or all of it, gives the result of any other: as many exponents, finite, of the same state and the same time.
+TEST(CfdLyapunovSinglePrecisionTest, AMeasurementThatTakesSomeOrAllOfItsWarmUpInSinglePrecisionHasTheShapeOfAnyOther) {
+    const TestSetting setting;
+    const LyapunovResult plain = measureLyapunov(setting.config, {2, 3, 20, 1e-6, 10, 0});
+    for (const size_t single : {6u, 10u}) {
+        const LyapunovResult mixed = measureLyapunov(setting.config, {2, 3, 20, 1e-6, 10, single});
+        ASSERT_EQ(mixed.exponents.size(), 2u) << single;
+        for (const double exponent : mixed.exponents) EXPECT_TRUE(std::isfinite(exponent)) << single;
+        EXPECT_EQ(mixed.stateSize, plain.stateSize) << single;
+        EXPECT_DOUBLE_EQ(mixed.timeMeasured, plain.timeMeasured) << single;
+    }
+}
+
+/// The largest exponent after a warm-up that began in single precision is that of the same warm-up in double precision, to far more than the rounding of single precision changes it: a flow that
+/// is a few steps from its start has an exponent that depends smoothly on where it is.
+TEST(CfdLyapunovSinglePrecisionTest, TheLargestExponentAfterAWarmUpThatBeganInSinglePrecisionIsThatOfTheWarmUpInDoublePrecision) {
+    const TestSetting setting;
+    const double plain = measureLyapunov(setting.config, {1, 3, 20, 1e-6, 10, 0}).exponents.at(0);
+    const double mixed = measureLyapunov(setting.config, {1, 3, 20, 1e-6, 10, 6}).exponents.at(0);
+    EXPECT_NEAR(mixed, plain, 1e-3 * std::max(1.0, std::fabs(plain))) << "with the warm-up in double precision, the exponent is " << plain;
+}
+
 /// A plan that asks for nothing is refused before anything is built, so that it needs no GPU.
 TEST(CfdLyapunovTest, APlanThatAsksForNothingIsRefused) {
     const SimulationConfig config;
-    EXPECT_THROW(measureLyapunov(config, {0, 4, 25, 1e-6, 10}), std::invalid_argument);
-    EXPECT_THROW(measureLyapunov(config, {1, 0, 25, 1e-6, 10}), std::invalid_argument);
-    EXPECT_THROW(measureLyapunov(config, {1, 4, 0, 1e-6, 10}), std::invalid_argument);
-    EXPECT_THROW(measureLyapunov(config, {1, 4, 25, 0.0, 10}), std::invalid_argument);
+    EXPECT_THROW(measureLyapunov(config, {0, 4, 25, 1e-6, 10, 0}), std::invalid_argument);
+    EXPECT_THROW(measureLyapunov(config, {1, 0, 25, 1e-6, 10, 0}), std::invalid_argument);
+    EXPECT_THROW(measureLyapunov(config, {1, 4, 0, 1e-6, 10, 0}), std::invalid_argument);
+    EXPECT_THROW(measureLyapunov(config, {1, 4, 25, 0.0, 10, 0}), std::invalid_argument);
 }
 
 /// A file that gives the settings, and says nothing of what to do with it or of the progress, measures the exponents in place of a run, prints them with the dimension, and makes no folder.
@@ -709,6 +787,38 @@ TEST(CfdLyapunovFileTest, AFileThatAsksForNoProgressMakesNoFolder) {
     const CommandResult result = runFile(file.path(), folders.inside("never_made"));
     expectSuccessThatPrints(result, partsOfTheShortReport(file.path()));
     EXPECT_TRUE(contains(flat(result.out), "Nothing is printed until they are done.")) << result.out;
+    EXPECT_FALSE(std::filesystem::exists(folders.inside("never_made")));
+}
+
+/// A file that takes some of the warm-up in single precision says so before it measures and in its report, and its progress file has a line after each stretch of both stages, with the
+/// steps of the second counted on from those of the first: 4 steps in two stretches, 6 in two more, 2 intervals, and the last line.
+TEST(CfdLyapunovFileTest, AFileThatTakesSomeOfTheWarmUpInSinglePrecisionTellsTheProgressOfBothStages) {
+    const TemporaryFolder folders("cfd_lyapunov_single_precision_test_");
+    const TemporaryFile file("cfd_lyapunov_single_precision_test.json", writingTheProgressEvery(askingToMeasureWithAWarmUpInSinglePrecision(), 1));
+    const CommandResult result = runFile(file.path(), folders.path());
+    expectSuccessThatPrints(result, {"Measuring 1 exponents takes 22 steps of the solver", "except the first 4 of the warm-up, which are taken in single precision and which it times too",
+                                     "after 10 warm-up steps, the first 4 of them in single precision", "lambda 1 = "});
+    const std::filesystem::path progress = folders.inside("output_1") / "Lyapunov.dat";
+    EXPECT_TRUE(contains(flat(test_files::textOf(progress)), "the first 4 of them in single precision.")) << "the top of the progress file says it too";
+    const std::vector<std::vector<std::string>> reports = reportsOfTheProgressFile(progress);
+    ASSERT_EQ(reports.size(), 7u);
+    const std::vector<std::string> stages = {"warm_up", "warm_up", "warm_up", "warm_up", "measuring", "measuring", "done"};
+    const std::vector<std::string> steps = {"3", "4", "7", "10", "13", "16", "16"};
+    for (size_t line = 0; line < reports.size(); ++line) {
+        EXPECT_EQ(reports[line][0], stages[line]) << line;
+        EXPECT_EQ(reports[line][1], steps[line]) << line;
+    }
+}
+
+/// A file that takes some of the warm-up in single precision and says "check_settings" is told how long the steps in single precision take, beside the steps in the precision of the run.
+TEST(CfdLyapunovFileTest, AFileThatTakesSomeOfTheWarmUpInSinglePrecisionAndSaysToCheckItsSettingsIsToldHowLongTheStepsInSinglePrecisionTake) {
+    const TemporaryFolder folders("cfd_lyapunov_file_test_");
+    const TemporaryFile file("cfd_lyapunov_single_speed_test.json", sayingToDo(askingToMeasureWithAWarmUpInSinglePrecision(), "check_settings"));
+    const CommandResult result = runFile(file.path(), folders.inside("never_made"));
+    expectSuccessThatPrints(result, {"The first 4 of the warm-up steps are taken in single precision (lyapunov_exponents.warm_up_time_steps_taken_in_single_precision)",
+                                     "Single precision: the first 4 steps of the warm-up take ", " a step, the mean of ", " steps timed (the fastest took ", "and setting up that solver takes ",
+                                     "The measurement: 22 steps, which are 10 of warm-up and then 2 paths times 2 intervals times 3 steps, so about "});
+    EXPECT_FALSE(contains(result.out, "lambda 1")) << "nothing was measured\n" << result.out;
     EXPECT_FALSE(std::filesystem::exists(folders.inside("never_made")));
 }
 
@@ -996,7 +1106,7 @@ TEST(CfdEnginesTest, AGpuThatTheComputerLacksIsRefusedWithItsEngineAndTheSetting
 /// The measurement of a configuration that lists a GPU this computer lacks is refused in the same way, before any step.
 TEST(CfdEnginesTest, AMeasurementOnAGpuThatTheComputerLacksIsRefusedBeforeItBegins) {
     const TemporaryFolder folders("cfd_engines_test_");
-    const std::string message = runtimeErrorOf([&] { measureLyapunov(withEngines(measuringConfigOf(folders.inside("run")), {0, 1000}), {1, 2, 3, 1e-6, 0}); });
+    const std::string message = runtimeErrorOf([&] { measureLyapunov(withEngines(measuringConfigOf(folders.inside("run")), {0, 1000}), {1, 2, 3, 1e-6, 0, 0}); });
     EXPECT_TRUE(contains(message, "GPU 1000 (engine 2)")) << message;
 }
 

@@ -105,27 +105,27 @@ TEST(EngineSharesTest, NoEngineIsRefused) {
 
 /// One engine takes the steps of one solver: the warm-up and every path in every interval.
 TEST(EngineSharesTest, OneEngineTakesTheStepsOfOneSolver) {
-    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000};
+    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000, 0};
     EXPECT_EQ(plan.solverStepsOn(1), 10000u + 3u * 100u * 5000u);
     EXPECT_EQ(plan.solverStepsOn(1), plan.solverSteps());
 }
 
 /// The busiest of several engines takes the warm-up, which the first takes alone, and its share of the paths in every interval: 3 paths between 2 engines leave 2 for the busiest.
 TEST(EngineSharesTest, TheBusiestOfSeveralEnginesTakesTheWarmUpAndItsShareOfThePaths) {
-    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000};
+    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000, 0};
     EXPECT_EQ(plan.solverStepsOn(2), 10000u + 2u * 100u * 5000u);
     EXPECT_EQ(plan.solverStepsOn(3), 10000u + 1u * 100u * 5000u);
 }
 
 /// An engine beyond the paths does not shorten the measurement, because the busiest still has a whole path.
 TEST(EngineSharesTest, AnEngineBeyondThePathsDoesNotShortenTheMeasurement) {
-    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000};
+    const LyapunovPlan plan{2, 100, 5000, 1e-6, 10000, 0};
     EXPECT_EQ(plan.solverStepsOn(4), plan.solverStepsOn(3));
 }
 
 /// Even sharing is where engines pay off: 4 paths on 2 engines take half the steps of 4 paths on one, apart from the warm-up.
 TEST(EngineSharesTest, PathsThatDivideEvenlyTakeAsManyTimesFewerStepsAsThereAreEngines) {
-    const LyapunovPlan plan{3, 10, 100, 1e-6, 0};
+    const LyapunovPlan plan{3, 10, 100, 1e-6, 0, 0};
     EXPECT_EQ(plan.solverStepsOn(2) * 2, plan.solverStepsOn(1));
     EXPECT_EQ(plan.solverStepsOn(4) * 4, plan.solverStepsOn(1));
 }

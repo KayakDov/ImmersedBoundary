@@ -704,8 +704,9 @@ std::vector<SectionInfo> buildSections() {
          "together with one perturbed copy of it for each exponent. After every interval the perturbations are made orthonormal again, and an exponent is the average growth "
          "rate of its perturbation, per unit of simulated time. The Kaplan-Yorke dimension is found from the exponents in decreasing order; if their sum is not negative it is "
          "only a lower bound, printed with >=, and more exponents are needed. A measurement takes (number_of_exponents_to_find + 1) * number_of_intervals * "
-         "time_steps_per_interval steps of the solver, and the warm-up steps, and prints nothing until it is done, unless a progress file is asked for. Each setting is null until the file gives it, because how "
-         "long a measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows."},
+         "time_steps_per_interval steps of the solver, and the warm-up steps, and prints nothing until it is done, unless a progress file is asked for. Each of those five settings is null until the file gives it, because how "
+         "long a measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows. The sixth, warm_up_time_steps_taken_in_single_precision, asks for nothing: "
+         "it is false unless the file gives a number, and then the warm-up takes that many of its first steps in single precision."},
     };
 }
 
@@ -765,11 +766,29 @@ Setting warmUpTimeSteps() {
 }
 
 
+/// @return The setting of how many of the warm-up steps are taken in single precision.
+Setting warmUpTimeStepsTakenInSinglePrecision() {
+    return Entry("lyapunov_exponents", "warm_up_time_steps_taken_in_single_precision").atLeast(1)
+        .summary("Of the warm-up steps, how many are taken first in single precision, which is faster; false takes every step in the precision of the run.")
+        .details("The warm-up is most of a long measurement. Its first this many steps are taken in single precision, which a GPU takes a good deal faster where its double precision is slow; "
+                 "the flow is then converted to double precision, the rest of the warm-up is taken in double precision, and so is the measurement, whose perturbations are too small for "
+                 "single precision (see perturbation_length).\n\n"
+                 "A flow in single precision rounds differently and follows a path of its own, and it may settle on an attractor that is a little different. The steps that are left of the "
+                 "warm-up, warm_up_time_steps_before_measuring less this number, are what bring the flow onto the attractor of the double precision flow, so leave enough of them, and "
+                 "before relying on this setting compare a short measurement on a coarse grid with and without it.\n\n"
+                 "It may not be more than warm_up_time_steps_before_measuring, numerics.floating_point_precision must be double, and the file must give the other settings of "
+                 "lyapunov_exponents, since only a measurement has a warm-up. The progress file counts the steps of both precisions.")
+        .cost("A step in single precision takes less than a step in double precision, and \"check_settings\" times both and adds them up. The solver in single precision is built, and gone, before the "
+              "solver of the measurement is built, so the GPUs hold no more than they do without this setting. The flow goes through the computer's memory between the two, which takes seconds.")
+        .fortran("None.")
+        .bindNumberOrOffAs([](auto& config) -> auto& { return config.lyapunov.singlePrecisionWarmupSteps; }, 0);
+}
+
 /**
- * @brief Adds the settings of lyapunov_exponents: what a file that gives them measures in place of running. Each is null until the file gives it.
+ * @brief Adds the settings of lyapunov_exponents: what a file that gives them measures in place of running. Each of the first five is null until the file gives it; the last is false.
  */
 void addLyapunovSettings(std::vector<Setting>& settings) {
-    settings.insert(settings.end(), {numberOfExponentsToFind(), numberOfIntervals(), timeStepsPerInterval(), perturbationLength(), warmUpTimeSteps()});
+    settings.insert(settings.end(), {numberOfExponentsToFind(), numberOfIntervals(), timeStepsPerInterval(), perturbationLength(), warmUpTimeSteps(), warmUpTimeStepsTakenInSinglePrecision()});
 }
 
 /**

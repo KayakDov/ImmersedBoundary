@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <regex>
 #include <set>
@@ -70,6 +71,13 @@ using resource_test::configOf;
 SimulationConfig measurementOfTwoExponents() {
     SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
     config.lyapunov = LyapunovSettings{2, 3, 5, 1e-6, 7};
+    return config;
+}
+
+/// @return The measurement of two exponents that takes 4 of its 7 warm-up steps in single precision.
+SimulationConfig measurementWithFourStepsInSinglePrecision() {
+    SimulationConfig config = measurementOfTwoExponents();
+    config.lyapunov.singlePrecisionWarmupSteps = 4;
     return config;
 }
 
@@ -682,6 +690,23 @@ TEST(ResourceEstimateTest, TheReportOfAMeasurementSaysItWritesNoFileAndTakesNoDi
     EXPECT_FALSE(says(text, "checkpoint.cfdc")) << text;
     expectSettingNamesToExist(text);
     expectLinesToFit(text);
+}
+
+/// A measurement that takes some of its warm-up in single precision says how many, by which setting, and that the rest and the measurement are in double precision; one that takes none says nothing of it.
+TEST(ResourceEstimateTest, TheReportOfAMeasurementSaysHowManyWarmUpStepsAreTakenInSinglePrecision) {
+    const std::string text = render(resource_estimate::estimate(measurementWithFourStepsInSinglePrecision()), oneGpu(kPlentiful));
+    EXPECT_TRUE(says(text, "times 3 intervals times 5 steps. The first 4 of the warm-up steps are taken in single precision (lyapunov_exponents.warm_up_time_steps_taken_in_single_precision), "
+                           "which takes less time for each, and the other 3 and the measurement in double precision.")) << text;
+    EXPECT_FALSE(says(render(resource_estimate::estimate(measurementOfTwoExponents()), oneGpu(kPlentiful)), "single precision"));
+    expectSettingNamesToExist(text);
+    expectLinesToFit(text);
+}
+
+/// The flow that the steps in single precision hand over is in the computer in both precisions at once, 975 numbers of 4 and of 8 bytes, and the report says what that takes.
+TEST(ResourceEstimateTest, TheReportOfAMeasurementSaysWhatTheHandOverFromSinglePrecisionTakesOfTheComputersMemory) {
+    const std::string text = render(resource_estimate::estimate(measurementWithFourStepsInSinglePrecision()), oneGpu(kPlentiful));
+    EXPECT_TRUE(says(text, "Not counted: when the steps in single precision end, the flow is in the computer in single precision and in double precision at once, which takes " + humanBytes(975u * 12u) + ".")) << text;
+    EXPECT_FALSE(says(render(resource_estimate::estimate(measurementOfTwoExponents()), oneGpu(kPlentiful)), "in single precision and in double precision at once"));
 }
 
 /// A measurement that writes its progress has the one file, Lyapunov.dat, of at most the length that LyapunovProgressFile says, and no second copy of a checkpoint.
@@ -1436,6 +1461,61 @@ TEST(SpeedReportTest, SeveralSharedMeasurementsTakeTheStepsOfTheBusiestEngineAsM
     const Estimate estimate = resource_estimate::estimate(config);
     EXPECT_TRUE(says(render(estimate, twoGpus(kPlentiful)), "so the busiest engine takes 111 in all.")) << "3 x 37 steps";
     EXPECT_TRUE(says(renderSpeed(sampleMeasurement(), estimate, config), "so about 11.2 s in all.")) << "3 x (1.8944 + 1.84) seconds";
+}
+
+/// What the rehearsal in single precision measured: setting up took 0.62 s, 10 steps were timed after 3 warm-up steps and took 10.2 ms on average.
+SpeedMeasurement sampleMeasurementInSinglePrecision() {
+    SpeedMeasurement measurement;
+    measurement.precision = Precision::Single;
+    measurement.setupSeconds = 0.62;
+    measurement.warmUpSteps = 3;
+    measurement.timedSteps = 10;
+    measurement.secondsPerStep = 0.0102;
+    measurement.fastestStepSeconds = 0.0099;
+    measurement.slowestStepSeconds = 0.0111;
+    return measurement;
+}
+
+/// @return The sample measurement with the rehearsal in single precision that goes with it.
+SpeedMeasurement sampleMeasurementWithSinglePrecision() {
+    SpeedMeasurement measurement = sampleMeasurement();
+    measurement.inSinglePrecision = std::make_shared<const SpeedMeasurement>(sampleMeasurementInSinglePrecision());
+    return measurement;
+}
+
+/// The steps in single precision are timed at their own mean and the setting up of their solver is added: 48 steps of 51.2 ms and 4 of 10.2 ms make 2.50 s, and 1.84 s and 0.62 s of setting up make 2.46 s.
+TEST(SpeedReportTest, TheStepsInSinglePrecisionAreProjectedFromTheirOwnTimeAndTheirSettingUpIsAdded) {
+    const SimulationConfig config = measurementWithFourStepsInSinglePrecision();
+    const std::string text = renderSpeed(sampleMeasurementWithSinglePrecision(), resource_estimate::estimate(config), config);
+    EXPECT_TRUE(says(text, "so about 2.50 s of stepping and 2.46 s of setting up, 4.96 s in all.")) << text;
+    EXPECT_TRUE(says(text, "Single precision: the first 4 steps of the warm-up take 10.2 ms a step, the mean of 10 steps timed (the fastest took 9.90 ms, the slowest 11.1 ms), "
+                           "and setting up that solver takes 620 ms.")) << text;
+    expectLinesToFit(text);
+    expectSettingNamesToExist(text);
+}
+
+/// A measurement that takes no steps in single precision is projected from the steps of the run alone, whatever else was rehearsed, and the report says nothing of single precision.
+TEST(SpeedReportTest, AMeasurementWithNoStepsInSinglePrecisionIsProjectedFromTheStepsOfTheRunAlone) {
+    const SimulationConfig config = measurementOfTwoExponents();
+    const std::string text = renderSpeed(sampleMeasurementWithSinglePrecision(), resource_estimate::estimate(config), config);
+    EXPECT_TRUE(says(text, "so about 2.66 s of stepping and 1.84 s of setting up, 4.50 s in all.")) << text;
+    EXPECT_FALSE(says(text, "Single precision:")) << text;
+}
+
+/// A measurement that was not rehearsed in single precision is projected from the steps of the run alone, and the report has no paragraph on single precision.
+TEST(SpeedReportTest, AMeasurementThatWasNotRehearsedInSinglePrecisionIsProjectedFromTheStepsOfTheRunAlone) {
+    const SimulationConfig config = measurementWithFourStepsInSinglePrecision();
+    const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
+    EXPECT_TRUE(says(text, "so about 2.66 s of stepping and 1.84 s of setting up, 4.50 s in all.")) << text;
+    EXPECT_FALSE(says(text, "Single precision:")) << text;
+}
+
+/// Several measurements each take the steps in both precisions and both settings up: 3 x (2.4984 + 2.46) seconds.
+TEST(SpeedReportTest, SeveralMeasurementsEachTakeTheStepsInBothPrecisionsAndBothSettingsUp) {
+    SimulationConfig config = measurementWithFourStepsInSinglePrecision();
+    config.numberOfRuns = 3;
+    const std::string text = renderSpeed(sampleMeasurementWithSinglePrecision(), resource_estimate::estimate(config), config);
+    EXPECT_TRUE(says(text, "so about 14.9 s in all.")) << text;
 }
 
 /// The plan of the command times at least three steps and at most twenty, and goes on past three while the timed steps have taken less than ten seconds.

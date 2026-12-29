@@ -34,10 +34,10 @@ constexpr double kTimeStep = 0.5;                                 ///< The time 
 constexpr size_t kEvery = 8;                                      ///< The intervals between the lines in these tests.
 
 /// @return The plan of a short measurement: 3 exponents from 40 intervals of 20 steps, after a warm-up of 250 steps.
-LyapunovPlan shortPlan() { return LyapunovPlan{3, 40, 20, 1e-6, 250}; }
+LyapunovPlan shortPlan() { return LyapunovPlan{3, 40, 20, 1e-6, 250, 0}; }
 
 /// @return The plan of the measurement that the first experiment asks for: 3 exponents, 1000 intervals of 500 steps, after 6,500,000 steps.
-LyapunovPlan experimentPlan() { return LyapunovPlan{3, 1000, 500, 1e-6, 6500000}; }
+LyapunovPlan experimentPlan() { return LyapunovPlan{3, 1000, 500, 1e-6, 6500000, 0}; }
 
 /// @return What a measurement of `plan` finds if its exponents are `exponents`, whose dimension is 2.5.
 LyapunovResult resultOf(const LyapunovPlan& plan, const std::vector<double>& exponents) {
@@ -192,6 +192,18 @@ TEST(LyapunovProgressFileTest, TheLinesAtTheTopAreCommentsThatSayWhatTheMeasurem
     EXPECT_EQ(linesOf(folder.inside("Lyapunov.dat"))[top.size()].substr(0, 7), "warm_up") << "and the first report follows them";
 }
 
+/// A measurement that takes some of its warm-up in single precision says so at the top of the file, after the warm-up; one that takes none says nothing of single precision.
+TEST(LyapunovProgressFileTest, TheTopOfTheFileSaysHowManyOfTheWarmUpStepsAreTakenInSinglePrecision) {
+    const TemporaryFolder folder("lyapunov_progress_single_");
+    ProgressFile twoStages(folder.inside("two_stages.dat"), LyapunovPlan{3, 40, 20, 1e-6, 250, 100}, kTimeStep, kEvery, "");
+    twoStages.warmedUp(100);
+    ProgressFile oneStage = fileAt(folder.inside("one_stage.dat"), "");
+    oneStage.warmedUp(160);
+    const std::string two = test_text::flat(test_files::textOf(folder.inside("two_stages.dat")));
+    EXPECT_TRUE(contains(two, "after 250 warm-up steps (125 time units), the first 100 of them in single precision.")) << two;
+    EXPECT_FALSE(contains(test_text::flat(test_files::textOf(folder.inside("one_stage.dat"))), "single precision"));
+}
+
 /// The line that says which run it is, as several_runs::headerOf says it, comes next after the first line of the file; with none given there is no such line.
 TEST(LyapunovProgressFileTest, TheLineThatSaysWhichRunItIsComesSecond) {
     const TemporaryFolder folder("lyapunov_progress_described_");
@@ -266,7 +278,28 @@ TEST(LyapunovProgressFileTest, TheListenerWritesWhatTheMeasurementTells) {
 TEST(LyapunovProgressFileTest, TheFileHasALineAfterEachStretchOfTheWarmUpAndEachSoManyIntervalsAndTheLast) {
     EXPECT_EQ(lyapunov_progress::linesOfTheFile(shortPlan(), kEvery), 2u + 5u + 1u) << "stretches of 160 steps cover 250 steps in two, and 40 intervals give 5 lines";
     EXPECT_EQ(lyapunov_progress::linesOfTheFile(experimentPlan(), 10), 1300u + 100u + 1u);
-    EXPECT_EQ(lyapunov_progress::linesOfTheFile(LyapunovPlan{3, 10, 20, 1e-6, 0}, 4), 0u + 2u + 1u) << "no warm-up has no lines, and 10 intervals give a line at 4 and at 8";
+    EXPECT_EQ(lyapunov_progress::linesOfTheFile(LyapunovPlan{3, 10, 20, 1e-6, 0, 0}, 4), 0u + 2u + 1u) << "no warm-up has no lines, and 10 intervals give a line at 4 and at 8";
+}
+
+/// The warm-up in single precision and the rest of it each end a stretch of their own, so that a boundary that falls inside a stretch of the whole warm-up adds a line.
+TEST(LyapunovProgressFileTest, TheWarmUpInSinglePrecisionAndTheRestOfItEachEndAStretch) {
+    EXPECT_EQ(lyapunov_progress::linesOfTheFile(LyapunovPlan{3, 40, 20, 1e-6, 320, 0}, kEvery), 2u + 5u + 1u) << "stretches of 160 steps cover 320 steps in two";
+    EXPECT_EQ(lyapunov_progress::linesOfTheFile(LyapunovPlan{3, 40, 20, 1e-6, 320, 100}, kEvery), 1u + 2u + 5u + 1u) << "100 steps in single precision are one stretch, the other 220 are two";
+    EXPECT_EQ(lyapunov_progress::linesOfTheFile(LyapunovPlan{3, 1000, 500, 1e-6, 6500000, 4000000}, 10), 800u + 500u + 100u + 1u) << "both stages are whole stretches of 5000 steps";
+    EXPECT_EQ(lyapunov_progress::linesOfTheFile(LyapunovPlan{3, 1000, 500, 1e-6, 6500000, 4002500}, 10), 801u + 500u + 100u + 1u) << "the boundary falls inside a stretch";
+    EXPECT_EQ(lyapunov_progress::linesOfTheFile(LyapunovPlan{3, 40, 20, 1e-6, 320, 320}, kEvery), 2u + 0u + 5u + 1u) << "all of the warm-up in single precision leaves no stretch for the rest";
+}
+
+/// A whole measurement that takes some of its warm-up in single precision writes the line after each stretch of both stages, counting the steps of the second from the end of the first.
+TEST(LyapunovProgressFileTest, AWholeMeasurementInTwoStagesWritesNoMoreLinesOrBytesThanTheFileIsSaidToTake) {
+    const TemporaryFolder folder("lyapunov_progress_two_stages_");
+    const LyapunovPlan plan{3, 40, 20, 1e-6, 320, 100};
+    ProgressFile file(folder.inside("Lyapunov.dat"), plan, kTimeStep, kEvery, "");
+    for (const size_t steps : {100u, 260u, 320u}) file.warmedUp(steps);
+    for (size_t intervals = kEvery; intervals <= 40; intervals += kEvery) file.measured(intervals, {-123456.789, -0.000123456, 98765.4321}, 2.99999);
+    file.finished(resultOf(plan, {-123456.789, -0.000123456, 98765.4321}));
+    EXPECT_EQ(reportLinesOf(folder.inside("Lyapunov.dat")).size(), lyapunov_progress::linesOfTheFile(plan, kEvery));
+    EXPECT_LE(std::filesystem::file_size(folder.inside("Lyapunov.dat")), lyapunov_progress::largestFileBytes(plan, kEvery));
 }
 
 /// The file is never longer than it is said to be: the lines of a whole measurement, with exponents of the widest kind, take less than the most that is allowed for them.
@@ -292,7 +325,7 @@ TEST(LyapunovProgressFileTest, TheLargestFileOfTheFirstExperimentIsSmall) {
 TEST(LyapunovProgressFileTest, ALineEveryZeroIntervalsOrOfIntervalsWithoutStepsIsRefused) {
     EXPECT_THROW(lyapunov_progress::linesOfTheFile(shortPlan(), 0), std::invalid_argument);
     EXPECT_THROW(lyapunov_progress::largestFileBytes(shortPlan(), 0), std::invalid_argument);
-    EXPECT_THROW(lyapunov_progress::linesOfTheFile(LyapunovPlan{3, 40, 0, 1e-6, 250}, kEvery), std::invalid_argument);
+    EXPECT_THROW(lyapunov_progress::linesOfTheFile(LyapunovPlan{3, 40, 0, 1e-6, 250, 0}, kEvery), std::invalid_argument);
     EXPECT_THROW(ProgressFile("Lyapunov.dat", shortPlan(), kTimeStep, 0, ""), std::invalid_argument);
 }
 

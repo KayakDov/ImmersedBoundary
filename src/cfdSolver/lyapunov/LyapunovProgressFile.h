@@ -63,7 +63,8 @@ std::string lineOf(const Report& report, size_t numExponents);
  * @param plan What the measurement measures.
  * @param everyIntervals The intervals between the lines, at least 1.
  * @return How many lines the file has at most: one after each stretch of the warm-up, which is as many steps as everyIntervals intervals take, the last stretch a shorter one if the warm-up
- * is no multiple of it; one after every everyIntervals intervals of the measurement; and the last line. Not the lines at the top.
+ * is no multiple of it (the steps taken in single precision and the others each end a stretch of their own); one after every everyIntervals intervals of the measurement; and the last line.
+ * Not the lines at the top.
  * @throws std::invalid_argument if everyIntervals or the steps of an interval is 0.
  */
 size_t linesOfTheFile(const LyapunovPlan& plan, size_t everyIntervals);
