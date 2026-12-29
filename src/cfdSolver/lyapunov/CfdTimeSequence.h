@@ -98,7 +98,7 @@ protected:
     /**
      * @brief Takes the mean out of the pressure of a deviation from a state, in place, and leaves every other number of it as it is; see the class comment.
      * @param deviation stateSize() numbers on this sequence's GPU.
-     * @param hand Carries the work, without waiting; it is on this sequence's GPU.
+     * @param hand Carries the work, and is waited for before the call returns; it is on this sequence's GPU.
      * @throws std::invalid_argument if the deviation does not have stateSize() numbers.
      */
     void projection(Vec<Real>& deviation, Handle& hand) const override;

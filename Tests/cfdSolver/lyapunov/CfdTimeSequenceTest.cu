@@ -393,6 +393,11 @@ LyapunovResult measuredFor(const SimulationConfig& config, size_t count) { retur
 /// @return Three exponents of the test configuration over a short run.
 LyapunovResult threeExponentsOf(const SimulationConfig& config) { return measureLyapunov(config, {3, 3, 20, 1e-6, 5, 0}); }
 
+/// @return The exponents of the test configuration over the short run of measuredFor(), `count` of them asked for, with every number of the solver in single precision and deviations of length 1e-2, which single precision can tell from the flow.
+LyapunovResult measuredInSinglePrecisionFor(const SimulationConfig& config, size_t count) {
+    return measureLyapunov(config.withPrecision(Precision::Single), {count, 4, 25, 1e-2, 10, 0});
+}
+
 /// Expects `value` to be within `relative` of the size of `reference` from it, and a little more than rounding allows.
 void expectNearRelative(double value, double reference, double relative) {
     EXPECT_NEAR(value, reference, relative * std::fabs(reference) + 1e-9);
@@ -789,6 +794,33 @@ TEST(CfdLyapunovSinglePrecisionTest, TheLargestExponentAfterAWarmUpThatBeganInSi
     const double plain = measureLyapunov(setting.config, {1, 3, 20, 1e-6, 10, 0}).exponents.at(0);
     const double mixed = measureLyapunov(setting.config, {1, 3, 20, 1e-6, 10, 6}).exponents.at(0);
     EXPECT_NEAR(mixed, plain, 1e-3 * std::max(1.0, std::fabs(plain))) << "with the warm-up in double precision, the exponent is " << plain;
+}
+
+/// A measurement with every number of the solver in single precision, which is what the precision of the configuration asks for, gives the result of any other: as many exponents, finite, of the same state and the same time.
+TEST(CfdLyapunovInSinglePrecisionTest, AMeasurementHasTheShapeOfOneInDoublePrecision) {
+    const TestSetting setting;
+    const LyapunovResult single = measuredInSinglePrecisionFor(setting.config, 3), plain = measuredFor(setting.config, 3);
+    ASSERT_EQ(single.exponents.size(), 3u);
+    for (const double exponent : single.exponents) EXPECT_TRUE(std::isfinite(exponent));
+    EXPECT_TRUE(std::isfinite(single.dimension));
+    EXPECT_EQ(single.stateSize, plain.stateSize);
+    EXPECT_DOUBLE_EQ(single.timeMeasured, plain.timeMeasured);
+}
+
+/// Two measurements of the same plan in single precision agree: nothing of the first is left in the solver for the second, and no work of the first is still on a stream during the second.
+TEST(CfdLyapunovInSinglePrecisionTest, AMeasurementThatIsRepeatedGivesTheSameExponents) {
+    const TestSetting setting;
+    const std::vector<double> first = measuredInSinglePrecisionFor(setting.config, 2).exponents, second = measuredInSinglePrecisionFor(setting.config, 2).exponents;
+    ASSERT_EQ(second.size(), first.size());
+    for (size_t at = 0; at < first.size(); ++at) expectNearRelative(second[at], first[at], 1e-3);
+}
+
+/// The largest exponent in single precision does not depend on how many are asked for, as it does not in double precision: the first perturbation is orthonormalized against nothing.
+TEST(CfdLyapunovInSinglePrecisionTest, TheLargestExponentDoesNotDependOnHowManyAreAskedFor) {
+    const TestSetting setting;
+    const std::vector<double> one = measuredInSinglePrecisionFor(setting.config, 1).exponents, two = measuredInSinglePrecisionFor(setting.config, 2).exponents;
+    ASSERT_TRUE(one.size() == 1 && two.size() == 2);
+    expectNearRelative(two[0], one[0], 1e-3);
 }
 
 /// A plan that asks for nothing is refused before anything is built, so that it needs no GPU.

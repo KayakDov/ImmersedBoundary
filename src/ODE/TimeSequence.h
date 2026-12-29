@@ -219,8 +219,10 @@ protected:
      * reference path, before the deviations are orthonormalized.
      *
      * @param v    Deviation vector to project, modified in place.
-     * @param hand Handle whose stream the work is enqueued on; the call
-     *             does not wait.
+     * @param hand Handle whose stream the work is enqueued on. An override
+     *             that makes arrays of its own waits for the stream before
+     *             they are freed, because the library frees memory without
+     *             waiting for the work that still uses it.
      */
     virtual void projection(Vec<Real>& v, Handle& hand) const {}
 

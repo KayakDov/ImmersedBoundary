@@ -74,37 +74,66 @@ std::vector<double> twoExponentsOf(TimeSequence<double>& sequence, Handles& hand
 /**
  * @brief A system of two numbers: every step halves the first and leaves the second as it is, so that the second is only a free constant, which projection() removes from every
  *        deviation. It steps in place only.
+ * @tparam Real Type of the numbers.
  */
-class HalvingWithAFreeConstant final : public TimeSequence<double> {
+template<typename Real>
+class HalvingWithAFreeConstant final : public TimeSequence<Real> {
 public:
     /// @param handle Used only during construction.
-    explicit HalvingWithAFreeConstant(Handle& handle) : minusHalf_(Singleton<double>::create(handle)) {
-        minusHalf_.set(-0.5, handle);
+    explicit HalvingWithAFreeConstant(Handle& handle) : minusHalf_(Singleton<Real>::create(handle)) {
+        minusHalf_.set(static_cast<Real>(-0.5), handle);
         handle.synch();
     }
 
     /// @brief Halves the first number of the point, which is both the current point and the next.
-    void nextPoint(const Vec<double>& currentPoint, Vec<double> nextPoint, Handle& hand, Mat<double>) const override {
+    void nextPoint(const Vec<Real>& currentPoint, Vec<Real> nextPoint, Handle& hand, Mat<Real>) const override {
         nextPoint.subVec(0, 1).add(currentPoint.subVec(0, 1), &minusHalf_, &hand);
     }
 
 protected:
     /// @brief Sets the second number of the deviation to zero.
-    void projection(Vec<double>& deviation, Handle& hand) const override { deviation.subVec(1, 1).fill(0.0, hand); }
+    void projection(Vec<Real>& deviation, Handle& hand) const override { deviation.subVec(1, 1).fill(static_cast<Real>(0), hand); }
 
 private:
-    Singleton<double> minusHalf_;
+    Singleton<Real> minusHalf_;
 };
 
 }  // namespace
 
-/// @return The one exponent of the two numbers (1, 5) that `sequence` gives over 20 intervals of 10 steps of 0.005, on the handle of `handles`.
-double oneExponentOf(TimeSequence<double>& sequence, Handles& handles) {
+/// @return The top three exponents of Lorenz's system, in numbers of type `Real`, over 2500 intervals of 20 steps of 0.005 from (1, 1, 1), with one handle for each and deviations of length `epsilon`.
+template<typename Real>
+std::vector<Real> topThreeExponentsOfLorenz(Real epsilon) {
+    constexpr size_t N = 3, numExponents = 3;
+    Handles hands(numExponents);
+    Lorenz<Real> equation(static_cast<Real>(0.005), hands[0]);
+    auto lyapunovBuffer = Mat<Real>::create(N, LyapunovExponent<Real>::bufferColumns(equation, numExponents), hands[0]);
+    auto lyapunovSingletons = Vec<Real>::create(LyapunovExponent<Real>::numSingletons(numExponents), hands[0]);
+    LyapunovExponent<Real> lyapunov(equation, lyapunovBuffer, lyapunovSingletons, hands);
+    auto initialPoint = Vec<Real>::create(std::vector<Real>{1, 1, 1}, hands[0]);
+    return lyapunov.compute(initialPoint, 2500, 20, epsilon, static_cast<Real>(0.005), 0, euclideanNorm<Real>());
+}
+
+/// Expects `exponents` to be the top three of Lorenz's system: the largest near 0.9056 and the middle one near zero, each to `tolerance`, their sum near the trace of the Jacobian, to `traceTolerance`, and all three in descending order.
+template<typename Real>
+void expectTheTopThreeExponentsOfLorenz(const std::vector<Real>& exponents, double tolerance, double traceTolerance) {
+    constexpr double expectedLargest = 0.9056;
+    constexpr double expectedTrace = -(10.0 + 1.0 + 8.0 / 3.0);
+    ASSERT_EQ(exponents.size(), 3u);
+    EXPECT_NEAR(exponents[0], expectedLargest, tolerance);
+    EXPECT_NEAR(exponents[1], 0.0, tolerance);
+    EXPECT_NEAR(exponents[0] + exponents[1] + exponents[2], expectedTrace, traceTolerance);
+    EXPECT_GT(exponents[0], exponents[1]);
+    EXPECT_GT(exponents[1], exponents[2]);
+}
+
+/// @return The one exponent of the two numbers (1, 5) that `sequence` gives over 20 intervals of 10 steps of `timeStep`, on the handle of `handles`, with deviations of length 1e-3.
+template<typename Real>
+Real oneExponentOf(TimeSequence<Real>& sequence, Handles& handles, Real timeStep) {
     Handle& hand = handles[0];
-    auto buffer = Mat<double>::create(2, LyapunovExponent<double>::bufferColumns(sequence, 1), hand);
-    auto singletons = Vec<double>::create(LyapunovExponent<double>::numSingletons(1), hand);
-    LyapunovExponent<double> lyapunov(sequence, buffer, singletons, handles);
-    return lyapunov.compute(Vec<double>::create(std::vector<double>{1.0, 5.0}, hand), 20, 10, 1e-3, 0.005, 0, euclideanNorm<double>()).at(0);
+    auto buffer = Mat<Real>::create(2, LyapunovExponent<Real>::bufferColumns(sequence, 1), hand);
+    auto singletons = Vec<Real>::create(LyapunovExponent<Real>::numSingletons(1), hand);
+    LyapunovExponent<Real> lyapunov(sequence, buffer, singletons, handles);
+    return lyapunov.compute(Vec<Real>::create(std::vector<Real>{1, 5}, hand), 20, 10, static_cast<Real>(1e-3), timeStep, 0, euclideanNorm<Real>()).at(0);
 }
 
 /**
@@ -113,8 +142,18 @@ double oneExponentOf(TimeSequence<double>& sequence, Handles& handles) {
  */
 TEST(ODELyapunov, AFreeConstantThatTheProjectionRemovesIsNotAnExponent) {
     Handles handles(1);
-    HalvingWithAFreeConstant halving(handles[0]);
-    EXPECT_NEAR(oneExponentOf(halving, handles), std::log(0.5) / 0.005, 1e-6);
+    HalvingWithAFreeConstant<double> halving(handles[0]);
+    EXPECT_NEAR(oneExponentOf<double>(halving, handles, 0.005), std::log(0.5) / 0.005, 1e-6);
+}
+
+/**
+ * @brief Verifies the same in single precision, with steps of 0.05, so that the product of the growth that a run keeps, e to the exponent, is far from the smallest number of single
+ *        precision: with steps of 0.005 it would be 1e-60 and a measurement would find its exponent infinite.
+ */
+TEST(ODELyapunovSinglePrecision, AFreeConstantThatTheProjectionRemovesIsNotAnExponent) {
+    Handles handles(1);
+    HalvingWithAFreeConstant<float> halving(handles[0]);
+    EXPECT_NEAR(oneExponentOf<float>(halving, handles, 0.05f), std::log(0.5) / 0.05, 0.05);
 }
 
 /**
@@ -310,42 +349,15 @@ TEST(ODELyapunov, ComputesLorenzLargestExponent) {
  * The tolerances are 0.08 for the individual exponents and 0.01 for the sum.
  */
 TEST(ODELyapunov, ComputesLorenzTopThreeExponents) {
-    constexpr double stepSize = 0.005;
-    constexpr size_t N = 3;
-    constexpr size_t numExponents = 3;
+    expectTheTopThreeExponentsOfLorenz(topThreeExponentsOfLorenz<double>(1e-8), 0.08, 0.01);
+}
 
-    Handles hands(numExponents);
-    Lorenz<double> equation(stepSize, hands[0]);
-
-    auto lyapunovBuffer = Mat<double>::create(N, LyapunovExponent<double>::bufferColumns(equation, numExponents), hands[0]);
-    auto lyapunovSingletons = Vec<double>::create(LyapunovExponent<double>::numSingletons(numExponents), hands[0]);
-    LyapunovExponent<double> lyapunov(equation, lyapunovBuffer, lyapunovSingletons, hands);
-
-    auto initialPoint = Vec<double>::create(std::vector<double>{1.0, 1.0, 1.0}, hands[0]);
-
-    constexpr size_t numIntervals = 2500;
-    constexpr size_t stepsPerInterval = 20;
-    constexpr double epsilon = 1e-8;
-    constexpr double expectedLargest = 0.9056;
-    constexpr double expectedTrace = -(10.0 + 1.0 + 8.0 / 3.0);
-    constexpr double tolerance = 0.08;
-    constexpr double traceTolerance = 0.01;
-
-    std::vector<double> exponents = lyapunov.compute(
-        initialPoint,
-        numIntervals,
-        stepsPerInterval,
-        epsilon,
-        stepSize,
-        0,
-        euclideanNorm<double>()
-    );
-
-    EXPECT_NEAR(exponents[0], expectedLargest, tolerance);
-    EXPECT_NEAR(exponents[1], 0.0, tolerance);
-    EXPECT_NEAR(exponents[0] + exponents[1] + exponents[2], expectedTrace, traceTolerance);
-    EXPECT_GT(exponents[0], exponents[1]);
-    EXPECT_GT(exponents[1], exponents[2]);
+/**
+ * @brief Verifies the same in single precision, which no measurement had been run in: deviations of length 1e-2, which single precision can tell from the point they start at, and
+ *        tolerances of 0.15 for the individual exponents and 0.1 for the sum, because single precision's rounding sends a path elsewhere on the attractor than double precision's.
+ */
+TEST(ODELyapunovSinglePrecision, ComputesLorenzTopThreeExponents) {
+    expectTheTopThreeExponentsOfLorenz(topThreeExponentsOfLorenz<float>(1e-2f), 0.15, 0.1);
 }
 
 /**
