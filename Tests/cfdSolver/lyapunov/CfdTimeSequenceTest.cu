@@ -21,6 +21,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <numeric>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -255,6 +256,49 @@ void expectArraysInOrder(const std::vector<double>& state, const std::vector<std
     EXPECT_EQ(at, state.size());
 }
 
+/// @brief A sequence that lets a test call projection(), which only a measurement does.
+class OpenSequence : public CfdTimeSequence<double> {
+public:
+    using CfdTimeSequence<double>::projection;
+
+    /// Builds the solver of the configuration.
+    explicit OpenSequence(const SimulationConfig& config) : CfdTimeSequence<double>(config) {}
+};
+
+/// @return Where the pressure begins in a state of the cavity, which puts it after the four current levels, and how many numbers it has.
+std::pair<size_t, size_t> pressurePlaceOf(const StaggeredGrid& grid) {
+    const std::vector<std::pair<size_t, double>> arrays = expectedArrays(grid);
+    const auto cells = [](size_t sum, const std::pair<size_t, double>& array) { return sum + array.first; };
+    return {std::accumulate(arrays.begin(), arrays.begin() + 4, size_t(0), cells), arrays[4].first};
+}
+
+/// @return `state` with `raise` added to each number of the pressure.
+std::vector<double> withThePressureRaised(std::vector<double> state, double raise, const StaggeredGrid& grid) {
+    const auto [first, count] = pressurePlaceOf(grid);
+    for (size_t at = first; at < first + count; ++at) state[at] += raise;
+    return state;
+}
+
+/// @return The mean of the numbers of the pressure in `state`.
+double pressureMeanOf(const std::vector<double>& state, const StaggeredGrid& grid) {
+    const auto [first, count] = pressurePlaceOf(grid);
+    const auto pressure = state.begin() + static_cast<std::ptrdiff_t>(first);
+    return std::accumulate(pressure, pressure + static_cast<std::ptrdiff_t>(count), 0.0) / static_cast<double>(count);
+}
+
+/// Expects every number of `after` that is not the pressure's to be what it is in `before`, exactly.
+void expectOtherNumbersAsTheyWere(const std::vector<double>& after, const std::vector<double>& before, const StaggeredGrid& grid) {
+    const auto [first, count] = pressurePlaceOf(grid);
+    for (size_t at = 0; at < before.size(); ++at)
+        if (at < first || at >= first + count) EXPECT_EQ(after[at], before[at]) << "number " << at << " is not the pressure's";
+}
+
+/// Expects `after` to be `before` with the mean of the pressure taken out of each number of the pressure, and every other number as it was.
+void expectOnlyThePressureMeanGone(const std::vector<double>& after, const std::vector<double>& before, const StaggeredGrid& grid) {
+    expectOtherNumbersAsTheyWere(after, before, grid);
+    expectSameNumbers(after, withThePressureRaised(before, -pressureMeanOf(before, grid), grid), 1e-12);
+}
+
 /// @return What one step from `point` gives, written to storage of its own; `point` is only read.
 Vec<double> stepToOtherStorage(Cavity& cavity, const Vec<double>& point) {
     Vec<double> elsewhere = Vec<double>::create(cavity.sequence.stateSize(), cavity.hand);
@@ -280,6 +324,14 @@ Vec<double> steppedAlone(Cavity& cavity, const Vec<double>& point, size_t times)
     Vec<double> alone = cavity.clone(point);
     cavity.step(alone, times);
     return alone;
+}
+
+/// Expects the point `start` stepped `steps` times to be what it is when `raise` is added to its pressure first, plus `raise` on the pressure.
+void expectRaisedPressureStays(Cavity& cavity, const Vec<double>& start, double raise, size_t steps) {
+    const StaggeredGrid grid(cavity.config);
+    const Vec<double> raised = deviceCopyOf(withThePressureRaised(cavity.onHost(start), raise, grid), cavity.hand);
+    const std::vector<double> plain = cavity.onHost(steppedAlone(cavity, start, steps));
+    expectSameNumbers(cavity.onHost(steppedAlone(cavity, raised, steps)), withThePressureRaised(plain, raise, grid), 1e-12);
 }
 
 /// @return A copy of `point` that has been stepped `times` times, with a call of nextPoint() for each step, which copies the flow into the solver and out of it at every one.
@@ -584,6 +636,32 @@ TEST(CfdTimeSequenceTest, NoStepsLeaveAPointAsItWas) {
     const std::vector<double> before = cavity.onHost(point);
     cavity.step(point, 0);
     expectSameNumbers(cavity.onHost(point), before, 0.0);
+}
+
+/// A constant added to the pressure stays in the flow through the steps, and nothing else of the flow notices it: the solver never changes the constant, which is why a measurement must not count it.
+TEST(CfdTimeSequenceTest, AConstantAddedToThePressureStaysInTheFlowAndChangesNothingElse) {
+    Cavity cavity;
+    expectRaisedPressureStays(cavity, cavity.started(), 1.0, 5);
+}
+
+/// The projection of a deviation takes the mean out of its pressure and changes no other number.
+TEST(CfdTimeSequenceTest, TheProjectionOfADeviationTakesTheMeanOutOfThePressureAndNothingElse) {
+    TestSetting setting;
+    OpenSequence sequence(setting.config);
+    Handle hand;
+    const std::vector<double> before = distinctNumbers(sequence.stateSize());
+    Vec<double> deviation = deviceCopyOf(before, hand);
+    sequence.projection(deviation, hand);
+    expectOnlyThePressureMeanGone(hostCopyOf(deviation, hand), before, StaggeredGrid(setting.config));
+}
+
+/// A deviation of another length than the state's is refused by the projection.
+TEST(CfdTimeSequenceTest, TheProjectionOfADeviationOfAnotherLengthIsRefused) {
+    TestSetting setting;
+    OpenSequence sequence(setting.config);
+    Handle hand;
+    Vec<double> tooShort = Vec<double>::create(sequence.stateSize() - 1, hand);
+    EXPECT_THROW(sequence.projection(tooShort, hand), std::invalid_argument);
 }
 
 /// A point of another length than the state's is refused, before any of the fields is changed.

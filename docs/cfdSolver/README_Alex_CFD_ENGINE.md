@@ -140,7 +140,8 @@ enough to show that the file works:
 
 The program starts from the flow that a run of the file would start from, which is the restart file if
 `restart.resume_from_this_restart_file` names one. It steps that flow together with one perturbed copy of it for each exponent, and at the
-end of every interval makes the perturbations orthonormal again. An exponent is the average growth rate of its perturbation, per unit of
+end of every interval makes the perturbations orthonormal again. The pressure is only defined up to a constant, which no step changes, so the mean of the pressure is taken out of every
+perturbation first: it would otherwise count as an exponent of zero that the flow does not have. An exponent is the average growth rate of its perturbation, per unit of
 simulated time. The solver of the measurement has every field on one GPU, as in the one-GPU file of section 3; to use several GPUs, give
 `program.use_gpus`, as the next section describes. Nothing of the run is written, and nothing is printed until the measurement is done, so leave out the settings that write or print, or give them as `false`: a file that measures and switches one on is refused, unless it was written for an earlier version, which ignored them: that file is read with them off. The one file that a measurement may write is its progress, which `output.write_lyapunov_progress_every_this_many_intervals` asks for, as the end of this section describes.
 
@@ -159,7 +160,8 @@ will need and how long it will take, and then back to `"run"`. A file written fo
   `lyapunov_exponents.warm_up_time_steps_taken_in_single_precision`; it is `false` unless the file says otherwise.
 - **The intervals** should be many: the first carries a one-time transient, and the exponents of a run of a few are not to be read. An
   interval should be short enough that the perturbations are still small when it ends.
-- **The perturbation length** is about 1e-6 in double precision, and single precision is too coarse for the measurement.
+- **The perturbation length** is about 1e-6 in double precision. In single precision it must be far larger, because 1e-6 over the 31 million numbers of the state is too small for a
+  single-precision number to hold: measure a few intervals at several lengths, and take one where the exponents stop changing.
 
 It prints the run, one line for each exponent with their sum, and the dimension:
 
@@ -1406,7 +1408,7 @@ The time that the exponents are averaged over is number_of_intervals * time_step
 - Type: number, greater than 0, or null for "not set"
 - Default: `null (not set)`
 
-About 1e-6 in double precision. A perturbation much smaller is lost in the rounding of the state, and one much larger is no longer small beside the variation of the flow, so that what grows is not what the linearised flow grows. Single precision (numerics.floating_point_precision) is too coarse for it.
+About 1e-6 in double precision. A perturbation much smaller is lost in the rounding of the state, and one much larger is no longer small beside the variation of the flow, so that what grows is not what the linearised flow grows. The length is over every number of the state, about 31 million on a 150 x 150 x 150 grid, so 1e-6 is about 2e-10 for each number, which a number in single precision (numerics.floating_point_precision) cannot hold. In single precision the length must be far larger, and a length is found by measuring a few intervals at several and taking one where the exponents stop changing.
 
 #### `lyapunov_exponents.warm_up_time_steps_before_measuring`
 

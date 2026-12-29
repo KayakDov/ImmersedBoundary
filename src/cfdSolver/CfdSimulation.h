@@ -100,6 +100,13 @@ public:
      */
     void copyStateFrom(const Vec<Real>& state, Handle& hand) { fields_.copyStateFrom(state, hand); }
 
+    /**
+     * @param state stateSize() numbers in the order that copyStateTo() writes them, such as a state or a deviation from one.
+     * @return The part of `state` that holds the pressure, as a view of the same memory.
+     * @throws std::invalid_argument if `state` has another length than stateSize().
+     */
+    Vec<Real> pressureOf(const Vec<Real>& state) const { return fields_.pressureOf(state); }
+
 private:
     /// @brief Moves the clock and the count of steps on by one step, which every kind of step does.
     void countStep();

@@ -130,8 +130,8 @@ public:
     /**
      * @brief Estimates the top n Lyapunov exponents over many intervals.
      *
-     * Starts the reference path at initialPoint, advances it warmupSteps steps, draws random deviations, orthonormalizes them, places each deviated
-     * point at x + epsilon q_i (projected through the sequence's projection()), and runs numIntervals intervals. Blocks until every handle is idle.
+     * Starts the reference path at initialPoint, advances it warmupSteps steps, draws random deviations, projects them through the sequence's projection(),
+     * orthonormalizes them, places each deviated point at x + epsilon q_i, and runs numIntervals intervals, each of which projects its deviations again. Blocks until every handle is idle.
      * @param initialPoint Baseline state; must already be ready on hand[0]'s stream.
      * @param numIntervals Number of intervals to run; at least one.
      * @param stepsPerInterval Integration steps per interval; at least one.
@@ -189,6 +189,7 @@ private:
         advanceEveryPath(stepsPerInterval);
         hands_.waitForAll(0);
         takeDeviations();
+        projectDeviations();
         orthonormalize();
         resetDeviatedPointsAndMeasure(norm);
         hands_.waitForAll(0);
@@ -226,7 +227,7 @@ private:
     void startReferenceAndDrawDeviations(const Vec<Real>& initialPoint, size_t warmupSteps, size_t stepsPerInterval, const LyapunovObserver<Real>* observer) const {
         referencePoint_.set(initialPoint, hands_[0]);
         warmUpInStretches(warmupSteps, observer ? observer->everyIntervals * stepsPerInterval : warmupSteps, observer);
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) deviations_.col(exponentIndex).fillRandom(&hands_[exponentIndex], exponentIndex);
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) drawDeviation(exponentIndex);
         orthonormalize();
         hands_.waitForAll(0);
     }
@@ -260,13 +261,26 @@ private:
         deviated.add(deviations_.col(exponentIndex), &epsilon_, &hand);
     }
 
-    /// @brief Puts every deviated point at x + epsilon q_i, projected through the sequence, on hand[0].
+    /// @brief Puts every deviated point at x + epsilon q_i on hand[0].
     void placeStartingPoints() const {
-        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) {
-            placeDeviatedPoint(exponentIndex, hands_[0]);
-            auto deviated = deviatedPoints_.col(exponentIndex);
-            sequence_.projection(deviated, hands_[0]);
-        }
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) placeDeviatedPoint(exponentIndex, hands_[0]);
+    }
+
+    /// @brief Projects deviation `exponentIndex` through the sequence, in place, on `hand`.
+    void projectDeviation(size_t exponentIndex, Handle& hand) const {
+        Vec<Real> deviation = deviations_.col(exponentIndex);
+        sequence_.projection(deviation, hand);
+    }
+
+    /// @brief Fills deviation `exponentIndex` with random numbers and projects it through the sequence, both on its own handle.
+    void drawDeviation(size_t exponentIndex) const {
+        deviations_.col(exponentIndex).fillRandom(&hands_[exponentIndex], exponentIndex);
+        projectDeviation(exponentIndex, hands_[exponentIndex]);
+    }
+
+    /// @brief Projects every deviation through the sequence, on hand[0], where takeDeviations() formed them.
+    void projectDeviations() const {
+        for (size_t exponentIndex = 0; exponentIndex < numExponents; ++exponentIndex) projectDeviation(exponentIndex, hands_[0]);
     }
 
     /// @brief Sets every deviation v_i to the difference y_i - x, on hand[0].

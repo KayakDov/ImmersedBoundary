@@ -750,7 +750,9 @@ Setting perturbationLength() {
     return Entry("lyapunov_exponents", "perturbation_length").above(0)
         .summary("The length of each perturbation in the Euclidean norm over every number of the state.")
         .details("About 1e-6 in double precision. A perturbation much smaller is lost in the rounding of the state, and one much larger is no longer small beside the "
-                 "variation of the flow, so that what grows is not what the linearised flow grows. Single precision (numerics.floating_point_precision) is too coarse for it.")
+                 "variation of the flow, so that what grows is not what the linearised flow grows. The length is over every number of the state, about 31 million on a 150 x 150 x 150 grid, "
+                 "so 1e-6 is about 2e-10 for each number, which a number in single precision (numerics.floating_point_precision) cannot hold. In single precision the length must be far "
+                 "larger, and a length is found by measuring a few intervals at several and taking one where the exponents stop changing.")
         .fortran("None.")
         .bind([](auto& config) -> auto& { return config.lyapunov.epsilon; });
 }

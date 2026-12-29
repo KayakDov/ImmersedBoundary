@@ -26,6 +26,10 @@
  *
  * Nothing makes a point that is not a state of the solver one: a perturbed point is stepped as it is, and the step's projection removes the part of the perturbation that
  * is not divergence free during the first step. A measurement that perturbs the state therefore has a first interval that is a little shorter than the others.
+ *
+ * The pressure is only defined up to a constant, which no step changes: a constant added to the pressure stays in the state for ever, and a measurement that let it into a
+ * deviation would count it as a direction that neither grows nor shrinks, an exponent of zero that the flow does not have. projection() takes the mean out of the pressure of every
+ * deviation that a measurement forms, which leaves the exponents of the flow alone.
  * @tparam Real Floating-point type; the same as the configuration's `precision` for a run that is to match the solver's own.
  */
 template<typename Real>
@@ -89,6 +93,15 @@ public:
      * Call after startFlow(), startingPoint() or a copy of a point into the solver. It is the step that advancePoint() repeats, and the one that a rehearsal of a measurement times.
      */
     void takeStepInTheSolver() const { simulation_.takeBareStep(); }
+
+protected:
+    /**
+     * @brief Takes the mean out of the pressure of a deviation from a state, in place, and leaves every other number of it as it is; see the class comment.
+     * @param deviation stateSize() numbers on this sequence's GPU.
+     * @param hand Carries the work, without waiting; it is on this sequence's GPU.
+     * @throws std::invalid_argument if the deviation does not have stateSize() numbers.
+     */
+    void projection(Vec<Real>& deviation, Handle& hand) const override;
 
 private:
     GpuIndex gpu_;

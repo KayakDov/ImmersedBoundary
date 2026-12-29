@@ -9,6 +9,8 @@
 #include <set>
 #include <stdexcept>
 
+#include "../fields/ZeroMean.h"
+
 namespace {
 
 /**
@@ -60,6 +62,11 @@ void CfdTimeSequence<Real>::advancePoint(Vec<Real> point, size_t steps, Handle& 
     copyIntoTheSolver(point, hand);
     for (size_t stepIndex = 0; stepIndex < steps; ++stepIndex) takeStepInTheSolver();
     copyOutOfTheSolver(point, hand);
+}
+
+template<typename Real>
+void CfdTimeSequence<Real>::projection(Vec<Real>& deviation, Handle& hand) const {
+    subtractMean<Real>(simulation_.pressureOf(deviation), hand);
 }
 
 template class CfdTimeSequence<double>;

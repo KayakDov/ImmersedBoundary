@@ -8,6 +8,7 @@
 #define CFDSOLVER_FLOWFIELDS_H
 
 #include <array>
+#include <numeric>
 #include <stdexcept>
 
 #include "HostField.h"
@@ -99,6 +100,18 @@ struct FlowFields {
     }
 
     /**
+     * @param state stateSize() numbers, which may be a state or a deviation from one.
+     * @return The part of `state` that holds the pressure, which stateFields() puts after the four current levels, as a view of the same memory.
+     * @throws std::invalid_argument if `state` has another length than stateSize().
+     */
+    Vec<Real> pressureOf(const Vec<Real>& state) const {
+        requireStateSize(state);
+        const std::array<GpuField<Real>, 9> fields = stateFields();
+        const auto cellsBefore = [](size_t sum, const GpuField<Real>& field) { return sum + field.view().size(); };
+        return state.subVec(std::accumulate(fields.begin(), fields.begin() + pressureIndex, size_t(0), cellsBefore), pressure.view().size());
+    }
+
+    /**
      * @brief Launches the copy of the state into an array, field after field in the order of stateFields(), without waiting.
      * @param state stateSize() numbers on the GPU that holds every field.
      * @param hand Carries the copies; it is on that GPU.
@@ -119,6 +132,8 @@ struct FlowFields {
     }
 
 private:
+    static constexpr size_t pressureIndex = 4; ///< Where stateFields() puts the pressure.
+
     /// @brief Calls `visit(field, slice)` for each field of stateFields(), with the part of `state` that is that field's.
     template<typename Visit>
     void forEachStateSlice(const Vec<Real>& state, Visit visit) const {

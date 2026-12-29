@@ -210,10 +210,17 @@ protected:
      * correct for an unconstrained system. A derived class representing a
      * constrained system overrides this to remove whatever component of
      * @p v would violate the constraint (e.g. a divergence-free
-     * projection for an incompressible velocity field).
+     * projection for an incompressible velocity field), or a direction
+     * along which the system neither grows nor shrinks because it is only
+     * a choice of constant (the pressure's mean).
+     *
+     * LyapunovExponent calls it on every deviation as it draws it, and on
+     * every deviation that an interval forms from a deviated path and the
+     * reference path, before the deviations are orthonormalized.
      *
      * @param v    Deviation vector to project, modified in place.
-     * @param hand Handle whose stream the work is enqueued on.
+     * @param hand Handle whose stream the work is enqueued on; the call
+     *             does not wait.
      */
     virtual void projection(Vec<Real>& v, Handle& hand) const {}
 

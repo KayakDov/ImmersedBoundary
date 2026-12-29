@@ -12,6 +12,7 @@
 #include "ODE/TimeSequence.h"
 #include "deviceArrays/headers/Handles.h"
 #include "deviceArrays/headers/Mat.h"
+#include "deviceArrays/headers/Singleton.h"
 #include "deviceArrays/headers/Vec.h"
 #include "deviceArrays/headers/handle.h"
 #include "math/Real3d.h"
@@ -70,7 +71,51 @@ std::vector<double> twoExponentsOf(TimeSequence<double>& sequence, Handles& hand
     return lyapunov.compute(Vec<double>::create(std::vector<double>{1.0, 1.0, 1.0}, handle), intervals, steps, 1e-8, 0.005, 0, euclideanNorm<double>());
 }
 
+/**
+ * @brief A system of two numbers: every step halves the first and leaves the second as it is, so that the second is only a free constant, which projection() removes from every
+ *        deviation. It steps in place only.
+ */
+class HalvingWithAFreeConstant final : public TimeSequence<double> {
+public:
+    /// @param handle Used only during construction.
+    explicit HalvingWithAFreeConstant(Handle& handle) : minusHalf_(Singleton<double>::create(handle)) {
+        minusHalf_.set(-0.5, handle);
+        handle.synch();
+    }
+
+    /// @brief Halves the first number of the point, which is both the current point and the next.
+    void nextPoint(const Vec<double>& currentPoint, Vec<double> nextPoint, Handle& hand, Mat<double>) const override {
+        nextPoint.subVec(0, 1).add(currentPoint.subVec(0, 1), &minusHalf_, &hand);
+    }
+
+protected:
+    /// @brief Sets the second number of the deviation to zero.
+    void projection(Vec<double>& deviation, Handle& hand) const override { deviation.subVec(1, 1).fill(0.0, hand); }
+
+private:
+    Singleton<double> minusHalf_;
+};
+
 }  // namespace
+
+/// @return The one exponent of the two numbers (1, 5) that `sequence` gives over 20 intervals of 10 steps of 0.005, on the handle of `handles`.
+double oneExponentOf(TimeSequence<double>& sequence, Handles& handles) {
+    Handle& hand = handles[0];
+    auto buffer = Mat<double>::create(2, LyapunovExponent<double>::bufferColumns(sequence, 1), hand);
+    auto singletons = Vec<double>::create(LyapunovExponent<double>::numSingletons(1), hand);
+    LyapunovExponent<double> lyapunov(sequence, buffer, singletons, handles);
+    return lyapunov.compute(Vec<double>::create(std::vector<double>{1.0, 5.0}, hand), 20, 10, 1e-3, 0.005, 0, euclideanNorm<double>()).at(0);
+}
+
+/**
+ * @brief Verifies that a direction which the sequence's projection() removes is not in the exponent: the first number of the system above is halved by every step, which is
+ *        an exponent of ln(1/2) over the step size, and the second never changes, which would be an exponent of zero that the largest exponent would be, were it a deviation.
+ */
+TEST(ODELyapunov, AFreeConstantThatTheProjectionRemovesIsNotAnExponent) {
+    Handles handles(1);
+    HalvingWithAFreeConstant halving(handles[0]);
+    EXPECT_NEAR(oneExponentOf(halving, handles), std::log(0.5) / 0.005, 1e-6);
+}
 
 /**
  * @brief Verifies that every interval hands the reference path and every deviated path to the sequence's advanceTogether() in one call, with the steps of the
