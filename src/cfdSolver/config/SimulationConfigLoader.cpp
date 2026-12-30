@@ -622,10 +622,54 @@ std::vector<std::string> singlePrecisionWarmUpProblems(const SimulationConfig& c
                                      singlePrecisionWarmUpLongerThanTheWarmUpProblems(config)});
 }
 
-/// @return What is wrong with the Lyapunov settings and the GPUs to use of `config`: some Lyapunov settings given and not all, fields on more than one GPU where all are given, GPUs to use for one run that is no measurement, a list of engines that does not fit the measurement, warm-up steps in single precision that do not fit it, and the progress of a measurement that the file does not make. Nothing is wrong with a file that gives none.
+/// The three settings that compare the estimates of a measurement, which a file gives together or not at all, as the messages that name them write them.
+constexpr const char* kSettleToleranceSetting = "lyapunov_exponents.stop_early_when_the_estimates_differ_by_less_than";
+constexpr const char* kSettleEverySetting = "lyapunov_exponents.compare_estimates_every_this_many_intervals";
+constexpr const char* kSettleComparedSetting = "lyapunov_exponents.number_of_estimates_compared";
+
+/// @return The paths of the settings that compare estimates which `config` gives, if `given`, and the paths of those that it leaves false otherwise.
+std::vector<std::string> settlingSettings(const SimulationConfig& config, bool given) {
+    std::vector<std::string> paths;
+    if ((config.lyapunov.settleTolerance > 0.0) == given) paths.push_back(kSettleToleranceSetting);
+    if ((config.lyapunov.settleEveryIntervals > 0) == given) paths.push_back(kSettleEverySetting);
+    if ((config.lyapunov.settleEstimatesCompared > 0) == given) paths.push_back(kSettleComparedSetting);
+    return paths;
+}
+
+/// @return What is wrong with a file that gives some of the three settings that compare estimates and not all of them; or nothing.
+std::vector<std::string> partlyGivenSettlingProblems(const SimulationConfig& config) {
+    if (!config.lyapunov.asksAboutSettling() || config.lyapunov.looksForSettling()) return {};
+    return {"The file gives " + plain_text::listedWithAnd(settlingSettings(config, true)) + " but not " + plain_text::listedWithAnd(settlingSettings(config, false)) + ". The three settings that compare "
+            "the estimates of a measurement are given together, or none of them are: give the others, or set these to false."};
+}
+
+/// @return What is wrong with a file that gives the settings that compare estimates and no settings of lyapunov_exponents, so that it makes no measurement and has no estimates to compare; or nothing.
+std::vector<std::string> settlingWithoutAMeasurementProblems(const SimulationConfig& config) {
+    if (!config.lyapunov.looksForSettling() || config.measuresLyapunovExponents()) return {};
+    return {"The file gives " + plain_text::listedWithAnd(settlingSettings(config, true)) + ", but it does not give the settings of lyapunov_exponents, so it makes no measurement and has no estimates to "
+            "compare. Set them to false, or give the settings of lyapunov_exponents."};
+}
+
+/// @return What is wrong with a file whose settings that compare estimates ask for more intervals before every estimate is there than the measurement has, so that it could never end early; or nothing.
+std::vector<std::string> settlingThatCannotEndTheMeasurementProblems(const SimulationConfig& config) {
+    const LyapunovSettings& lyapunov = config.lyapunov;
+    if (!lyapunov.looksForSettling() || !lyapunov.numIntervals) return {};
+    const long long needed = static_cast<long long>(lyapunov.settleEveryIntervals) * lyapunov.settleEstimatesCompared;
+    if (needed <= *lyapunov.numIntervals) return {};
+    return {plain_text::textOf(kSettleEverySetting, " is ", lyapunov.settleEveryIntervals, " and ", kSettleComparedSetting, " is ", lyapunov.settleEstimatesCompared, ", so the estimates are all there only after ",
+                               needed, " intervals, but lyapunov_exponents.number_of_intervals is ", *lyapunov.numIntervals, ", so the measurement could never end early. Ask for at least ", needed,
+                               " intervals, or compare fewer estimates, or keep them closer.")};
+}
+
+/// @return What is wrong with a file that gives the settings that compare estimates: some of them and not all, no measurement to compare the estimates of, or more intervals to wait for than the measurement has; or nothing where it gives none.
+std::vector<std::string> settlingProblems(const SimulationConfig& config) {
+    return plain_text::concatenated({partlyGivenSettlingProblems(config), settlingWithoutAMeasurementProblems(config), settlingThatCannotEndTheMeasurementProblems(config)});
+}
+
+/// @return What is wrong with the Lyapunov settings and the GPUs to use of `config`: some Lyapunov settings given and not all, fields on more than one GPU where all are given, GPUs to use for one run that is no measurement, a list of engines that does not fit the measurement, warm-up steps in single precision that do not fit it, settings that compare estimates that do not fit it, and the progress of a measurement that the file does not make. Nothing is wrong with a file that gives none.
 std::vector<std::string> lyapunovProblems(const SimulationConfig& config) {
     return plain_text::concatenated({partlyGivenLyapunovProblems(config), severalGpuProblems(config), useGpusForOneRunProblems(config), moreEnginesThanPathsProblems(config),
-                                     progressWithoutAMeasurementProblems(config), singlePrecisionWarmUpProblems(config)});
+                                     progressWithoutAMeasurementProblems(config), singlePrecisionWarmUpProblems(config), settlingProblems(config)});
 }
 
 /// @return What is wrong with a file that says "measure_lyapunov_exponents", which earlier versions took for a measurement, and gives no setting of lyapunov_exponents; or nothing.

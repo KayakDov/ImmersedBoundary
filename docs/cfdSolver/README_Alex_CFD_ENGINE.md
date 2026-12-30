@@ -1395,7 +1395,7 @@ Faster than the eigendecomposition, and the same to rounding error. The original
 <a id="section-lyapunov_exponents"></a>
 ### Lyapunov exponents and the attractor dimension (`lyapunov_exponents`)
 
-A file that gives number_of_exponents_to_find, number_of_intervals, time_steps_per_interval, perturbation_length and warm_up_time_steps_before_measuring, and not null, measures the Lyapunov exponents of the flow that the rest of the file describes: "run" makes the measurement in place of a run, and "check_settings" says what the measurement needs and how long it takes. A file that leaves those five null, as they are, does not measure anything, and one that gives some and not all of them is refused. program.use_gpus says where to measure and may stay null. A solver of the measurement needs every field on one GPU: the gpu settings put them there, or program.use_gpus puts a complete solver on each of several GPUs. A measurement writes no file of a run and prints nothing while it goes, so a file that measures may not switch on any setting that writes or prints: leave those out, or give them as false. The one setting of output that a measurement uses is write_lyapunov_progress_every_this_many_intervals, which has it write a file of its progress that can be read while it goes. The program steps the flow, from its restart file if restart.resume_from_this_restart_file names one, together with one perturbed copy of it for each exponent. After every interval the perturbations are made orthonormal again, and an exponent is the average growth rate of its perturbation, per unit of simulated time. The Kaplan-Yorke dimension is found from the exponents in decreasing order; if their sum is not negative it is only a lower bound, printed with >=, and more exponents are needed. A measurement takes (number_of_exponents_to_find + 1) * number_of_intervals * time_steps_per_interval steps of the solver, and the warm-up steps, and prints nothing until it is done, unless a progress file is asked for. Each of those five settings is null until the file gives it, because how long a measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows. The sixth, warm_up_time_steps_taken_in_single_precision, asks for nothing: it is false unless the file gives a number, and then the warm-up takes that many of its first steps in single precision.
+A file that gives number_of_exponents_to_find, number_of_intervals, time_steps_per_interval, perturbation_length and warm_up_time_steps_before_measuring, and not null, measures the Lyapunov exponents of the flow that the rest of the file describes: "run" makes the measurement in place of a run, and "check_settings" says what the measurement needs and how long it takes. A file that leaves those five null, as they are, does not measure anything, and one that gives some and not all of them is refused. program.use_gpus says where to measure and may stay null. A solver of the measurement needs every field on one GPU: the gpu settings put them there, or program.use_gpus puts a complete solver on each of several GPUs. A measurement writes no file of a run and prints nothing while it goes, so a file that measures may not switch on any setting that writes or prints: leave those out, or give them as false. The one setting of output that a measurement uses is write_lyapunov_progress_every_this_many_intervals, which has it write a file of its progress that can be read while it goes. The program steps the flow, from its restart file if restart.resume_from_this_restart_file names one, together with one perturbed copy of it for each exponent. After every interval the perturbations are made orthonormal again, and an exponent is the average growth rate of its perturbation, per unit of simulated time. The Kaplan-Yorke dimension is found from the exponents in decreasing order; if their sum is not negative it is only a lower bound, printed with >=, and more exponents are needed. A measurement takes (number_of_exponents_to_find + 1) * number_of_intervals * time_steps_per_interval steps of the solver at most, fewer if its estimates settle first, and the warm-up steps, and prints nothing until it is done, unless a progress file is asked for. Each of those five settings is null until the file gives it, because how long a measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows. The sixth, warm_up_time_steps_taken_in_single_precision, asks for nothing: it is false unless the file gives a number, and then the warm-up takes that many of its first steps in single precision. The last three, stop_early_when_the_estimates_differ_by_less_than, compare_estimates_every_this_many_intervals and number_of_estimates_compared, ask for nothing either: they are false unless the file gives all three, and then the measurement compares its latest estimates of every exponent, ends once they have settled, and flags in its report the exponents that have not.
 
 #### `lyapunov_exponents.number_of_exponents_to_find`
 
@@ -1409,12 +1409,12 @@ Each exponent needs a perturbed copy of the flow beside the flow itself. The Kap
 
 #### `lyapunov_exponents.number_of_intervals`
 
-**The intervals the run is cut into; each ends by making the perturbations orthonormal again.**
+**The most intervals the run is cut into; each ends by making the perturbations orthonormal again.**
 
 - Type: whole number, at least 1, or null for "not set"
 - Default: `null (not set)`
 
-An exponent is the average, over the intervals, of the growth rate of its perturbation. Use many intervals: the exponents of a run of a few, such as a first check that the program runs, are not to be read. The first interval carries a one-time transient, because the part of the random perturbation that is not divergence free is projected away by the first step. Exponents that come out of decreasing order have not settled, and the report says so.
+An exponent is the average, over the intervals, of the growth rate of its perturbation. Use many intervals: the exponents of a run of a few, such as a first check that the program runs, are not to be read. The first interval carries a one-time transient, because the part of the random perturbation that is not divergence free is projected away by the first step. Exponents that come out of decreasing order have not settled, and the report says so. A measurement takes all of these intervals unless stop_early_when_the_estimates_differ_by_less_than ends it sooner, which it can do only after compare_estimates_every_this_many_intervals times number_of_estimates_compared intervals.
 
 #### `lyapunov_exponents.time_steps_per_interval`
 
@@ -1423,7 +1423,7 @@ An exponent is the average, over the intervals, of the growth rate of its pertur
 - Type: whole number, at least 1, or null for "not set"
 - Default: `null (not set)`
 
-The time that the exponents are averaged over is number_of_intervals * time_steps_per_interval * numerics.time_step_size, and the exponents are per unit of simulated time. The perturbations are made orthonormal again at the end of each interval, so an interval should be short enough that they are still small when it ends.
+The time that the exponents are averaged over is at most number_of_intervals * time_steps_per_interval * numerics.time_step_size, and the exponents are per unit of simulated time. The perturbations are made orthonormal again at the end of each interval, so an interval should be short enough that they are still small when it ends.
 
 #### `lyapunov_exponents.perturbation_length`
 
@@ -1456,3 +1456,41 @@ The warm-up is most of a long measurement. Its first this many steps are taken i
 A flow in single precision rounds differently and follows a path of its own, and it may settle on an attractor that is a little different. The steps that are left of the warm-up, warm_up_time_steps_before_measuring less this number, are what bring the flow onto the attractor of the double precision flow, so leave enough of them, and before relying on this setting compare a short measurement on a coarse grid with and without it.
 
 It may not be more than warm_up_time_steps_before_measuring, numerics.floating_point_precision must be double, and the file must give the other settings of lyapunov_exponents, since only a measurement has a warm-up. The progress file counts the steps of both precisions.
+
+#### `lyapunov_exponents.stop_early_when_the_estimates_differ_by_less_than`
+
+**How little the latest estimates of every exponent must differ by for the measurement to end before number_of_intervals; false takes every interval.**
+
+- Type: false, or a number that is greater than 0; 0 means false
+- Default: `false`
+- Cost: Each estimate is read from the GPUs, which makes the program wait for them, every compare_estimates_every_this_many_intervals intervals: a read of a few numbers, which costs nothing beside intervals of hundreds of steps.
+
+Every compare_estimates_every_this_many_intervals intervals the measurement keeps the exponents that the intervals done give, and compares the latest number_of_estimates_compared of them. It ends once, for every exponent, the largest of those estimates less the smallest is below this value, in the units of the exponents, per unit of simulated time; number_of_intervals is then the most intervals that it takes. The report says how many it took and by how much the latest estimates of each exponent differ, and flags every exponent whose estimates differ by this much or more as not settled, and the Kaplan-Yorke dimension, which is found from them.
+
+An estimate is an average over the intervals done, which changes by less and less as intervals are added whether or not it has reached its value, and a flow that stays in one part of its attractor for a long time looks settled for as long as that lasts. The estimates that are compared should therefore span a good part of the run: for a flow whose growth rates vary without a memory, the error of the last estimate is larger than the spread of the latest ones by about the square root of the intervals done over the intervals that they span. The tolerance should also be well below the differences that the runs are meant to tell apart. In single precision each estimate carries a rounding noise of about 5e-8 times number_of_intervals over the square root of the intervals done, so keep the tolerance well above that.
+
+Give the three settings that compare estimates, stop_early_when_the_estimates_differ_by_less_than, compare_estimates_every_this_many_intervals and number_of_estimates_compared, or none of them. A file that gives none takes every interval, and cannot say which of its exponents have settled, beyond a note when they are out of decreasing order.
+
+#### `lyapunov_exponents.compare_estimates_every_this_many_intervals`
+
+**The intervals between the estimates that are kept and compared for settling; false looks at none.**
+
+- Type: false, or a whole number that is at least 1; 0 means false
+- Default: `false`
+- Cost: An estimate is read from the GPUs after this many intervals, which makes the program wait for them; it should not be 1 for intervals of few steps.
+
+The first estimate is kept after this many intervals, the next after as many again, and so on, and the latest number_of_estimates_compared of them are compared. The measurement cannot end before this times number_of_estimates_compared intervals, so number_of_intervals must be at least that, and the stretch of the run that the compared estimates span is this times one less than number_of_estimates_compared.
+
+Give the three settings that compare estimates, stop_early_when_the_estimates_differ_by_less_than, compare_estimates_every_this_many_intervals and number_of_estimates_compared, or none of them. A file that gives none takes every interval, and cannot say which of its exponents have settled, beyond a note when they are out of decreasing order.
+
+#### `lyapunov_exponents.number_of_estimates_compared`
+
+**How many of the latest estimates are compared for settling; false looks at none.**
+
+- Type: false, or a whole number that is at least 2; 0 means false
+- Default: `false`
+- Cost: Nothing: the estimates are a few numbers each.
+
+The latest this many of the estimates that compare_estimates_every_this_many_intervals keeps are compared, and the oldest is dropped when another is kept. More of them make a stricter test, since every one of them must lie within stop_early_when_the_estimates_differ_by_less_than of the others, and a longer stretch of the run.
+
+Give the three settings that compare estimates, stop_early_when_the_estimates_differ_by_less_than, compare_estimates_every_this_many_intervals and number_of_estimates_compared, or none of them. A file that gives none takes every interval, and cannot say which of its exponents have settled, beyond a note when they are out of decreasing order.

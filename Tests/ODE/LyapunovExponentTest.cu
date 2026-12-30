@@ -279,6 +279,98 @@ TEST(ODELyapunov, AnObserverToldEveryZeroIntervalsIsRefused) {
     EXPECT_TRUE(told.intervalsDone.empty());
 }
 
+/// @return What `lyapunov` finds of Lorenz's two exponents over at most `intervals` intervals of `steps` steps after `warmup` steps, from (1, 1, 1), under `rule` and told to `observer`, where there are any.
+LyapunovEstimate<double> twoExponentsUnderARule(LyapunovExponent<double>& lyapunov, Handle& handle, size_t intervals, size_t steps, size_t warmup, const SettlingRule* rule,
+                                                const LyapunovObserver<double>* observer) {
+    const auto start = Vec<double>::create(std::vector<double>{1.0, 1.0, 1.0}, handle);
+    return lyapunov.measure(start, intervals, steps, 1e-8, 0.005, warmup, euclideanNorm<double>(), observer, rule);
+}
+
+/// @brief Verifies that a measurement given no rule takes every interval, says nothing of settling, and finds what compute() finds.
+TEST(ODELyapunov, AMeasurementWithoutARuleTakesEveryIntervalAndSaysNothingOfSettling) {
+    constexpr size_t intervals = 30, steps = 20, warmup = 100;
+    ObservedLorenz lorenz(kUsualStepSize);
+    const LyapunovEstimate<double> estimate = twoExponentsUnderARule(lorenz.lyapunov, lorenz.handles[0], intervals, steps, warmup, nullptr, nullptr);
+    const std::vector<double> computed = twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], intervals, steps, warmup, nullptr);
+    EXPECT_EQ(estimate.intervalsDone, intervals);
+    EXPECT_TRUE(estimate.spread.empty());
+    EXPECT_TRUE(estimate.settled.empty());
+    EXPECT_FALSE(estimate.allSettled());
+    ASSERT_EQ(estimate.exponents.size(), computed.size());
+    for (size_t index = 0; index < computed.size(); ++index) EXPECT_DOUBLE_EQ(estimate.exponents[index], computed[index]);
+}
+
+/**
+ * @brief Verifies that a rule whose tolerance is met at the first look at which every estimate that it compares is there ends the measurement at that look: with estimates kept every 5
+ *        intervals and 3 compared, that is after 15 intervals, and every exponent is settled.
+ */
+TEST(ODELyapunov, ARuleThatFindsTheEstimatesSettledEndsTheMeasurementAtTheFirstLookThatDoes) {
+    constexpr size_t intervals = 40, steps = 20, warmup = 100;
+    ObservedLorenz lorenz(kUsualStepSize);
+    const SettlingRule rule{5, 3, 1e9};
+    const LyapunovEstimate<double> estimate = twoExponentsUnderARule(lorenz.lyapunov, lorenz.handles[0], intervals, steps, warmup, &rule, nullptr);
+    EXPECT_EQ(estimate.intervalsDone, 15u);
+    EXPECT_TRUE(estimate.allSettled());
+    EXPECT_EQ(estimate.settled, (std::vector<bool>{true, true}));
+    ASSERT_EQ(estimate.spread.size(), 2u);
+    for (const double spread : estimate.spread) EXPECT_TRUE(std::isfinite(spread) && spread >= 0.0);
+}
+
+/// @brief Verifies that the exponents of a measurement that ended early are those of a measurement that is that many intervals long, from the same start and warm-up.
+TEST(ODELyapunov, TheExponentsOfAMeasurementThatEndedEarlyAreThoseOfAMeasurementThatLong) {
+    constexpr size_t intervals = 40, steps = 20, warmup = 100;
+    ObservedLorenz lorenz(kUsualStepSize);
+    const SettlingRule rule{5, 3, 1e9};
+    const LyapunovEstimate<double> early = twoExponentsUnderARule(lorenz.lyapunov, lorenz.handles[0], intervals, steps, warmup, &rule, nullptr);
+    const std::vector<double> shorter = twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], early.intervalsDone, steps, warmup, nullptr);
+    ASSERT_EQ(early.exponents.size(), shorter.size());
+    for (size_t index = 0; index < shorter.size(); ++index) EXPECT_NEAR(early.exponents[index], shorter[index], 1e-9 * (1.0 + std::abs(shorter[index])));
+}
+
+/**
+ * @brief Verifies that a rule whose tolerance is never met takes every interval, finds what compute() finds, and says that no exponent settled and by how much the latest estimates
+ *        differ: looking at the estimates changes none of them.
+ */
+TEST(ODELyapunov, ARuleWhoseToleranceIsNeverMetTakesEveryIntervalAndSaysThatNoExponentSettled) {
+    constexpr size_t intervals = 40, steps = 20, warmup = 100;
+    ObservedLorenz lorenz(kUsualStepSize);
+    const SettlingRule rule{5, 3, 1e-12};
+    const LyapunovEstimate<double> estimate = twoExponentsUnderARule(lorenz.lyapunov, lorenz.handles[0], intervals, steps, warmup, &rule, nullptr);
+    const std::vector<double> computed = twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], intervals, steps, warmup, nullptr);
+    EXPECT_EQ(estimate.intervalsDone, intervals);
+    EXPECT_FALSE(estimate.allSettled());
+    EXPECT_EQ(estimate.settled, (std::vector<bool>{false, false}));
+    ASSERT_EQ(estimate.spread.size(), 2u);
+    for (const double spread : estimate.spread) EXPECT_GT(spread, 1e-12);
+    ASSERT_EQ(estimate.exponents.size(), computed.size());
+    for (size_t index = 0; index < computed.size(); ++index) EXPECT_DOUBLE_EQ(estimate.exponents[index], computed[index]);
+}
+
+/// @brief Verifies that a rule that can never end the measurement, because it needs more intervals than there are, or cannot be used at all, is refused before the warm-up takes a step.
+TEST(ODELyapunov, ARuleThatCannotSettleInTheIntervalsAskedForIsRefusedBeforeTheWarmUpBegins) {
+    ObservedLorenz lorenz(kUsualStepSize);
+    WhatWasTold told;
+    const LyapunovObserver<double> observer = observerKeepingIn(told, 5);
+    const SettlingRule tooLong{10, 5, 1e-3}, noSpacing{0, 5, 1e-3}, noTolerance{5, 3, 0.0};
+    EXPECT_THROW(twoExponentsUnderARule(lorenz.lyapunov, lorenz.handles[0], 40, 20, 250, &tooLong, &observer), std::invalid_argument);
+    EXPECT_THROW(twoExponentsUnderARule(lorenz.lyapunov, lorenz.handles[0], 40, 20, 250, &noSpacing, &observer), std::invalid_argument);
+    EXPECT_THROW(twoExponentsUnderARule(lorenz.lyapunov, lorenz.handles[0], 40, 20, 250, &noTolerance, &observer), std::invalid_argument);
+    EXPECT_TRUE(told.warmUps.empty());
+}
+
+/// @brief Verifies that a rule that needs exactly as many intervals as there are is allowed, and that an observer is told only until the measurement ends.
+TEST(ODELyapunov, AnObserverIsToldOnlyUntilTheMeasurementEndsEarlyAndARuleThatNeedsEveryIntervalIsAllowed) {
+    constexpr size_t steps = 20, warmup = 100;
+    ObservedLorenz lorenz(kUsualStepSize);
+    WhatWasTold told;
+    const LyapunovObserver<double> observer = observerKeepingIn(told, 5);
+    const SettlingRule rule{5, 3, 1e9};
+    const LyapunovEstimate<double> early = twoExponentsUnderARule(lorenz.lyapunov, lorenz.handles[0], 40, steps, warmup, &rule, &observer);
+    EXPECT_EQ(told.intervalsDone, (std::vector<size_t>{5, 10, 15}));
+    EXPECT_EQ(early.intervalsDone, 15u);
+    EXPECT_EQ(twoExponentsUnderARule(lorenz.lyapunov, lorenz.handles[0], 15, steps, warmup, &rule, nullptr).intervalsDone, 15u);
+}
+
 /**
  * @brief Verifies that a warm-up in which the reference path blows up stops the measurement, and says after how many steps of the warm-up it found the path not finite: a step far too
  *        large for the system sends its paths to infinity, and no exponent can be measured from there.

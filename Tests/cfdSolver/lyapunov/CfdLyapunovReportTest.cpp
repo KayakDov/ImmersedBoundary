@@ -64,8 +64,8 @@ void expectPlan(const LyapunovPlan& plan, size_t exponents, size_t intervals, si
     EXPECT_EQ(plan.warmupSteps, warmup);
 }
 
-/// @return A result of `exponents` that the Kaplan-Yorke dimension `dimension` was found from, for a state of 30907000 numbers measured over 1000 time units.
-LyapunovResult resultOf(const std::vector<double>& exponents, double dimension) { return {30907000, 1000.0, exponents, dimension}; }
+/// @return A result of `exponents` that the Kaplan-Yorke dimension `dimension` was found from, for a state of 30907000 numbers measured over 100 intervals, which are 1000 time units, with no verdict on whether they settled.
+LyapunovResult resultOf(const std::vector<double>& exponents, double dimension) { return {30907000, 1000.0, exponents, dimension, 100, {}, {}}; }
 
 /// @return The words of the report for `result` of a run of 100 intervals of 5000 steps of 0.002 on a grid of 150 by 150 by 150 intervals.
 std::string reportOf(const LyapunovResult& result) {
@@ -481,4 +481,192 @@ TEST(CfdLyapunovReportTest, TheReportOfOneOfSeveralRunsWithoutRangesNamesTheRunA
 /// The report of the one run of a file that makes one run does not name a run at all, as before.
 TEST(CfdLyapunovReportTest, TheReportOfTheOnlyRunNamesNoRun) {
     EXPECT_TRUE(contains(reportOf(resultOf({0.25, 0.0, -1.5}, 2.1666)), "Lyapunov exponents of the flow in alex_case.json\n"));
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// A measurement that ends when its estimates settle
+// ------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+/// @return The rule that the latest 5 estimates, kept every 10 intervals, must differ by less than 0.001.
+SettlingRule theRule() { return SettlingRule{10, 5, 1e-3}; }
+
+/// @return The plan of 3 exponents over at most 100 intervals of 5000 steps that ends when the estimates settle by theRule(), or takes every interval if `withTheRule` is false.
+LyapunovPlan planThatMayEndEarly(bool withTheRule = true) {
+    LyapunovPlan plan{3, 100, 5000, 1e-6, 10000, 0};
+    if (withTheRule) plan.settling = theRule();
+    return plan;
+}
+
+/// @return A result of `exponents` after `intervals` intervals of 5000 steps of 0.002, whose latest estimates differ by `spread`, of which `settled` say which settled; its dimension is 2.1666.
+LyapunovResult resultAfter(size_t intervals, const std::vector<double>& exponents, const std::vector<double>& spread, const std::vector<bool>& settled) {
+    return {30907000, static_cast<double>(intervals * 5000) * 0.002, exponents, 2.1666, intervals, spread, settled};
+}
+
+/// @return The result of a run that ended after 40 intervals with all of its three exponents settled.
+LyapunovResult aRunThatSettled() { return resultAfter(40, {0.25, 0.0, -1.5}, {1e-4, 2e-4, 3e-4}, {true, true, true}); }
+
+/// @return The result of a run that ended after 100 intervals with its first and third exponents not settled.
+LyapunovResult aRunThatDidNotSettle() { return resultAfter(100, {0.25, 0.0, -1.5}, {0.004, 1e-4, 0.02}, {false, true, false}); }
+
+/// @return The words of the report of `result`, which came of planThatMayEndEarly(), on the grid of the Alex case, with the lines run together.
+std::string flatReportOf(const LyapunovResult& result) {
+    SimulationConfig config;
+    config.gridIntervals = XYZ<int>(150, 150, 150);
+    config.timeStep = 0.002;
+    return flat(renderLyapunov(result, planThatMayEndEarly(), config, "alex_case.json"));
+}
+
+/// @return The configuration of a file that asks for `runs` runs of at most 100 intervals.
+SimulationConfig configOfRunsOfAtMost100Intervals(int runs) {
+    SimulationConfig config = configOfRuns(runs);
+    config.lyapunov.numIntervals = 100;
+    return config;
+}
+
+/// @return The three runs of the table: the second has its first exponent, and so its dimension, not settled; the first and the third settled.
+std::vector<LyapunovResult> threeRunsOfWhichTheSecondDidNotSettle() {
+    return {resultAfter(40, {0.2, 0.0, -1.0}, {1e-4, 1e-4, 1e-4}, {true, true, true}), resultAfter(100, {0.4, 0.0, -1.0}, {0.01, 1e-4, 1e-4}, {false, true, true}),
+            resultAfter(70, {0.3, 0.0, -1.0}, {1e-4, 1e-4, 1e-4}, {true, true, true})};
+}
+
+}  // namespace
+
+/// The three settings of the configuration make the rule of the plan, in the order that the rule holds them; without them the plan has no rule.
+TEST(CfdLyapunovReportTest, TheSettingsThatCompareEstimatesMakeTheRuleOfThePlan) {
+    EXPECT_FALSE(LyapunovPlan::from(settingsChangedBy([](LyapunovSettings&) {})).settling.has_value());
+    const LyapunovPlan plan = LyapunovPlan::from(settingsChangedBy([](LyapunovSettings& settings) {
+        settings.settleTolerance = 1e-3;
+        settings.settleEveryIntervals = 10;
+        settings.settleEstimatesCompared = 5;
+    }));
+    ASSERT_TRUE(plan.settling.has_value());
+    EXPECT_EQ(plan.settling->everyIntervals, 10u);
+    EXPECT_EQ(plan.settling->estimatesCompared, 5u);
+    EXPECT_EQ(plan.settling->tolerance, 1e-3);
+}
+
+/// Some of the three settings and not all make no plan, and the message says that they are given together.
+TEST(CfdLyapunovReportTest, SomeOfTheSettingsThatCompareEstimatesAndNotAllAreRefused) {
+    expectRefusal([](LyapunovSettings& settings) { settings.settleTolerance = 1e-3; }, "given together");
+    expectRefusal([](LyapunovSettings& settings) { settings.settleEveryIntervals = 10; settings.settleEstimatesCompared = 5; }, "given together");
+}
+
+/// A rule that needs more intervals before every estimate is there than the plan has could never end the measurement, so the plan is refused and the message says so.
+TEST(CfdLyapunovReportTest, ARuleThatCouldNeverEndTheMeasurementIsRefused) {
+    expectRefusal([](LyapunovSettings& settings) { settings.settleTolerance = 1e-3; settings.settleEveryIntervals = 30; settings.settleEstimatesCompared = 4; }, "could never end early");
+    EXPECT_NO_THROW(LyapunovPlan::from(settingsChangedBy([](LyapunovSettings& settings) { settings.settleTolerance = 1e-3; settings.settleEveryIntervals = 25; settings.settleEstimatesCompared = 4; })));
+}
+
+/// A rule that cannot be used, such as one that compares one estimate, is refused when the plan is checked.
+TEST(CfdLyapunovReportTest, ARuleThatCannotBeUsedIsRefusedWhenThePlanIsChecked) {
+    LyapunovPlan plan = planThatMayEndEarly();
+    plan.settling = SettlingRule{10, 1, 1e-3};
+    EXPECT_THROW(plan.requireUsable(), std::invalid_argument);
+    plan.settling = SettlingRule{10, 5, 0.0};
+    EXPECT_THROW(plan.requireUsable(), std::invalid_argument);
+    plan.settling = theRule();
+    EXPECT_NO_THROW(plan.requireUsable());
+}
+
+/// A measurement that may end early takes at most the steps that it is announced to take, and the announcement says when it ends sooner; one that takes every interval says neither.
+TEST(CfdLyapunovReportTest, TheAnnouncementSaysAtMostAndWhenTheMeasurementEndsSooner) {
+    const std::string announced = flat(announceLyapunov(planThatMayEndEarly(), 1));
+    expectContainsAll(announced, {"takes at most 2010000 steps of the solver", "It ends sooner if the latest 5 estimates of every exponent, kept every 10 intervals, differ by less than 0.001."});
+    const std::string plain = flat(announceLyapunov(planThatMayEndEarly(false), 1));
+    EXPECT_FALSE(contains(plain, "at most")) << plain;
+    EXPECT_FALSE(contains(plain, "ends sooner")) << plain;
+}
+
+/// The report of a run that ended early says how many intervals it took of the most that were allowed, and the time that they come to.
+TEST(CfdLyapunovReportTest, TheReportSaysHowManyIntervalsAnEarlyEndTookOfTheMostAllowed) {
+    EXPECT_TRUE(contains(flatReportOf(aRunThatSettled()), "Run: 40 of at most 100 intervals of 5000 steps of 0.002 = 400 time units")) << flatReportOf(aRunThatSettled());
+    EXPECT_TRUE(contains(flatReportOf(aRunThatDidNotSettle()), "Run: 100 of at most 100 intervals of 5000 steps of 0.002 = 1000 time units")) << flatReportOf(aRunThatDidNotSettle());
+}
+
+/// A run that settled says so, after how many intervals, and by how much the latest estimates of the exponent that moved most differ; every exponent says by how much its own differ, and nothing is flagged.
+TEST(CfdLyapunovReportTest, ARunThatSettledSaysSoAndFlagsNothing) {
+    const std::string report = flatReportOf(aRunThatSettled());
+    expectContainsAll(report, {"Settled after 40 intervals: the latest 5 estimates of every exponent, kept every 10 intervals, differ by less than 0.001, by 0.0003 at most.",
+                               "lambda 1 = 0.25 (its latest estimates differ by 0.0001)", "lambda 2 = 0 (its latest estimates differ by 0.0002)",
+                               "lambda 3 = -1.5 (its latest estimates differ by 0.0003)", "Kaplan-Yorke dimension = 2.1666"});
+    EXPECT_FALSE(contains(report, "NOT SETTLED")) << report;
+}
+
+/// Each exponent that did not settle is flagged on its own line with by how much its latest estimates differ, and an exponent that did settle beside it is not.
+TEST(CfdLyapunovReportTest, EachExponentThatDidNotSettleIsFlaggedOnItsOwnLine) {
+    const std::string report = flatReportOf(aRunThatDidNotSettle());
+    expectContainsAll(report, {"lambda 1 = 0.25 NOT SETTLED: its latest estimates differ by 0.004", "lambda 2 = 0 (its latest estimates differ by 0.0001)",
+                               "lambda 3 = -1.5 NOT SETTLED: its latest estimates differ by 0.02"});
+}
+
+/// The dimension is flagged when any exponent did not settle, since it is found from them, and not when they all did.
+TEST(CfdLyapunovReportTest, TheDimensionIsFlaggedWhenAnyExponentDidNotSettle) {
+    EXPECT_TRUE(contains(flatReportOf(aRunThatDidNotSettle()), "Kaplan-Yorke dimension = 2.1666 NOT SETTLED: it is found from exponents that have not settled")) << flatReportOf(aRunThatDidNotSettle());
+    EXPECT_FALSE(contains(flatReportOf(aRunThatSettled()), "found from exponents that have not settled")) << flatReportOf(aRunThatSettled());
+}
+
+/// A summary names the exponents that did not settle, in how many intervals, and by how much the worst of them still differs, and says not to rely on them or the dimension.
+TEST(CfdLyapunovReportTest, ASummaryNamesTheExponentsThatDidNotSettleAndSaysNotToRelyOnThem) {
+    EXPECT_TRUE(contains(flatReportOf(aRunThatDidNotSettle()),
+                         "NOT SETTLED: lambda 1 and lambda 3 did not settle in the 100 intervals taken: the latest 5 estimates of every exponent, kept every 10 intervals, still differ by 0.001 or more, "
+                         "by up to 0.02. Take more intervals before relying on them or on the dimension.")) << flatReportOf(aRunThatDidNotSettle());
+}
+
+/// The sentence that the report and the progress file share is what unsettledSentence() gives; it is empty when every exponent settled, and when the plan has no rule.
+TEST(CfdLyapunovReportTest, TheSentenceOnTheExponentsThatDidNotSettleIsEmptyWhenNoneDidAndWhenThePlanHasNoRule) {
+    EXPECT_EQ(unsettledSentence(aRunThatSettled(), planThatMayEndEarly()), "");
+    EXPECT_EQ(unsettledSentence(aRunThatDidNotSettle(), planThatMayEndEarly(false)), "");
+    EXPECT_NE(unsettledSentence(aRunThatDidNotSettle(), planThatMayEndEarly()), "");
+}
+
+/// A run that compared no estimates, which is the one of a plan without a rule, says nothing of settling and flags nothing, as before.
+TEST(CfdLyapunovReportTest, ARunThatComparedNoEstimatesSaysNothingOfSettling) {
+    const std::string report = reportOf(resultOf({0.25, 0.0, -1.5}, 2.1666));
+    EXPECT_FALSE(contains(report, "NOT SETTLED")) << report;
+    EXPECT_FALSE(contains(report, "Settled after")) << report;
+    EXPECT_FALSE(contains(report, "its latest estimates")) << report;
+    EXPECT_FALSE(contains(report, "at most")) << report;
+}
+
+/// In the table over runs a value that did not settle is marked with a star, in its row; the values that did settle are not.
+TEST(CfdLyapunovReportTest, AValueThatDidNotSettleIsMarkedWithAStarInItsRow) {
+    const std::string report = renderLyapunovRuns(threeRunsOfWhichTheSecondDidNotSettle(), configOfRunsOfAtMost100Intervals(3), "alex_case.json");
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "1"), (std::vector<std::string>{"1", "2.1666", "0.2", "0", "-1"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "2"), (std::vector<std::string>{"2", "2.1666*", "0.4*", "0", "-1"})) << report;
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "3"), (std::vector<std::string>{"3", "2.1666", "0.3", "0", "-1"})) << report;
+}
+
+/// The mean and the deviation of a column are marked when any run's value in that column did not settle, since they are made of it.
+TEST(CfdLyapunovReportTest, TheMeanAndTheDeviationOfAColumnAreMarkedWhenAnyRunDidNotSettleItsValue) {
+    const std::string report = renderLyapunovRuns(threeRunsOfWhichTheSecondDidNotSettle(), configOfRunsOfAtMost100Intervals(3), "alex_case.json");
+    EXPECT_EQ(wordsOfTheLineThatBegins(report, "mean"), (std::vector<std::string>{"mean", "2.1666*", "0.3*", "0", "-1"})) << report;
+    const std::vector<std::string> deviation = wordsOfTheLineThatBegins(report, "deviation");
+    ASSERT_EQ(deviation.size(), 5u) << report;
+    EXPECT_EQ(deviation[1], "0*") << "the dimension is the same in every run, so its deviation is 0, and it is made of a value that did not settle: " << report;
+    EXPECT_EQ(deviation[2].back(), '*') << report;
+    EXPECT_EQ(deviation[3], "0") << report;
+    EXPECT_EQ(deviation[4], "0") << report;
+}
+
+/// The note under the table says what a star marks and which runs have a value that did not settle, and how many intervals each run took of the most that the file allows.
+TEST(CfdLyapunovReportTest, TheNoteUnderTheTableSaysWhatAStarMarksWhichRunsHaveOneAndHowManyIntervalsEachTook) {
+    const std::string report = flat(renderLyapunovRuns(threeRunsOfWhichTheSecondDidNotSettle(), configOfRunsOfAtMost100Intervals(3), "alex_case.json"));
+    expectContainsAll(report, {"* marks a value that has not settled", "Runs with a value that has not settled: 2.", "Intervals taken, of at most 100, in the order of the runs: 40, 100, 70."});
+}
+
+/// A table whose runs all settled has no stars and no note on them, but still says how many intervals each run took.
+TEST(CfdLyapunovReportTest, ATableOfRunsThatAllSettledHasNoStarsAndStillSaysTheIntervalsTaken) {
+    const std::vector<LyapunovResult> results = {resultAfter(40, {0.2, 0.0, -1.0}, {1e-4, 1e-4, 1e-4}, {true, true, true}), resultAfter(60, {0.3, 0.0, -1.0}, {1e-4, 1e-4, 1e-4}, {true, true, true})};
+    const std::string report = flat(renderLyapunovRuns(results, configOfRunsOfAtMost100Intervals(2), "alex_case.json"));
+    EXPECT_FALSE(contains(report, "*")) << report;
+    EXPECT_TRUE(contains(report, "Intervals taken, of at most 100, in the order of the runs: 40, 60.")) << report;
+}
+
+/// A table of runs that compared no estimates, as the tables of the plans without a rule do, has no stars and says nothing of the intervals taken.
+TEST(CfdLyapunovReportTest, ATableOfRunsThatComparedNoEstimatesHasNoStarsAndNoNoteOnIntervals) {
+    const std::string report = flat(reportOfRuns(threeRuns()));
+    EXPECT_FALSE(contains(report, "*")) << report;
+    EXPECT_FALSE(contains(report, "Intervals taken")) << report;
 }

@@ -250,6 +250,43 @@ std::vector<Real> compute(const Vec<Real>& initialPoint, size_t numIntervals,
   and `std::runtime_error` if an exponent is not finite (the usual cause is
   a norm that measured a deviation as zero length).
 
+### Ending early when the estimates settle
+
+`measure` does what `compute` does, and says more about what it found. It takes a
+`const SettlingRule*`, which is null to take every interval, and an observer, which is null
+to tell nothing, and returns a `LyapunovEstimate<Real>`: the exponents, how many intervals
+were taken, and, if there was a rule, for each exponent by how much its latest estimates
+differ (`spread`) and whether they differ by less than the tolerance (`settled`).
+
+```cpp
+struct SettlingRule { size_t everyIntervals; size_t estimatesCompared; double tolerance; };
+
+LyapunovEstimate<Real> measure(const Vec<Real>& initialPoint, size_t numIntervals,
+                               size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps,
+                               const Norm<Real>& norm, const LyapunovObserver<Real>* observer,
+                               const SettlingRule* rule) const;
+```
+
+After every `everyIntervals` intervals the exponents that the intervals done give are read
+(which makes the host wait for the GPUs) and kept, and the latest `estimatesCompared` of them are
+compared. The measurement ends at the first look at which, for every exponent, the largest of
+those estimates less the smallest is below `tolerance` (in the units of the exponents). So
+`numIntervals` is then the most that it takes, and the earliest that it can end is after
+`everyIntervals * estimatesCompared` intervals: a rule that needs more than `numIntervals` is
+refused with `std::invalid_argument` before the warm-up begins. The class that keeps the estimates
+is `SettledEstimates<Real>` in `SettledEstimates.h`, which needs no GPU.
+
+The running products on the device fold in 1/T with T the time of all `numIntervals`, so an
+estimate after fewer intervals is the logarithm of the product times `numIntervals / intervalsDone`.
+In single precision each interval rounds twice, which puts about `5e-8 * numIntervals / sqrt(intervalsDone)`
+of noise on an estimate, per unit of time: keep the tolerance well above it.
+
+A cumulative average changes by less and less whether or not it has reached its value, and a flow
+that stays in one part of its attractor looks settled for as long as it stays. For a flow whose
+growth rates vary without a memory, the error of the last estimate is larger than the spread of the
+latest ones by about `sqrt(intervalsDone / intervalsSpannedByTheWindow)`, so let the estimates that
+are compared span a good part of the run.
+
 ### Choice of norm
 
 Gram-Schmidt and the reset are always Euclidean, so every perturbation is
@@ -351,6 +388,13 @@ All methods must be called from the same GUI thread.
 | `ODELyapunov.ComputesLorenzLargestExponent` | λ₁ ≈ 0.9056 for a single exponent, under the Euclidean norm and under `Norm1d(0)`; 2500 intervals of 20 steps, h = 0.005, tolerance 0.08. |
 | `ODELyapunov.ComputesLorenzTopThreeExponents` | The top three exponents: λ₁ ≈ 0.9056, λ₂ ≈ 0, descending order, and a sum equal to the trace of the Jacobian, −(σ + 1 + β) = −41/3. |
 | `ODELyapunov.ComputesLorenzTopThreeExponentsUnderPseudoNorms` | The same, measuring growth with `Norm1d(0)` and `NormRows(0, 2)`; the trace check is loosened to 0.05. |
+| `ODELyapunov.AMeasurementWithoutARuleTakesEveryIntervalAndSaysNothingOfSettling` | `measure` without a rule takes every interval and has no spreads or verdicts. |
+| `ODELyapunov.ARuleThatFindsTheEstimatesSettledEndsTheMeasurementAtTheFirstLookThatDoes` | A rule that is met at its first full window ends the measurement there, with every exponent settled. |
+| `ODELyapunov.TheExponentsOfAMeasurementThatEndedEarlyAreThoseOfAMeasurementThatLong` | The exponents of a measurement that ended early are those of a measurement of that many intervals. |
+| `ODELyapunov.ARuleWhoseToleranceIsNeverMetTakesEveryIntervalAndSaysThatNoExponentSettled` | A tolerance that is never met takes every interval and flags every exponent. |
+| `ODELyapunov.ARuleThatCannotSettleInTheIntervalsAskedForIsRefusedBeforeTheWarmUpBegins` | A rule that needs more intervals than are asked for is refused before anything is run. |
+| `ODELyapunov.AnObserverIsToldOnlyUntilTheMeasurementEndsEarlyAndARuleThatNeedsEveryIntervalIsAllowed` | The observer is told up to the interval at which the measurement ended; a rule that needs all the intervals is allowed. |
+| `ODESettledEstimates.*` | The 17 tests of `SettledEstimates`: rule validation, the window, strict "<", every number settling, spreads. No GPU. |
 | `ODENorm.TheEuclideanNormIsTheLengthOfTheWholeVector` | `euclideanNorm` of (3, 4, 12) is 13. |
 | `ODENorm.OneEntryIsMeasuredByItsAbsoluteValue` | `Norm1d(i)` of (−3, 4, −12) is 3, 4 and 12 for i = 0, 1, 2. |
 | `ODENorm.OneEntryInSinglePrecisionIsMeasuredToo` | `Norm1d(1)` of (1, −2.5, 3) in `float` is 2.5. |

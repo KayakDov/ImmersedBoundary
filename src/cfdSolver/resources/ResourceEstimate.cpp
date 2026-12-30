@@ -548,14 +548,14 @@ std::string whoTakesTheSteps(const Estimate& estimate) {
 /// @return The sentence on how many steps all the runs take, when the file asks for several, with a space before it; otherwise nothing.
 std::string stepsOfAllTheRuns(const Estimate& estimate) {
     if (estimate.runs <= 1) return "";
-    return " The file asks for " + describeTheRuns(estimate) + ", so " + whoTakesTheSteps(estimate) + " takes " + (estimate.measurement ? "" : "up to ") +
+    return " The file asks for " + describeTheRuns(estimate) + ", so " + whoTakesTheSteps(estimate) + " takes " + (estimate.measurement && !estimate.measurement->settling ? "" : "up to ") +
            std::to_string((long long)estimate.runsInARow() * estimate.steps) + " in all.";
 }
 
 /// @return The part of the sentence on a measurement's steps that says where the number comes from: the warm-up, and the paths of every interval.
 std::string whereTheStepsOfAMeasurementComeFrom(const LyapunovPlan& plan) {
     return std::to_string(plan.warmupSteps) + " of warm-up (lyapunov_exponents.warm_up_time_steps_before_measuring) and then " + std::to_string(plan.numExponents) +
-           " + 1 paths (the flow, and a perturbed copy of it for each of lyapunov_exponents.number_of_exponents_to_find) times " + std::to_string(plan.numIntervals) +
+           " + 1 paths (the flow, and a perturbed copy of it for each of lyapunov_exponents.number_of_exponents_to_find) times " + plan.atMostIfItMayEndEarly() + std::to_string(plan.numIntervals) +
            " intervals times " + std::to_string(plan.stepsPerInterval) + " steps";
 }
 
@@ -586,9 +586,10 @@ std::string singlePrecisionWarmUpSentence(const LyapunovPlan& plan) {
 /// @return The sentence that says how many steps a measurement of the Lyapunov exponents takes, where the number comes from, how the engines share them if there are several, and the simulated time that the exponents are averaged over.
 std::string measurementStepsSentence(const Estimate& estimate) {
     const LyapunovPlan& plan = *estimate.measurement;
-    return "Time steps: " + std::to_string(plan.solverSteps()) + " steps of the solver" + (estimate.engines() > 1 ? " in all" : "") + ", which are " + whereTheStepsOfAMeasurementComeFrom(plan) + "." +
-           singlePrecisionWarmUpSentence(plan) + enginesSharePathsSentence(estimate) + unequalSharesSentence(estimate) + " The exponents are averaged over the simulated time of the intervals, " +
-           shortNumber((double)(plan.numIntervals * plan.stepsPerInterval) * estimate.timeStep) + "." + startUpSentence(estimate.startUp, "lyapunov_exponents.warm_up_time_steps_before_measuring") + stepsOfAllTheRuns(estimate) +
+    return "Time steps: " + plan.atMostIfItMayEndEarly() + std::to_string(plan.solverSteps()) + " steps of the solver" + (estimate.engines() > 1 ? " in all" : "") + ", which are " +
+           whereTheStepsOfAMeasurementComeFrom(plan) + "." + plan.endsSoonerSentence() + singlePrecisionWarmUpSentence(plan) + enginesSharePathsSentence(estimate) + unequalSharesSentence(estimate) +
+           " The exponents are averaged over the simulated time of the intervals, " + plan.atMostIfItMayEndEarly() + shortNumber((double)(plan.numIntervals * plan.stepsPerInterval) * estimate.timeStep) + "." +
+           startUpSentence(estimate.startUp, "lyapunov_exponents.warm_up_time_steps_before_measuring") + stepsOfAllTheRuns(estimate) +
            " How long the steps take depends on the GPU and the grid, which the settings do not say.";
 }
 

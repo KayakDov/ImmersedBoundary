@@ -99,7 +99,8 @@ constexpr int kNoCheckpointsWhileRunning = std::numeric_limits<int>::max();
  * @brief What a measurement of the Lyapunov exponents is asked to do: the settings of lyapunov_exponents. Every member is absent until the file gives it, because how long a
  * measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows. The list of engines and the steps in single precision are the exceptions
  * that ask nothing: the list says where the measurement is done, and a file that leaves it out is measured by one solver, on the GPU that the gpu settings name; the steps say how the
- * warm-up is taken, and a file that leaves them out takes every step in the precision of the run.
+ * warm-up is taken, and a file that leaves them out takes every step in the precision of the run; the three settings that compare estimates say whether the measurement may end
+ * before its last interval, and a file that leaves them out takes every interval.
  */
 struct LyapunovSettings {
     std::optional<int> numExponents;     ///< How many of the largest exponents to find.
@@ -113,6 +114,22 @@ struct LyapunovSettings {
 
     /// Of the warm-up steps, how many are taken first in single precision, which is faster, before the rest of them and the measurement are taken in the precision of the run, which must be double; 0 takes none, which the file writes as false or 0.
     int singlePrecisionWarmupSteps = 0;
+
+    /// How little the latest estimates of every exponent must differ by for them to have settled, which ends the measurement before its last interval and, for the exponents that have not settled by then, is said in the report; 0 takes every interval and
+    /// does not look, which the file writes as false or 0. The three settings that compare estimates are given together or not at all.
+    double settleTolerance = 0.0;
+
+    /// The intervals between the estimates that are kept and compared; 0 when settling is not looked at, which the file writes as false or 0.
+    int settleEveryIntervals = 0;
+
+    /// How many of the latest estimates are compared; 0 when settling is not looked at, which the file writes as false or 0.
+    int settleEstimatesCompared = 0;
+
+    /// @return Whether the file gives all three settings that compare estimates, so that the measurement compares them.
+    bool looksForSettling() const { return settleTolerance > 0.0 && settleEveryIntervals > 0 && settleEstimatesCompared > 0; }
+
+    /// @return Whether the file gives any of the three settings that compare estimates, which it must then give all of.
+    bool asksAboutSettling() const { return settleTolerance > 0.0 || settleEveryIntervals > 0 || settleEstimatesCompared > 0; }
 
     /// @return Whether the file gives every setting, which a measurement needs.
     bool isComplete() const { return numExponents.has_value() && numIntervals.has_value() && stepsPerInterval.has_value() && epsilon.has_value() && warmupSteps.has_value(); }

@@ -8,6 +8,7 @@
 #ifndef CFDSOLVER_CFDLYAPUNOV_H
 #define CFDSOLVER_CFDLYAPUNOV_H
 
+#include <algorithm>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -23,9 +24,29 @@
  */
 struct LyapunovResult {
     size_t stateSize;              ///< The numbers in a state of the flow.
-    double timeMeasured;           ///< The simulated time the exponents are averaged over: intervals times steps per interval times the time step.
+    double timeMeasured;           ///< The simulated time the exponents are averaged over: the intervals taken times steps per interval times the time step.
     std::vector<double> exponents; ///< Per unit of simulated time, in the order of the perturbations: largest first once the run has settled.
     double dimension;              ///< The Kaplan-Yorke dimension of the exponents; as many as there are exponents if their sum is not negative, which makes it a lower bound.
+    size_t intervalsTaken;         ///< The intervals that the exponents are averaged over: all that the plan asks for, or fewer if the estimates settled first.
+    std::vector<double> spread;    ///< For each exponent, the largest of its latest estimates less the smallest; empty if the measurement did not compare estimates.
+    std::vector<bool> settled;     ///< For each exponent, whether its latest estimates differ by less than the tolerance of the plan; empty if the measurement did not compare estimates.
+
+    /// @return Whether the measurement compared estimates, so that `spread` and `settled` say something.
+    bool comparedEstimates() const { return !settled.empty(); }
+
+    /// @return Whether the measurement compared estimates and the exponent at `index`, counting from zero, did not settle; false if it did not compare them, since nothing is then known.
+    bool isUnsettled(size_t index) const { return comparedEstimates() && !settled.at(index); }
+
+    /// @return Whether the measurement compared estimates and some exponent did not settle, which leaves the Kaplan-Yorke dimension, which is found from them, unsettled too.
+    bool anyUnsettled() const { return std::find(settled.begin(), settled.end(), false) != settled.end(); }
+
+    /// @return The names of the exponents that did not settle, such as "lambda 1" and "lambda 3", in their order; none if all settled or the measurement did not compare estimates.
+    std::vector<std::string> unsettledNames() const {
+        std::vector<std::string> names;
+        for (size_t index = 0; index < exponents.size(); ++index)
+            if (isUnsettled(index)) names.push_back("lambda " + std::to_string(index + 1));
+        return names;
+    }
 };
 
 /**
@@ -114,9 +135,16 @@ resource_estimate::SpeedMeasurement measureLyapunovSpeed(const SimulationConfig&
 /// @ingroup cfd_solver
 /// @param plan What is asked.
 /// @param engines How many solvers share the paths of the measurement; one if the configuration does not list the GPU of each engine.
-/// @return What the cfdSolver program says before it starts to measure: how many steps of the solver the measurement takes, and, for several engines, how long it takes in steps, because
-/// they step at the same time.
+/// @return What the cfdSolver program says before it starts to measure: how many steps of the solver the measurement takes, at most if the plan ends it when its estimates settle, and, for
+/// several engines, how long it takes in steps, because they step at the same time.
 std::string announceLyapunov(const LyapunovPlan& plan, size_t engines);
+
+/// @ingroup cfd_solver
+/// @param result What was measured.
+/// @param plan What was asked.
+/// @return The sentence that says which exponents of `result` did not settle in the intervals that it took, by how much their latest estimates still differ, and that neither they nor the
+/// dimension are to be relied on; empty if every exponent settled, or the plan has no rule on when they settle, so that nothing is known of it.
+std::string unsettledSentence(const LyapunovResult& result, const LyapunovPlan& plan);
 
 /// @ingroup cfd_solver
 /// @param config The configuration that the flow comes from.

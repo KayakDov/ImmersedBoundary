@@ -54,13 +54,17 @@ LyapunovObserver<Real> observerOf(const LyapunovProgress& progress, size_t warmu
             }};
 }
 
-/// @return The exponents of the flow from `start`, which has taken the warm-up steps that `plan` takes in single precision, that `plan` asks for, per unit of time, largest first, told to `progress` if there is one; `timeStep` is the time that one step takes.
+/// @return The rule of `plan` for when the estimates have settled, to give to the measurement; none if the plan has no rule, which takes every interval.
+const SettlingRule* ruleOf(const LyapunovPlan& plan) { return plan.settling ? &*plan.settling : nullptr; }
+
+/// @return The estimate of the exponents of the flow from `start`, which has taken the warm-up steps that `plan` takes in single precision, that `plan` asks for, per unit of time, largest first, told to `progress` if there is one; `timeStep` is the time that one step takes. The estimate says which exponents settled if `plan` has a rule.
 template<typename Real>
-std::vector<Real> computeFrom(const LyapunovExponent<Real>& lyapunov, const Vec<Real>& start, const LyapunovPlan& plan, Real timeStep, const LyapunovProgress* progress) {
+LyapunovEstimate<Real> estimateFrom(const LyapunovExponent<Real>& lyapunov, const Vec<Real>& start, const LyapunovPlan& plan, Real timeStep, const LyapunovProgress* progress) {
     const Real epsilon = static_cast<Real>(plan.epsilon);
     const size_t warmup = plan.warmupStepsInThePrecisionOfTheRun();
-    if (!progress) return lyapunov.compute(start, plan.numIntervals, plan.stepsPerInterval, epsilon, timeStep, warmup, euclideanNorm<Real>());
-    return lyapunov.compute(start, plan.numIntervals, plan.stepsPerInterval, epsilon, timeStep, warmup, euclideanNorm<Real>(), observerOf<Real>(*progress, plan.singlePrecisionWarmupSteps));
+    if (!progress) return lyapunov.measure(start, plan.numIntervals, plan.stepsPerInterval, epsilon, timeStep, warmup, euclideanNorm<Real>(), nullptr, ruleOf(plan));
+    const LyapunovObserver<Real> observer = observerOf<Real>(*progress, plan.singlePrecisionWarmupSteps);
+    return lyapunov.measure(start, plan.numIntervals, plan.stepsPerInterval, epsilon, timeStep, warmup, euclideanNorm<Real>(), &observer, ruleOf(plan));
 }
 
 /// @return The steps that the warm-up in single precision takes between two tellings of `progress`: as many as `everyIntervals` intervals take, or all of them in one stretch if nothing is told.
@@ -153,14 +157,22 @@ std::vector<Real> flowBeforeTheMeasurement(const SimulationConfig& config, const
     return startedUpFlow<Real>(config);
 }
 
-/// @return The exponents of `sequence` that `plan` asks for, per unit of time, largest first, told to `progress` if there is one; `timeStep` is the time that one step of the sequence takes, and `before` is the flow that the start-up and the warm-up in single precision left, if they took steps.
+/// @return The estimate of the exponents of `sequence` that `plan` asks for, per unit of time, largest first, told to `progress` if there is one; `timeStep` is the time that one step of the sequence takes, and `before` is the flow that the start-up and the warm-up in single precision left, if they took steps.
 template<typename Real>
-std::vector<Real> exponentsOf(CfdTimeSequence<Real>& sequence, const LyapunovPlan& plan, Real timeStep, const LyapunovProgress* progress, const std::vector<Real>& before) {
+LyapunovEstimate<Real> estimateOf(CfdTimeSequence<Real>& sequence, const LyapunovPlan& plan, Real timeStep, const LyapunovProgress* progress, const std::vector<Real>& before) {
     Handles hands(plan.numExponents, sequence.gpuIndex());
     Mat<Real> buffer = Mat<Real>::create(sequence.stateSize(), LyapunovExponent<Real>::bufferColumns(sequence, plan.numExponents), hands[0]);
     Vec<Real> singletons = Vec<Real>::create(LyapunovExponent<Real>::numSingletons(plan.numExponents), hands[0]);
     const LyapunovExponent<Real> lyapunov(sequence, buffer, singletons, hands);
-    return computeFrom(lyapunov, startingPointAfter(sequence, hands[0], before), plan, timeStep, progress);
+    return estimateFrom(lyapunov, startingPointAfter(sequence, hands[0], before), plan, timeStep, progress);
+}
+
+/// @return The result of a measurement that took the intervals of `estimate` of the flow of `stateSize` numbers that takes `timeStep` for a step, with the exponents and the Kaplan-Yorke dimension in doubles and what the estimate says of which exponents settled.
+template<typename Real>
+LyapunovResult resultOfTheEstimate(const LyapunovEstimate<Real>& estimate, size_t stateSize, const LyapunovPlan& plan, double timeStep) {
+    const double timeMeasured = static_cast<double>(estimate.intervalsDone * plan.stepsPerInterval) * timeStep;
+    return {stateSize, timeMeasured, std::vector<double>(estimate.exponents.begin(), estimate.exponents.end()), static_cast<double>(AttractorDim<Real>::kaplanYorke(estimate.exponents)),
+            estimate.intervalsDone, estimate.spread, estimate.settled};
 }
 
 /// @return The measurement that `plan` asks for, in numbers of type `Real`, told to `progress` if there is one. The start-up and the warm-up steps in single precision come first, before the solver of the measurement is built.
@@ -168,9 +180,8 @@ template<typename Real>
 LyapunovResult measureIn(const SimulationConfig& config, const LyapunovPlan& plan, const LyapunovProgress* progress) {
     const std::vector<Real> before = flowBeforeTheMeasurement<Real>(config, plan, progress);
     const std::unique_ptr<CfdTimeSequence<Real>> sequence = sequenceOf<Real>(config);
-    const std::vector<Real> exponents = exponentsOf(*sequence, plan, static_cast<Real>(config.timeStep), progress, before);
-    return {sequence->stateSize(), static_cast<double>(plan.numIntervals * plan.stepsPerInterval) * config.timeStep,
-            std::vector<double>(exponents.begin(), exponents.end()), static_cast<double>(AttractorDim<Real>::kaplanYorke(exponents))};
+    const LyapunovEstimate<Real> estimate = estimateOf(*sequence, plan, static_cast<Real>(config.timeStep), progress, before);
+    return resultOfTheEstimate(estimate, sequence->stateSize(), plan, config.timeStep);
 }
 
 /// @return The measurement that `plan` asks for, in the precision of `config`, told to `progress` if there is one.

@@ -47,7 +47,8 @@ std::string notIncluded(const SimulationConfig& config) {
 /// @return The sentence on how long all the runs take, when the file asks for several, with a space before it; otherwise nothing.
 std::string timeOfAllTheRuns(const Estimate& estimate, double secondsOfOneRun) {
     if (estimate.runs <= 1) return "";
-    return " The file asks for " + describeTheRuns(estimate) + ", so about " + humanDuration(secondsOfOneRun * (double)estimate.runsInARow()) + " in all.";
+    const bool mayEndEarly = estimate.measurement && estimate.measurement->settling;
+    return " The file asks for " + describeTheRuns(estimate) + ", so " + (mayEndEarly ? "up to " : "") + "about " + humanDuration(secondsOfOneRun * (double)estimate.runsInARow()) + " in all.";
 }
 
 } // namespace
@@ -216,9 +217,10 @@ std::string onTheBusiestEngine(const Estimate& estimate) {
 /// @return The paragraph on how long the measurement of the Lyapunov exponents takes: the steps of the warm-up and of each path that the busiest engine has, and how long all the measurements take when the file asks for several.
 std::string measurementParagraph(const SpeedMeasurement& measurement, const Estimate& estimate) {
     const LyapunovPlan& plan = *estimate.measurement;
-    return "The measurement: " + std::to_string(estimate.steps) + " steps" + onTheBusiestEngine(estimate) + ", which are " + std::to_string(plan.warmupSteps) + " of warm-up and then " +
-           std::to_string(engine_shares::mostPathsOfAnEngine(plan.numExponents + 1, estimate.engines())) + " paths times " + std::to_string(plan.numIntervals) + " intervals times " +
-           std::to_string(plan.stepsPerInterval) + " steps, so " + aboutHowLong(measurement, estimate) + theStartUpIsIncluded(estimate) + timeOfAllTheRuns(estimate, secondsOfOne(measurement, estimate));
+    return "The measurement: " + plan.atMostIfItMayEndEarly() + std::to_string(estimate.steps) + " steps" + onTheBusiestEngine(estimate) + ", which are " + std::to_string(plan.warmupSteps) +
+           " of warm-up and then " + std::to_string(engine_shares::mostPathsOfAnEngine(plan.numExponents + 1, estimate.engines())) + " paths times " + plan.atMostIfItMayEndEarly() +
+           std::to_string(plan.numIntervals) + " intervals times " + std::to_string(plan.stepsPerInterval) + " steps, so " + (plan.settling ? "if it takes all of them, " : "") +
+           aboutHowLong(measurement, estimate) + plan.endsSoonerSentence() + theStartUpIsIncluded(estimate) + timeOfAllTheRuns(estimate, secondsOfOne(measurement, estimate));
 }
 
 /// @return What the timed steps of a measurement that several engines share stand for, with a space before it; nothing for one solver.

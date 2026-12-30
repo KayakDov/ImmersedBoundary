@@ -742,6 +742,60 @@ TEST(CfdLyapunovTest, TheResultSaysWhatWasMeasured) {
     EXPECT_EQ(result.stateSize, CfdTimeSequence<double>(setting.config).stateSize());
 }
 
+/// @return Three exponents of the test configuration over at most 12 intervals of 20 steps, which end at the first look at which the latest 2 estimates, kept every 3 intervals, differ by less than `tolerance`.
+LyapunovResult threeExponentsEndingWhenTheyAgreeWithin(const SimulationConfig& config, double tolerance) {
+    LyapunovPlan plan{3, 12, 20, 1e-6, 5, 0};
+    plan.settling = SettlingRule{3, 2, tolerance};
+    return measureLyapunov(config, plan);
+}
+
+/// A measurement whose rule is met at its first full window ends there: it takes the intervals of that look, the time that it averages over is theirs, and no exponent is said not to have settled.
+TEST(CfdLyapunovTest, AMeasurementWhoseEstimatesSettleEndsAtTheFirstLookThatFindsThemSettled) {
+    if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
+    const TestSetting setting;
+    const LyapunovResult result = threeExponentsEndingWhenTheyAgreeWithin(setting.config, 1e9);
+    EXPECT_EQ(result.intervalsTaken, 6u) << "the window of 2 estimates, kept every 3 intervals, is full at the second look";
+    EXPECT_NEAR(result.timeMeasured, 6 * 20 * setting.config.timeStep, 1e-12);
+    EXPECT_TRUE(result.comparedEstimates());
+    EXPECT_EQ(result.settled, (std::vector<bool>{true, true, true}));
+    EXPECT_EQ(result.spread.size(), 3u);
+    EXPECT_FALSE(result.anyUnsettled());
+}
+
+/// A measurement whose rule is never met takes every interval and says that every exponent did not settle, which flags the dimension too.
+TEST(CfdLyapunovTest, AMeasurementWhoseEstimatesNeverSettleTakesEveryIntervalAndSaysThatNoExponentSettled) {
+    if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
+    const TestSetting setting;
+    const LyapunovResult result = threeExponentsEndingWhenTheyAgreeWithin(setting.config, 1e-30);
+    EXPECT_EQ(result.intervalsTaken, 12u);
+    EXPECT_NEAR(result.timeMeasured, 12 * 20 * setting.config.timeStep, 1e-12);
+    EXPECT_EQ(result.settled, (std::vector<bool>{false, false, false}));
+    EXPECT_TRUE(result.anyUnsettled());
+    EXPECT_EQ(result.unsettledNames(), (std::vector<std::string>{"lambda 1", "lambda 2", "lambda 3"}));
+}
+
+/// The exponents of a measurement that ended early are those of a measurement as long, so ending early changes how long the measurement is and nothing else about it.
+TEST(CfdLyapunovTest, TheExponentsOfAMeasurementThatEndedEarlyAreThoseOfAMeasurementOfThatManyIntervals) {
+    if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
+    const TestSetting setting;
+    const LyapunovResult early = threeExponentsEndingWhenTheyAgreeWithin(setting.config, 1e9);
+    const LyapunovResult plain = measureLyapunov(setting.config, {3, early.intervalsTaken, 20, 1e-6, 5, 0});
+    ASSERT_EQ(early.exponents.size(), plain.exponents.size());
+    for (size_t index = 0; index < plain.exponents.size(); ++index) expectNearRelative(early.exponents[index], plain.exponents[index], 1e-9);
+}
+
+/// A measurement without a rule takes every interval and says nothing of settling: it has no verdicts, no spreads, and no exponent that did not settle.
+TEST(CfdLyapunovTest, AMeasurementWithoutARuleTakesEveryIntervalAndSaysNothingOfSettling) {
+    if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
+    const TestSetting setting;
+    const LyapunovResult result = threeExponentsOf(setting.config);
+    EXPECT_EQ(result.intervalsTaken, 3u);
+    EXPECT_TRUE(result.settled.empty());
+    EXPECT_TRUE(result.spread.empty());
+    EXPECT_FALSE(result.comparedEstimates());
+    EXPECT_FALSE(result.anyUnsettled());
+}
+
 /// The dimension lies between none and the count of exponents.
 TEST(CfdLyapunovTest, TheDimensionLiesBetweenNoneAndTheCountOfExponents) {
     if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";

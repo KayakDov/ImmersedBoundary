@@ -704,9 +704,11 @@ std::vector<SectionInfo> buildSections() {
          "together with one perturbed copy of it for each exponent. After every interval the perturbations are made orthonormal again, and an exponent is the average growth "
          "rate of its perturbation, per unit of simulated time. The Kaplan-Yorke dimension is found from the exponents in decreasing order; if their sum is not negative it is "
          "only a lower bound, printed with >=, and more exponents are needed. A measurement takes (number_of_exponents_to_find + 1) * number_of_intervals * "
-         "time_steps_per_interval steps of the solver, and the warm-up steps, and prints nothing until it is done, unless a progress file is asked for. Each of those five settings is null until the file gives it, because how "
+         "time_steps_per_interval steps of the solver at most, fewer if its estimates settle first, and the warm-up steps, and prints nothing until it is done, unless a progress file is asked for. Each of those five settings is null until the file gives it, because how "
          "long a measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows. The sixth, warm_up_time_steps_taken_in_single_precision, asks for nothing: "
-         "it is false unless the file gives a number, and then the warm-up takes that many of its first steps in single precision."},
+         "it is false unless the file gives a number, and then the warm-up takes that many of its first steps in single precision. The last three, stop_early_when_the_estimates_differ_by_less_than, "
+         "compare_estimates_every_this_many_intervals and number_of_estimates_compared, ask for nothing either: they are false unless the file gives all three, and then the measurement compares its "
+         "latest estimates of every exponent, ends once they have settled, and flags in its report the exponents that have not."},
     };
 }
 
@@ -726,10 +728,12 @@ Setting numberOfExponentsToFind() {
 /// @return The setting of how many intervals a measurement is cut into.
 Setting numberOfIntervals() {
     return Entry("lyapunov_exponents", "number_of_intervals").atLeast(1)
-        .summary("The intervals the run is cut into; each ends by making the perturbations orthonormal again.")
+        .summary("The most intervals the run is cut into; each ends by making the perturbations orthonormal again.")
         .details("An exponent is the average, over the intervals, of the growth rate of its perturbation. Use many intervals: the exponents of a run of a few, such as a "
                  "first check that the program runs, are not to be read. The first interval carries a one-time transient, because the part of the random perturbation "
-                 "that is not divergence free is projected away by the first step. Exponents that come out of decreasing order have not settled, and the report says so.")
+                 "that is not divergence free is projected away by the first step. Exponents that come out of decreasing order have not settled, and the report says so. A measurement takes all "
+                 "of these intervals unless stop_early_when_the_estimates_differ_by_less_than ends it sooner, which it can do only after compare_estimates_every_this_many_intervals times "
+                 "number_of_estimates_compared intervals.")
         .fortran("None.")
         .bind([](auto& config) -> auto& { return config.lyapunov.numIntervals; });
 }
@@ -738,7 +742,7 @@ Setting numberOfIntervals() {
 Setting timeStepsPerInterval() {
     return Entry("lyapunov_exponents", "time_steps_per_interval").atLeast(1)
         .summary("Time steps of numerics.time_step_size in one interval.")
-        .details("The time that the exponents are averaged over is number_of_intervals * time_steps_per_interval * numerics.time_step_size, and the exponents are per unit "
+        .details("The time that the exponents are averaged over is at most number_of_intervals * time_steps_per_interval * numerics.time_step_size, and the exponents are per unit "
                  "of simulated time. The perturbations are made orthonormal again at the end of each interval, so an interval should be short enough that they are "
                  "still small when it ends.")
         .fortran("None.")
@@ -786,11 +790,61 @@ Setting warmUpTimeStepsTakenInSinglePrecision() {
         .bindNumberOrOffAs([](auto& config) -> auto& { return config.lyapunov.singlePrecisionWarmupSteps; }, 0);
 }
 
+/// @return The text that the settings that compare estimates end their details with: that they are given together, and what a file that gives none does.
+std::string settlingDetailsEnding() {
+    return "Give the three settings that compare estimates, stop_early_when_the_estimates_differ_by_less_than, compare_estimates_every_this_many_intervals and number_of_estimates_compared, or none "
+           "of them. A file that gives none takes every interval, and cannot say which of its exponents have settled, beyond a note when they are out of decreasing order.";
+}
+
+/// @return The setting of how little the latest estimates may differ by for a measurement to end before its last interval.
+Setting stopEarlyWhenTheEstimatesDifferByLessThan() {
+    return Entry("lyapunov_exponents", "stop_early_when_the_estimates_differ_by_less_than").above(0)
+        .summary("How little the latest estimates of every exponent must differ by for the measurement to end before number_of_intervals; false takes every interval.")
+        .details("Every compare_estimates_every_this_many_intervals intervals the measurement keeps the exponents that the intervals done give, and compares the latest number_of_estimates_compared "
+                 "of them. It ends once, for every exponent, the largest of those estimates less the smallest is below this value, in the units of the exponents, per unit of simulated time; "
+                 "number_of_intervals is then the most intervals that it takes. The report says how many it took and by how much the latest estimates of each exponent differ, and flags "
+                 "every exponent whose estimates differ by this much or more as not settled, and the Kaplan-Yorke dimension, which is found from them.\n\n"
+                 "An estimate is an average over the intervals done, which changes by less and less as intervals are added whether or not it has reached its value, and a flow that stays in "
+                 "one part of its attractor for a long time looks settled for as long as that lasts. The estimates that are compared should therefore span a good part of the run: for a flow "
+                 "whose growth rates vary without a memory, the error of the last estimate is larger than the spread of the latest ones by about the square root of the intervals done over "
+                 "the intervals that they span. The tolerance should also be well below the differences that the runs are meant to tell apart. In single precision each estimate carries a "
+                 "rounding noise of about 5e-8 times number_of_intervals over the square root of the intervals done, so keep the tolerance well above that.\n\n" + settlingDetailsEnding())
+        .cost("Each estimate is read from the GPUs, which makes the program wait for them, every compare_estimates_every_this_many_intervals intervals: a read of a few numbers, which costs nothing "
+              "beside intervals of hundreds of steps.")
+        .fortran("None.")
+        .bindNumberOrOffAs([](auto& config) -> auto& { return config.lyapunov.settleTolerance; }, 0.0);
+}
+
+/// @return The setting of how many intervals lie between the estimates that are compared.
+Setting compareEstimatesEveryThisManyIntervals() {
+    return Entry("lyapunov_exponents", "compare_estimates_every_this_many_intervals").atLeast(1)
+        .summary("The intervals between the estimates that are kept and compared for settling; false looks at none.")
+        .details("The first estimate is kept after this many intervals, the next after as many again, and so on, and the latest number_of_estimates_compared of them are compared. The "
+                 "measurement cannot end before this times number_of_estimates_compared intervals, so number_of_intervals must be at least that, and the stretch of the run that the "
+                 "compared estimates span is this times one less than number_of_estimates_compared.\n\n" + settlingDetailsEnding())
+        .cost("An estimate is read from the GPUs after this many intervals, which makes the program wait for them; it should not be 1 for intervals of few steps.")
+        .fortran("None.")
+        .bindNumberOrOffAs([](auto& config) -> auto& { return config.lyapunov.settleEveryIntervals; }, 0);
+}
+
+/// @return The setting of how many of the latest estimates are compared.
+Setting numberOfEstimatesCompared() {
+    return Entry("lyapunov_exponents", "number_of_estimates_compared").atLeast(2)
+        .summary("How many of the latest estimates are compared for settling; false looks at none.")
+        .details("The latest this many of the estimates that compare_estimates_every_this_many_intervals keeps are compared, and the oldest is dropped when another is kept. More of them "
+                 "make a stricter test, since every one of them must lie within stop_early_when_the_estimates_differ_by_less_than of the others, and a longer stretch of the run.\n\n" +
+                 settlingDetailsEnding())
+        .cost("Nothing: the estimates are a few numbers each.")
+        .fortran("None.")
+        .bindNumberOrOffAs([](auto& config) -> auto& { return config.lyapunov.settleEstimatesCompared; }, 0);
+}
+
 /**
- * @brief Adds the settings of lyapunov_exponents: what a file that gives them measures in place of running. Each of the first five is null until the file gives it; the last is false.
+ * @brief Adds the settings of lyapunov_exponents: what a file that gives them measures in place of running. Each of the first five is null until the file gives it; the others are false.
  */
 void addLyapunovSettings(std::vector<Setting>& settings) {
-    settings.insert(settings.end(), {numberOfExponentsToFind(), numberOfIntervals(), timeStepsPerInterval(), perturbationLength(), warmUpTimeSteps(), warmUpTimeStepsTakenInSinglePrecision()});
+    settings.insert(settings.end(), {numberOfExponentsToFind(), numberOfIntervals(), timeStepsPerInterval(), perturbationLength(), warmUpTimeSteps(), warmUpTimeStepsTakenInSinglePrecision(),
+                                     stopEarlyWhenTheEstimatesDifferByLessThan(), compareEstimatesEveryThisManyIntervals(), numberOfEstimatesCompared()});
 }
 
 /**

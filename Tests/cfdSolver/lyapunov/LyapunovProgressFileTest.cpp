@@ -39,9 +39,9 @@ LyapunovPlan shortPlan() { return LyapunovPlan{3, 40, 20, 1e-6, 250, 0}; }
 /// @return The plan of the measurement that the first experiment asks for: 3 exponents, 1000 intervals of 500 steps, after 6,500,000 steps.
 LyapunovPlan experimentPlan() { return LyapunovPlan{3, 1000, 500, 1e-6, 6500000, 0}; }
 
-/// @return What a measurement of `plan` finds if its exponents are `exponents`, whose dimension is 2.5.
+/// @return What a measurement of `plan` finds if it takes every interval and its exponents are `exponents`, whose dimension is 2.5.
 LyapunovResult resultOf(const LyapunovPlan& plan, const std::vector<double>& exponents) {
-    return LyapunovResult{100, static_cast<double>(plan.numIntervals * plan.stepsPerInterval) * kTimeStep, exponents, 2.5};
+    return LyapunovResult{100, static_cast<double>(plan.numIntervals * plan.stepsPerInterval) * kTimeStep, exponents, 2.5, plan.numIntervals, {}, {}};
 }
 
 /// @return The progress file of the short measurement at `path`, with a line every kEvery intervals and `description` as the line that says which run it is.
@@ -357,4 +357,111 @@ TEST(LyapunovProgressFileTest, ALineThatCannotBeWrittenIsSaidOnceAndNothingIsThr
     const std::string said = captured.finish();
     EXPECT_TRUE(contains(said, "Lyapunov progress: /dev/full can no longer be written, so it stops here.")) << said;
     EXPECT_EQ(test_text::occurrences(said, "can no longer be written"), 1) << said;
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// A measurement that ends when its estimates settle
+// ------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr size_t kIntervalsTaken = 24; ///< The intervals that a measurement that ends early takes in these tests, a multiple of kEvery.
+
+/// @return The plan of a short measurement that ends when the latest 3 estimates, kept every 4 intervals, differ by less than 0.001.
+LyapunovPlan settlingPlan() {
+    LyapunovPlan plan = shortPlan();
+    plan.settling = SettlingRule{4, 3, 1e-3};
+    return plan;
+}
+
+/// @return What a measurement of settlingPlan() finds when it ends after kIntervalsTaken intervals, with the exponents `exponents`, whose latest estimates differ by `spread`, of which `settled` say which settled.
+LyapunovResult endedEarly(const std::vector<double>& exponents, const std::vector<double>& spread, const std::vector<bool>& settled) {
+    return LyapunovResult{100, static_cast<double>(kIntervalsTaken * 20) * kTimeStep, exponents, 2.5, kIntervalsTaken, spread, settled};
+}
+
+/// @return The progress file of settlingPlan() at `path`, with a line every kEvery intervals.
+ProgressFile settlingFileAt(const std::filesystem::path& path) { return ProgressFile(path, settlingPlan(), kTimeStep, kEvery, ""); }
+
+}  // namespace
+
+/// A measurement that may end early says at the top of the file that it takes at most so many intervals and when it ends sooner; one that takes every interval says neither.
+TEST(LyapunovProgressFileTest, TheTopOfTheFileSaysAtMostAndWhenTheMeasurementEndsSooner) {
+    const TemporaryFolder folder("lyapunov_progress_settling_top_");
+    ProgressFile settling = settlingFileAt(folder.inside("settling.dat"));
+    settling.warmedUp(160);
+    ProgressFile every = fileAt(folder.inside("every.dat"), "");
+    every.warmedUp(160);
+    const std::string text = test_text::flat(test_files::textOf(folder.inside("settling.dat")));
+    EXPECT_TRUE(contains(text, "3 exponents from at most 40 intervals of 20 steps of 0.5 time units (at most 400 time units), perturbations of length 1e-06, after 250 warm-up steps (125 time units).")) << text;
+    EXPECT_TRUE(contains(text, "It ends sooner if the latest 3 estimates of every exponent, kept every 4 intervals, differ by less than 0.001.")) << text;
+    const std::string plain = test_text::flat(test_files::textOf(folder.inside("every.dat")));
+    EXPECT_FALSE(contains(plain, "at most 40")) << plain;
+    EXPECT_FALSE(contains(plain, "ends sooner")) << plain;
+}
+
+/// The top of the file says what a line that begins NOT SETTLED is.
+TEST(LyapunovProgressFileTest, TheTopOfTheFileSaysWhatANotSettledLineIs) {
+    const TemporaryFolder folder("lyapunov_progress_settling_legend_");
+    ProgressFile file = settlingFileAt(folder.inside("Lyapunov.dat"));
+    file.warmedUp(160);
+    const std::string text = test_text::flat(test_files::textOf(folder.inside("Lyapunov.dat")));
+    EXPECT_TRUE(contains(text, "A line that begins NOT SETTLED after the done line names the exponents whose latest")) << text;
+}
+
+/// The last line of a measurement that ended early holds the steps and the intervals that it took, not those that it was allowed.
+TEST(LyapunovProgressFileTest, TheDoneLineOfAMeasurementThatEndedEarlyHoldsTheIntervalsItTook) {
+    const TemporaryFolder folder("lyapunov_progress_early_done_");
+    ProgressFile file = settlingFileAt(folder.inside("Lyapunov.dat"));
+    file.finished(endedEarly({0.91, 0.001, -14.25}, {1e-4, 2e-4, 3e-4}, {true, true, true}));
+    const std::vector<std::string> words = wordsOf(reportLinesOf(folder.inside("Lyapunov.dat")).front());
+    EXPECT_EQ(words, (std::vector<std::string>{"done", "730", "365.0000", "24", words[4], "0.91", "0.001", "-14.25", "2.50000"})) << "250 steps of warm-up and 24 intervals of 20 steps";
+}
+
+/// A measurement whose exponents all settled has nothing after its done line.
+TEST(LyapunovProgressFileTest, NothingFollowsTheDoneLineOfAMeasurementWhoseExponentsAllSettled) {
+    const TemporaryFolder folder("lyapunov_progress_all_settled_");
+    ProgressFile file = settlingFileAt(folder.inside("Lyapunov.dat"));
+    file.finished(endedEarly({0.91, 0.001, -14.25}, {1e-4, 2e-4, 3e-4}, {true, true, true}));
+    EXPECT_EQ(wordsOf(linesOf(folder.inside("Lyapunov.dat")).back()).front(), "done");
+}
+
+/// A measurement without a rule has no verdicts, so nothing follows its done line, whatever its exponents are.
+TEST(LyapunovProgressFileTest, NothingFollowsTheDoneLineOfAMeasurementThatComparedNoEstimates) {
+    const TemporaryFolder folder("lyapunov_progress_no_verdicts_");
+    ProgressFile file = fileAt(folder.inside("Lyapunov.dat"), "");
+    file.finished(resultOf(shortPlan(), {0.91, 0.001, -14.25}));
+    EXPECT_EQ(wordsOf(linesOf(folder.inside("Lyapunov.dat")).back()).front(), "done");
+}
+
+/// The exponents that did not settle are named in a comment line after the done line, with how many intervals were taken, by how much the latest estimates still differ, and what not to rely on.
+TEST(LyapunovProgressFileTest, TheExponentsThatDidNotSettleAreNamedAfterTheDoneLine) {
+    const TemporaryFolder folder("lyapunov_progress_not_settled_");
+    ProgressFile file = settlingFileAt(folder.inside("Lyapunov.dat"));
+    file.finished(endedEarly({0.91, 0.001, -14.25}, {1e-4, 0.0123, 3e-4}, {true, false, true}));
+    const std::vector<std::string> lines = linesOf(folder.inside("Lyapunov.dat"));
+    EXPECT_EQ(wordsOf(lines[lines.size() - 2]).front(), "done");
+    EXPECT_EQ(lines.back(), "# NOT SETTLED: lambda 2 did not settle in the 24 intervals taken: the latest 3 estimates of every exponent, kept every 4 intervals, still differ by 0.001 or more, "
+                            "by up to 0.0123. Take more intervals before relying on them or on the dimension.");
+}
+
+/// Several exponents that did not settle are named as a sentence names them, the largest of their spreads is the one given, and the ones that settled are left out.
+TEST(LyapunovProgressFileTest, SeveralExponentsThatDidNotSettleAreAllNamed) {
+    const TemporaryFolder folder("lyapunov_progress_several_not_settled_");
+    ProgressFile file = settlingFileAt(folder.inside("Lyapunov.dat"));
+    file.finished(endedEarly({0.91, 0.001, -14.25}, {0.004, 1e-4, 0.02}, {false, true, false}));
+    const std::string last = linesOf(folder.inside("Lyapunov.dat")).back();
+    EXPECT_TRUE(contains(last, "# NOT SETTLED: lambda 1 and lambda 3 did not settle in the 24 intervals taken")) << last;
+    EXPECT_TRUE(contains(last, "by up to 0.02.")) << last;
+    EXPECT_FALSE(contains(last, "lambda 2")) << last;
+}
+
+/// A measurement that ended early with exponents that did not settle writes no more lines and no more bytes than the file is said to take, with the line after the done line included.
+TEST(LyapunovProgressFileTest, AMeasurementThatEndedEarlyWritesNoMoreThanTheFileIsSaidToTake) {
+    const TemporaryFolder folder("lyapunov_progress_early_bound_");
+    ProgressFile file = settlingFileAt(folder.inside("Lyapunov.dat"));
+    for (const size_t steps : {160u, 250u}) file.warmedUp(steps);
+    for (size_t intervals = kEvery; intervals <= kIntervalsTaken; intervals += kEvery) file.measured(intervals, {-123456.789, -0.000123456, 98765.4321}, 2.99999);
+    file.finished(endedEarly({-123456.789, -0.000123456, 98765.4321}, {123456.789, 0.000123456, 98765.4321}, {false, false, false}));
+    EXPECT_LE(reportLinesOf(folder.inside("Lyapunov.dat")).size(), lyapunov_progress::linesOfTheFile(settlingPlan(), kEvery));
+    EXPECT_LE(std::filesystem::file_size(folder.inside("Lyapunov.dat")), lyapunov_progress::largestFileBytes(settlingPlan(), kEvery));
 }

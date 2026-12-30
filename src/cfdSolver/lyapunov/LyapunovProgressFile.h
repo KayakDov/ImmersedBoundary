@@ -102,7 +102,7 @@ public:
     /// @brief Writes the line of the measurement after `intervalsDone` intervals, which give `exponents` and the Kaplan-Yorke dimension `dimension`.
     void measured(size_t intervalsDone, const std::vector<double>& exponents, double dimension);
 
-    /// @brief Writes the last line, which holds what the whole measurement found.
+    /// @brief Writes the last line, which holds what the whole measurement found after the intervals that it took, and after it a line that says which exponents did not settle, if some did not.
     void finished(const LyapunovResult& result);
 
     /// @return What a measurement is to tell this file: the lines of the warm-up and of the measurement, every `everyIntervals` intervals. It refers to this file, which must outlast the measurement.
@@ -114,6 +114,9 @@ private:
 
     /// @brief Writes `report` as a line, making the file and its top lines first if this is the first line.
     void write(const Report& report);
+
+    /// @brief Writes `line` as a line of its own, making the file and its top lines first if this is the first line.
+    void writeLine(const std::string& line);
 
     /// @brief Makes the file and writes the lines at its top.
     /// @throws std::runtime_error if the file cannot be made.

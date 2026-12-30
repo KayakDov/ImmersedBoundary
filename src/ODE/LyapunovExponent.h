@@ -7,6 +7,7 @@
 #define LYAPUNOV_EXPONENT_H
 
 #include "TimeSequence.h"
+#include "SettledEstimates.h"
 #include "deviceArrays/headers/Mat.h"
 #include "deviceArrays/headers/Vec.h"
 #include "deviceArrays/headers/Singleton.h"
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -40,6 +42,21 @@ struct LyapunovObserver {
     size_t everyIntervals;                                          ///< How many intervals pass between tellings; at least 1.
     std::function<void(size_t)> warmedUp;                           ///< Given the warm-up steps taken so far, after each stretch of the warm-up.
     std::function<void(size_t, const std::vector<Real>&)> measured; ///< Given the intervals done and the exponents that they give, after every `everyIntervals` of them.
+};
+
+/**
+ * @brief What a measurement found, and how far it went.
+ * @tparam Real Floating-point type.
+ */
+template<typename Real>
+struct LyapunovEstimate {
+    std::vector<Real> exponents; ///< The exponents that the intervals taken give, in the order of the deviations: largest first once the run is long enough for them to settle.
+    size_t intervalsDone;        ///< The intervals taken: all that were asked for, or fewer if the estimates settled first.
+    std::vector<double> spread;  ///< For each exponent, the largest of the latest estimates less the smallest, as the settling rule compares them; empty without a rule, and before the first estimate.
+    std::vector<bool> settled;   ///< For each exponent, whether its latest estimates differ by less than the rule's tolerance; empty without a rule, and before the first estimate.
+
+    /// @return Whether there was a rule and every exponent had settled, which is why the measurement ended where it did if it took fewer intervals than it was asked for.
+    bool allSettled() const { return !settled.empty() && std::all_of(settled.begin(), settled.end(), [](bool each) { return each; }); }
 };
 
 /**
@@ -77,6 +94,14 @@ struct LyapunovObserver {
  * shrinks by about e^-1.46 every interval of 0.1. A norm that measures a deviation as zero length turns a product into 0 or NaN, and a path
  * of the flow that becomes infinite or NaN turns it into NaN; either is noticed at the end, as an exponent that is not finite, and the error
  * that says so gives the lengths that the deviations had in the last interval.
+ *
+ * @par Ending early
+ * measure() may be given a SettlingRule. After every `rule.everyIntervals` intervals the exponents that the intervals done give are read, which makes the host wait for the GPUs, and kept
+ * with the latest few; the measurement ends as soon as, for every exponent, the latest `rule.estimatesCompared` of them differ by less than `rule.tolerance`. An exponent whose latest
+ * estimates differ by more is not settled, and a measurement that takes every interval says which exponents did not. The number of intervals that
+ * measure() is given is then the most that it takes, and also the time that 1/T is folded in over, so an estimate after fewer intervals is the product that the device holds, read as the
+ * logarithm times the intervals asked for over the intervals done. In single precision the two roundings of each interval, of the growth to the power 1/T and of the product, add to an
+ * estimate a noise of about 5e-8 * N / sqrt(K) per unit of time, with N the intervals asked for and K the intervals done: keep the tolerance well above it.
  *
  * @par Required Mat method
  * `void Mat<Real>::gramSchmidt(Mat<Real>& dst, Vec<Real>& lengths, Vec<Real>& inverseLengths, Handles& hands) const` orthonormalizes the
@@ -150,7 +175,7 @@ public:
      */
     std::vector<Real> compute(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps,
                               const Norm<Real>& norm) const {
-        return measure(initialPoint, numIntervals, stepsPerInterval, epsilon, dt, warmupSteps, norm, nullptr);
+        return measure(initialPoint, numIntervals, stepsPerInterval, epsilon, dt, warmupSteps, norm, nullptr, nullptr).exponents;
     }
 
     /**
@@ -167,7 +192,30 @@ public:
      */
     std::vector<Real> compute(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps,
                               const Norm<Real>& norm, const LyapunovObserver<Real>& observer) const {
-        return measure(initialPoint, numIntervals, stepsPerInterval, epsilon, dt, warmupSteps, norm, &observer);
+        return measure(initialPoint, numIntervals, stepsPerInterval, epsilon, dt, warmupSteps, norm, &observer, nullptr).exponents;
+    }
+
+    /**
+     * @brief Estimates the top n Lyapunov exponents as the other compute() functions do, with what they leave out: whether the measurement may end before its last interval, and how far it went.
+     *
+     * The steps, the paths and the exponents are those of compute(), told to `observer` if there is one. With a `rule` the estimates are looked at as the class comment says and the
+     * measurement ends once they have settled; without one it takes every interval, and the result is what the other compute() functions return, with the intervals taken.
+     * @param initialPoint,numIntervals,stepsPerInterval,epsilon,dt,warmupSteps,norm As in the other compute() functions, except that numIntervals is the most intervals that are taken.
+     * @param observer Told how far the warm-up has got and the exponents that the intervals done give, or null to tell nobody.
+     * @param rule When the estimates have settled, or null to take every interval.
+     * @return The exponents that the intervals taken give, how many were taken, and, with a rule, by how much the latest estimates differ and which exponents settled.
+     * @throws std::invalid_argument if numIntervals or stepsPerInterval is zero, observer->everyIntervals is, the rule is not usable (SettlingRule::requireUsable()), or the rule needs more
+     *         intervals to settle than numIntervals.
+     * @throws std::runtime_error as the other compute() functions.
+     * @throws whatever a callback of the observer throws, unchanged.
+     */
+    LyapunovEstimate<Real> measure(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps, const Norm<Real>& norm,
+                                   const LyapunovObserver<Real>* observer, const SettlingRule* rule) const {
+        requireSomeSteps(numIntervals, stepsPerInterval, observer);
+        std::optional<SettledEstimates<Real>> settling = settlingOf(rule, numIntervals);
+        startMeasuring(initialPoint, numIntervals, stepsPerInterval, epsilon, dt, warmupSteps, norm, observer);
+        const size_t intervalsDone = runIntervals(numIntervals, stepsPerInterval, norm, observer, settling);
+        return estimateAfter(intervalsDone, numIntervals, settling);
     }
 
 private:
@@ -202,24 +250,59 @@ private:
         hands_.allWaitFor(0);
     }
 
-    /// @brief Does what both compute() functions do, telling `observer` how it goes if there is one.
-    std::vector<Real> measure(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps, const Norm<Real>& norm,
-                              const LyapunovObserver<Real>* observer) const {
-        requireSomeSteps(numIntervals, stepsPerInterval, observer);
+    /// @brief Starts the reference path and the deviations, and sets up what every interval needs: the warm-up, the random deviations, epsilon and 1/T for the `numIntervals` that are asked for at most, and the start lengths.
+    void startMeasuring(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps, const Norm<Real>& norm,
+                        const LyapunovObserver<Real>* observer) const {
         startReferenceAndDrawDeviations(initialPoint, warmupSteps, stepsPerInterval, observer);
         uploadEpsilonAndInverseTotalTime(epsilon, numIntervals * stepsPerInterval * dt);
         placeStartingPoints();
         measureStartLengths(norm);
         hands_.allWaitFor(0);
-        for (size_t intervalIndex = 0; intervalIndex < numIntervals; ++intervalIndex) intervalAndTell(intervalIndex, numIntervals, stepsPerInterval, norm, observer);
-        return exponentsOfTheProducts();
     }
 
-    /// @brief Runs interval `intervalIndex`, counting from zero, and tells `observer`, if there is one, the exponents that the intervals done give when that is every `observer->everyIntervals`.
-    void intervalAndTell(size_t intervalIndex, size_t numIntervals, size_t stepsPerInterval, const Norm<Real>& norm, const LyapunovObserver<Real>* observer) const {
+    /// @return The estimates that `rule` compares, which are none if `rule` is null.
+    /// @throws std::invalid_argument if the rule is not usable, or needs more intervals to settle than `numIntervals`.
+    static std::optional<SettledEstimates<Real>> settlingOf(const SettlingRule* rule, size_t numIntervals) {
+        if (!rule) return std::nullopt;
+        SettledEstimates<Real> settling(*rule);
+        requireTheRuleCanSettle(*rule, numIntervals);
+        return settling;
+    }
+
+    /// @throws std::invalid_argument if `rule` needs more intervals than `numIntervals` before the estimates that it compares are all there, so that it could never end the measurement.
+    static void requireTheRuleCanSettle(const SettlingRule& rule, size_t numIntervals) {
+        if (rule.fewestIntervalsToSettle() <= numIntervals) return;
+        throw std::invalid_argument("The estimates cannot settle in " + std::to_string(numIntervals) + " intervals: the rule compares " + std::to_string(rule.estimatesCompared) + " estimates " +
+                                    std::to_string(rule.everyIntervals) + " intervals apart, which takes " + std::to_string(rule.fewestIntervalsToSettle()) + " intervals.");
+    }
+
+    /// @return How many intervals were taken: every one of the `numIntervals`, or the intervals up to the one after which `settling`, if there is any, found the estimates settled.
+    size_t runIntervals(size_t numIntervals, size_t stepsPerInterval, const Norm<Real>& norm, const LyapunovObserver<Real>* observer, std::optional<SettledEstimates<Real>>& settling) const {
+        for (size_t intervalsDone = 1; intervalsDone <= numIntervals; ++intervalsDone) {
+            intervalAndTell(intervalsDone, numIntervals, stepsPerInterval, norm, observer);
+            if (lookAndFindSettled(intervalsDone, numIntervals, settling)) return intervalsDone;
+        }
+        return numIntervals;
+    }
+
+    /// @brief Runs the interval that is the `intervalsDone`-th, and tells `observer`, if there is one, the exponents that the intervals done give when that is every `observer->everyIntervals`.
+    void intervalAndTell(size_t intervalsDone, size_t numIntervals, size_t stepsPerInterval, const Norm<Real>& norm, const LyapunovObserver<Real>* observer) const {
         interval(stepsPerInterval, norm);
-        const size_t intervalsDone = intervalIndex + 1;
         if (observer && intervalsDone % observer->everyIntervals == 0) observer->measured(intervalsDone, exponentsAfter(intervalsDone, numIntervals));
+    }
+
+    /// @return Whether the measurement is to end after `intervalsDone` intervals because the estimates have settled: false if there is no rule, or no estimate is kept after this interval; otherwise the
+    /// estimate that these intervals give is kept, and the answer is whether the latest ones have settled.
+    bool lookAndFindSettled(size_t intervalsDone, size_t numIntervals, std::optional<SettledEstimates<Real>>& settling) const {
+        if (!settling || !settling->looksAfter(intervalsDone)) return false;
+        settling->add(exponentsAfter(intervalsDone, numIntervals));
+        return settling->settled();
+    }
+
+    /// @return What the measurement found after `intervalsDone` of the `numIntervals` intervals, which are the last that it took: the exponents, how many intervals, and, if there is a rule, how much the latest estimates differ and whether each settled.
+    LyapunovEstimate<Real> estimateAfter(size_t intervalsDone, size_t numIntervals, const std::optional<SettledEstimates<Real>>& settling) const {
+        if (!settling) return {exponentsAfter(intervalsDone, numIntervals), intervalsDone, {}, {}};
+        return {exponentsAfter(intervalsDone, numIntervals), intervalsDone, settling->spread(), settling->settledNumbers()};
     }
 
     /// @brief Throws unless there is at least one interval of at least one step, and an observer, if there is one, is told at least every interval.

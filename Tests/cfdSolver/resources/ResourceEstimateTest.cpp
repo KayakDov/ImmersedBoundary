@@ -74,6 +74,15 @@ SimulationConfig measurementOfTwoExponents() {
     return config;
 }
 
+/// @return The measurement of two exponents that ends before its 3 intervals if the latest 2 estimates, kept every interval, differ by less than 0.001.
+SimulationConfig measurementThatMayEndEarly() {
+    SimulationConfig config = measurementOfTwoExponents();
+    config.lyapunov.settleTolerance = 1e-3;
+    config.lyapunov.settleEveryIntervals = 1;
+    config.lyapunov.settleEstimatesCompared = 2;
+    return config;
+}
+
 /// @return The measurement of two exponents that takes 4 of its 7 warm-up steps in single precision.
 SimulationConfig measurementWithFourStepsInSinglePrecision() {
     SimulationConfig config = measurementOfTwoExponents();
@@ -649,6 +658,23 @@ TEST(ResourceEstimateTest, TheReportOfAMeasurementSaysHowManyStepsItTakesAndWher
     EXPECT_TRUE(says(text, "The exponents are averaged over the simulated time of the intervals, 0.0015.")) << text;
     EXPECT_FALSE(says(text, "numerics.total_time")) << "a measurement is not as long as a run";
     EXPECT_FALSE(says(text, "at most")) << "a measurement takes the steps that it says, and no fewer";
+}
+
+/// A measurement that may end early takes at most the steps, the intervals and the time that its report says, and the report says when it ends sooner.
+TEST(ResourceEstimateTest, AMeasurementThatMayEndEarlyTakesAtMostTheStepsAndTheTimeItsReportSays) {
+    const std::string text = render(resource_estimate::estimate(measurementThatMayEndEarly()), oneGpu(kPlentiful));
+    EXPECT_TRUE(says(text, "Time steps: at most 52 steps of the solver, which are 7 of warm-up (lyapunov_exponents.warm_up_time_steps_before_measuring) and then 2 + 1 paths (the flow, and a "
+                           "perturbed copy of it for each of lyapunov_exponents.number_of_exponents_to_find) times at most 3 intervals times 5 steps. It ends sooner if the latest 2 estimates of "
+                           "every exponent, kept every interval, differ by less than 0.001.")) << text;
+    EXPECT_TRUE(says(text, "The exponents are averaged over the simulated time of the intervals, at most 0.0015.")) << text;
+}
+
+/// Several measurements that may end early take up to the steps of one as many times, and the report says up to, not exactly.
+TEST(ResourceEstimateTest, SeveralMeasurementsThatMayEndEarlyTakeUpToTheStepsOfOneAsManyTimes) {
+    SimulationConfig config = measurementThatMayEndEarly();
+    config.numberOfRuns = 3;
+    const std::string text = render(resource_estimate::estimate(config), oneGpu(kPlentiful));
+    EXPECT_TRUE(says(text, "The file asks for 3 runs, one after the other (program.what_to_do_with_this_file), so the program takes up to 156 in all.")) << text;
 }
 
 /// The GPU's sentence names the states of the measurement, beside the fields, the matrices and the mesh.
@@ -1383,6 +1409,22 @@ TEST(SpeedReportTest, AMeasurementIsProjectedFromTheStepsOfItsWarmUpAndOfItsPath
                            "4.50 s in all.")) << text;
     EXPECT_FALSE(says(text, "numerics.stop_early_when_largest_residual_is_below")) << "a measurement does not stop early";
     EXPECT_FALSE(says(text, "The run:")) << text;
+}
+
+/// A measurement that may end early is projected for the steps that it takes at most, and the paragraph says so, and when it ends sooner.
+TEST(SpeedReportTest, AMeasurementThatMayEndEarlyIsProjectedForTheMostItTakes) {
+    const SimulationConfig config = measurementThatMayEndEarly();
+    const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
+    EXPECT_TRUE(says(text, "The measurement: at most 52 steps, which are 7 of warm-up and then 3 paths times at most 3 intervals times 5 steps, so if it takes all of them, about 2.66 s of stepping and 1.84 s "
+                           "of setting up, 4.50 s in all. It ends sooner if the latest 2 estimates of every exponent, kept every interval, differ by less than 0.001.")) << text;
+}
+
+/// Several measurements that may end early are projected as up to the time of one as many times.
+TEST(SpeedReportTest, SeveralMeasurementsThatMayEndEarlyTakeUpToTheTimeOfOneAsManyTimes) {
+    SimulationConfig config = measurementThatMayEndEarly();
+    config.numberOfRuns = 3;
+    const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
+    EXPECT_TRUE(says(text, "so up to about ")) << text;
 }
 
 /// A file that does not give the settings is a run, and its report says "A run does that once.", as it did.

@@ -37,12 +37,14 @@ std::string exponentColumns(const Report& report, size_t numExponents) {
     return columns;
 }
 
-/// @return What the measurement measures, in a line for the top of the file.
+/// @return What the measurement measures, in the lines for the top of the file: how many intervals at most, when it ends sooner, if it does, and the warm-up.
 std::string whatIsMeasured(const LyapunovPlan& plan, double timeStep) {
+    const std::string atMost = plan.atMostIfItMayEndEarly();
     std::ostringstream out;
-    out << "# " << plan.numExponents << " exponents from " << plan.numIntervals << " intervals of " << plan.stepsPerInterval << " steps of " << timeStep << " time units ("
-        << static_cast<double>(plan.numIntervals * plan.stepsPerInterval) * timeStep << " time units), perturbations of length " << plan.epsilon << ", after "
+    out << "# " << plan.numExponents << " exponents from " << atMost << plan.numIntervals << " intervals of " << plan.stepsPerInterval << " steps of " << timeStep << " time units ("
+        << atMost << static_cast<double>(plan.numIntervals * plan.stepsPerInterval) * timeStep << " time units), perturbations of length " << plan.epsilon << ", after "
         << plan.warmupSteps << " warm-up steps (" << static_cast<double>(plan.warmupSteps) * timeStep << " time units)" << plan.inSinglePrecisionNote() << ".\n";
+    if (plan.settling) out << "#" << plan.endsSoonerSentence() << "\n";
     return out.str();
 }
 
@@ -57,14 +59,15 @@ std::string whatTheLinesSay() {
     return "# stage: warm_up, the flow is reaching the attractor, nothing is measured, and the exponents and the dimension are nan; measuring, the exponents are those of the intervals done\n"
            "# so far, an average that settles as the intervals add up; done, what the whole measurement found, which is what the program prints.\n"
            "# steps and flow_time are the unperturbed path's since the start of the warm-up; intervals is how many intervals are done; seconds is the time since the measurement began.\n"
-           "# A dimension that equals the number of exponents is only a lower bound: ask for more exponents.\n";
+           "# A dimension that equals the number of exponents is only a lower bound: ask for more exponents. A line that begins NOT SETTLED after the done line names the exponents whose latest\n"
+           "# estimates still differed by the tolerance when the measurement ended, and says that neither they nor the dimension are to be relied on.\n";
 }
 
 } // namespace
 
 namespace {
 
-/// @brief The most that the lines at the top of the file take, however long the description of the run is.
+/// @brief The most that the lines at the top of the file take, however long the description of the run is, and that the line after the last line takes, which names the exponents that did not settle.
 constexpr uint64_t kLargestTopBytes = 4096;
 
 /// @brief The most that a line takes before its columns of exponents: the stage, the steps, the flow time, the intervals, the seconds, and the dimension, with room for numbers wider than their columns.
@@ -131,8 +134,9 @@ void ProgressFile::measured(size_t intervalsDone, const std::vector<double>& exp
 }
 
 void ProgressFile::finished(const LyapunovResult& result) {
-    const size_t steps = plan_.warmupSteps + plan_.numIntervals * plan_.stepsPerInterval;
-    write({kDone, steps, static_cast<double>(steps) * timeStep_, plan_.numIntervals, secondsSinceTheStart(), result.exponents, result.dimension});
+    const size_t steps = plan_.warmupSteps + result.intervalsTaken * plan_.stepsPerInterval;
+    write({kDone, steps, static_cast<double>(steps) * timeStep_, result.intervalsTaken, secondsSinceTheStart(), result.exponents, result.dimension});
+    if (result.anyUnsettled()) writeLine("# " + unsettledSentence(result, plan_));
 }
 
 LyapunovProgress ProgressFile::listener() {
@@ -146,10 +150,12 @@ void ProgressFile::open() {
     out_ << commentLines(plan_, timeStep_, everyIntervals_, runDescription_) << columnNames(plan_.numExponents) << "\n";
 }
 
-void ProgressFile::write(const Report& report) {
+void ProgressFile::write(const Report& report) { writeLine(lineOf(report, plan_.numExponents)); }
+
+void ProgressFile::writeLine(const std::string& line) {
     if (givenUp_) return;
     if (!out_.is_open()) open();
-    out_ << lineOf(report, plan_.numExponents) << std::endl;
+    out_ << line << std::endl;
     if (!out_) noteThatItCannotBeWritten();
 }
 

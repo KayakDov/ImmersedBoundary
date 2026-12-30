@@ -9,10 +9,13 @@
 // 8 runs from 8 random starts (seeds 1 to 8), two at a time, one on each GPU. Each run
 //   0. starts up: 20 time units at the time step 0.001, 20,000 steps (see THE START-UP),
 //   1. warms up for 6,500,000 steps (t = 13000, where Alex says to start the analysis) on one path,
-//   2. follows the flow and 3 perturbed copies for 1000 intervals of 500 steps (1000 time units),
-//   3. prints its 3 Lyapunov exponents, their sum and the Kaplan-Yorke dimension when it ends.
+//   2. follows the flow and 3 perturbed copies for at most 10,000 intervals of 500 steps (10,000
+//      time units), and for fewer if its exponents settle first (see WHEN IT ENDS),
+//   3. prints its 3 Lyapunov exponents, their sum and the Kaplan-Yorke dimension when it ends, and
+//      flags each exponent that has not settled as NOT SETTLED, and the dimension found from it.
 // The start-up is not counted in the warm-up, so the measurement begins at t = 13020.
-// After the eighth run the program prints the mean and deviation of the eight.
+// After the eighth run the program prints the mean and deviation of the eight, with a * on every
+// value that has not settled.
 //
 // THE START-UP: a flow that starts from random values bursts within its first few time units to a
 // speed far above that of the settled flow, and the scheme takes the convection explicitly, so it
@@ -38,7 +41,8 @@
 // PRECISION: all of it, the warm-up and the measurement, is in single precision (32-bit numbers,
 // about 7 digits), because a step takes about a tenth of the time of a step in double precision
 // (about 20 ms against 222 ms on a laptop's RTX 500 Ada) and the first question is only whether the
-// starts agree. If the first look is promising, the higher-accuracy repeat is this file with
+// starts agree. If the eight runs give nothing helpful, the whole experiment is repeated in double
+// precision; if some give something, only those are repeated. The repeat is this file with
 //     numerics.floating_point_precision                                    "double"
 //     lyapunov_exponents.perturbation_length                               1e-6
 //     lyapunov_exponents.warm_up_time_steps_taken_in_single_precision      6000000
@@ -64,10 +68,30 @@
 // the dimension is 0), so they show how much the length matters and not what the exponents are.
 // Alex's machine repeats the test (check_this_machine.sh).
 //
-// TIME: 8.5 million steps a run, and 20,000 more for the start-up. On Alex's machine a step takes
-// 2.76 ms in single precision ("check_settings"), so a run takes 6.53 hours and the eight, two at a
-// time on GPUs 0 and 1, take about 1.09 days. On the laptop a step takes 20.0 ms, so a run takes
-// 1.98 days there.
+// TIME: on Alex's machine a step takes 2.76 ms in single precision ("check_settings"). The start-up
+// and the warm-up are 6.52 million steps, which take 5.0 hours. Every interval of the measurement
+// takes 4 paths (the flow and its 3 perturbed copies) of 500 steps, 5.52 seconds, so 1000 intervals
+// take 1.53 hours and 10,000 take 15.3 hours. A run takes 6.5 hours at the least and 20.3 at the
+// most, and the eight, two at a time on GPUs 0 and 1 (four rounds), take 1.09 days at the least and
+// 3.4 days at the most. On the laptop a step takes 20.0 ms, so a run of 1000 intervals takes 1.98
+// days there.
+//
+// WHEN IT ENDS: number_of_intervals, 10,000, is the most intervals that a run takes. Every 100
+// intervals (compare_estimates_every_this_many_intervals) it keeps the exponents that the intervals
+// so far give, and it ends at the first look at which, for every one of the 3 exponents, the latest
+// 10 of them (number_of_estimates_compared) differ by less than 0.001
+// (stop_early_when_the_estimates_differ_by_less_than), in the units of the exponents, per unit of
+// time. So it takes 1000 intervals at the least, the length that this file had before, and an
+// exponent that has not settled by the last interval is flagged NOT SETTLED in the report, in the
+// progress file and, with a *, in the table of the eight runs; so is the dimension found from it.
+// An estimate is an average over all the intervals so far, which changes by less and less whether
+// or not it has reached its value, so "settled" is not "right": the error of the last estimate is
+// about the spread of the latest ones times the square root of the intervals taken over the 900 that
+// they span, 1 times the tolerance at 1000 intervals and 3 times at 10,000. In single precision each
+// estimate also carries a rounding noise of about 5e-8 times 10,000 over the square root of the
+// intervals taken, 2e-5 at 1000 intervals. 0.001, 100 and 10 are a first choice, to be set to what
+// the exponents of this flow need: 0.001 must be well below the differences that the starts are
+// meant to be told apart by, which the first runs show.
 //
 // CHECKING IN WHILE IT RUNS: each run has a folder of its own, output_1 to output_8 if the folder
 // that the program is started in has none yet, with a copy of this file and Lyapunov.dat, which the run writes a line
@@ -77,29 +101,37 @@
 // last lines:
 //     tail -n 3 output_*/Lyapunov.dat
 // A run that is stopped is not resumed; its file keeps what it reached.
-// The file does not slow the run: its 1,401 lines take about 4 milliseconds to write in all, and
-// each time the program waits for the GPU to finish the steps before a line it loses only the moment
-// that starting the next steps takes.
+// The file does not slow the run: its 2,300 lines at the most take about 7 milliseconds to write in
+// all, and each time the program waits for the GPU to finish the steps before a line it loses only
+// the moment that starting the next steps takes. A run that ends early says so on its done line,
+// which gives the intervals taken, and a line that begins NOT SETTLED after it names every exponent
+// that did not settle.
 //
 // What it shows: starts whose exponents and dimension clearly differ from one another are evidence
 // against ergodicity. Agreement proves nothing, because the starts may all lie in one basin.
-// No error bars yet; they come with the early-stop setting.
 //
-// FOR ALEX TO CHECK
-//   1. Gr 5e7, Pr 0.71, no magnetic field: is this the case to test?
-//   2. Alex said to start the analysis from t = 13000. Does that hold from a random start as well
-//      as from his own?
-//   3. The starts. Cell-by-cell noise has almost nothing at large scales once its small scales
-//      have decayed, so the starts may all reach the same attractor. Should they be
-//      large-scale random fields instead?
-//   4. Is 150 intervals each way the grid for the final run?
-//   5. Are 1000 time units on each path enough for the exponents to settle?
-//   6. Is single precision good enough for a first look at whether the starts agree? A flow in
-//      single precision follows a path of its own, and may settle on an attractor that is a little
-//      different from the one in double precision.
-//   7. Does the Fortran code survive a random start at the time step 0.002, or does it start from
-//      a flow that has settled? Is a start-up at a smaller time step (THE START-UP) how it is done
-//      there?
+// DECISIONS, AND WHAT THEY REST ON
+//   The case. Gr 5e7, Pr 0.71, no magnetic field, 150 intervals each way and the time step 0.002 are
+//     those of Alex's sample run (Conv.dat), and that run is the guide to every choice shared with it.
+//   The start of the analysis, t = 13000, is Alex's: "Start your analysis from t=13000".
+//   The grid. 150 intervals each way. Gelfgat (2017, Theor. Comput. Fluid Dyn. 31, 447,
+//     doi 10.1007/s00162-017-0429-x) found the first oscillatory threshold of this cube at Gr 4.40e7 on
+//     150^3 and 4.58e7 on 256^3, so 150^3 is right to about 4%, and he took the time step 0.002 on
+//     every grid. For the eight runs 200^3 would take about 2.6 to 3.0 days and 256^3 about 5.5 to 6.5
+//     (scaled from the 150^3 measurement, not measured), so runs that look promising are repeated
+//     at 200^3.
+//   Two attractors. At Gr 5e7 Gelfgat (2023, Phys. Rev. Fluids 8, 043902, doi
+//     10.1103/physrevfluids.8.043902) found two oscillatory states that coexist, one periodic (a
+//     multi-torus) and one stochastic (a strange attractor). Starts that reach different ones give
+//     different exponents: the largest is 0 on the first and positive on the second.
+//   The length. A run ends when its exponents settle (WHEN IT ENDS), in place of a fixed 1000
+//     time units.
+//   The precision. Single first; double for all eight, or for only those that give something, after
+//     (see PRECISION).
+//   NOT DECIDED: the starts. Every cell gets its own random value, which has almost nothing at large
+//     scales once its small scales have decayed, so all eight may reach the same attractor. Other
+//     amplitudes, or random fields of large scales only, may reach the other one. `initial` is where
+//     that is set; run n draws with the seed n.
 //
 // WHERE EACH VALUE COMES FROM (everything that differs from default_config_one_gpu_machine.json)
 //   physics.grashof 5e7, prandtl 0.71     Conv.dat: Grashof number, Prandtl number
@@ -108,7 +140,7 @@
 //   numerics.time_step_size 0.002         Conv.dat: Htime
 //   numerics.total_time 500               Conv.dat: Time; a Lyapunov measurement does not use it
 //   numerics.start_up_time_step_size 0.001, start_up_total_time 20   not in Conv.dat; see THE START-UP
-//   numerics.stop_early... false          a measurement never stops early
+//   numerics.stop_early_when_largest_residual_is_below false   a measurement does not end on a residual; see WHEN IT ENDS
 //   numerics.floating_point_precision single   32-bit numbers, for speed (see PRECISION above)
 //   mesh                                  MeshStretch_old.f90: X = X - 0.12 sin(2 pi X) on each axis, without tanh clustering
 //   initial                               seed 1 (run n draws with seed n); velocity gaussian(0, 0.05); temperature uniform(-0.05, 0.05)
@@ -116,7 +148,9 @@
 //   gpu                                   no field is placed: use_gpus puts a complete solver on each GPU it lists
 //   output, restart, diagnostics          everything that writes or prints is false, except the progress file of the measurement (below)
 //   output.write_lyapunov_progress_every_this_many_intervals 10   Lyapunov.dat in each run's folder, a line every 10 intervals
-//   lyapunov_exponents                    3 exponents, 1000 intervals of 500 steps, perturbation length 1 (see THE PERTURBATIONS), warm-up 6,500,000 steps (t = 13000)
+//   lyapunov_exponents                    3 exponents, at most 10,000 intervals of 500 steps, perturbation length 1 (see THE PERTURBATIONS), warm-up 6,500,000 steps (t = 13000)
+//   lyapunov_exponents.stop_early_when_the_estimates_differ_by_less_than 0.001, compare_estimates_every_this_many_intervals 100,
+//     number_of_estimates_compared 10      a first choice (see WHEN IT ENDS)
 //
 // ALREADY AS IN CONV.DAT, so not changed: aspect and width ratio 1; x walls Dirichlet and y and z
 // walls Neumann for the temperature; no Fourier integrals (I_Fourier 1). Not carried over, because
@@ -614,20 +648,26 @@
   // simulated time. The Kaplan-Yorke dimension is found from the exponents in decreasing order; if
   // their sum is not negative it is only a lower bound, printed with >=, and more exponents are
   // needed. A measurement takes (number_of_exponents_to_find + 1) * number_of_intervals *
-  // time_steps_per_interval steps of the solver, and the warm-up steps, and prints nothing until it
-  // is done, unless a progress file is asked for. Each of those five settings is null until the
-  // file gives it, because how long a measurement must be, and how small its perturbations, depend
-  // on the flow, and only the person who asks knows. The sixth,
-  // warm_up_time_steps_taken_in_single_precision, asks for nothing: it is false unless the file
-  // gives a number, and then the warm-up takes that many of its first steps in single precision.
+  // time_steps_per_interval steps of the solver at most, fewer if its estimates settle first, and
+  // the warm-up steps, and prints nothing until it is done, unless a progress file is asked for.
+  // Each of those five settings is null until the file gives it, because how long a measurement
+  // must be, and how small its perturbations, depend on the flow, and only the person who asks
+  // knows. The sixth, warm_up_time_steps_taken_in_single_precision, asks for nothing: it is false
+  // unless the file gives a number, and then the warm-up takes that many of its first steps in
+  // single precision. The last three, stop_early_when_the_estimates_differ_by_less_than,
+  // compare_estimates_every_this_many_intervals and number_of_estimates_compared, ask for nothing
+  // either: they are false unless the file gives all three, and then the measurement compares its
+  // latest estimates of every exponent, ends once they have settled, and flags in its report the
+  // exponents that have not.
   "lyapunov_exponents": {
     // How many of the largest exponents to find.
     // Allowed: whole number, at least 1, or null for "not set".
     "number_of_exponents_to_find": 3,
 
-    // The intervals the run is cut into; each ends by making the perturbations orthonormal again.
+    // The most intervals the run is cut into; each ends by making the perturbations orthonormal
+    // again.
     // Allowed: whole number, at least 1, or null for "not set".
-    "number_of_intervals": 1000,
+    "number_of_intervals": 10000,
 
     // Time steps of numerics.time_step_size in one interval.
     // Allowed: whole number, at least 1, or null for "not set".
@@ -646,6 +686,21 @@
     // Of the warm-up steps, how many are taken first in single precision, which is faster; false
     // takes every step in the precision of the run.
     // Allowed: false, or a whole number that is at least 1; 0 means false.
-    "warm_up_time_steps_taken_in_single_precision": false
+    "warm_up_time_steps_taken_in_single_precision": false,
+
+    // This and the next two are a first choice: see WHEN IT ENDS at the top of this file.
+    // How little the latest estimates of every exponent must differ by for the measurement to end
+    // before number_of_intervals; false takes every interval.
+    // Allowed: false, or a number that is greater than 0; 0 means false.
+    "stop_early_when_the_estimates_differ_by_less_than": 0.001,
+
+    // The intervals between the estimates that are kept and compared for settling; false looks at
+    // none.
+    // Allowed: false, or a whole number that is at least 1; 0 means false.
+    "compare_estimates_every_this_many_intervals": 100,
+
+    // How many of the latest estimates are compared for settling; false looks at none.
+    // Allowed: false, or a whole number that is at least 2; 0 means false.
+    "number_of_estimates_compared": 10
   }
 }
