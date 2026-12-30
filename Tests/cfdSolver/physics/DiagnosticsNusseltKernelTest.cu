@@ -112,10 +112,10 @@ protected:
 
     /// @brief Frees the device arrays.
     void TearDown() override {
-        cudaFree(temperatureDevice);
-        cudaFree(hx12D); cudaFree(hy12D); cudaFree(hz12D);
-        cudaFree(hpxD); cudaFree(hpyD); cudaFree(hpzD);
-        cudaFree(resultDevice);
+        CFDTEST_CUDA_CHECK(cudaFree(temperatureDevice));
+        CFDTEST_CUDA_CHECK(cudaFree(hx12D)); CFDTEST_CUDA_CHECK(cudaFree(hy12D)); CFDTEST_CUDA_CHECK(cudaFree(hz12D));
+        CFDTEST_CUDA_CHECK(cudaFree(hpxD)); CFDTEST_CUDA_CHECK(cudaFree(hpyD)); CFDTEST_CUDA_CHECK(cudaFree(hpzD));
+        CFDTEST_CUDA_CHECK(cudaFree(resultDevice));
     }
 
     /// @return The spacing as the host arrays hold it.

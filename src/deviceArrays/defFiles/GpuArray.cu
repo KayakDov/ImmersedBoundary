@@ -57,6 +57,7 @@ template <typename T>
 void GpuArray<T>::add(const Singleton<T>& val, GpuArray<T>& dst, cudaStream_t stream) const{
     KernelPrep kp = kernelPrep();
     addKernel<<<kp.numBlocks, kp.threadsPerBlock, 0, stream>>>(this->toKernel2d(), dst.toKernel2d(), val.data());
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 template<typename T>
@@ -87,7 +88,7 @@ template<typename T>
 void GpuArray<T>::fill(T val, Handle& stream) {
 
     if (val == static_cast<T>(0) || sizeof(T) == 1)
-        cudaMemset2DAsync(data(), _ld * sizeof(T), val, this->_rows * sizeof(T), this->_cols, stream);
+        CHECK_CUDA_ERROR(cudaMemset2DAsync(data(), _ld * sizeof(T), val, this->_rows * sizeof(T), this->_cols, stream));
     else {
         KernelPrep kp = _rows > _cols? kernelPrepTransposed() : kernelPrep();
 

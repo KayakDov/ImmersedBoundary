@@ -33,7 +33,7 @@ void expectMatrixNear(const Mat<T>& A, const Mat<T>& B, Handle& hand, T tol = 1e
     A.get(aCpu.data(), hand);
     B.get(bCpu.data(), hand);
 
-    cudaStreamSynchronize(hand);
+    hand.synch();
 
     for (size_t i = 0; i < aCpu.size(); i++)
         ASSERT_NEAR(aCpu[i], bCpu[i], tol) << "Mismatch at (" << i % A._rows << "," << i / A._rows << ")";

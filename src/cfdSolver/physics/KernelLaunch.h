@@ -44,6 +44,7 @@ template<typename Real, typename Kernel, typename... Arguments>
 void launchPerCell(const XYZ<int>& extents, cudaStream_t stream, Kernel kernel, Arguments... arguments) {
     const KernelPrep threads = threadPerCell(extents);
     kernel<<<threads.numBlocks, threads.threadsPerBlock, sharedBytes<Real>(threads), stream>>>(arguments...);
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 #endif //CFDSOLVER_KERNELLAUNCH_H

@@ -62,7 +62,7 @@ void StreamSet<T>::readChunk(bool isText) {
 // --- GetToFile Definitions ---
 template <typename T>
 StreamGet<T>::StreamGet(size_t rows, size_t cols, std::ostream& output_stream)
-    : StreamHelper<T>(rows, cols), _output_stream(output_stream) {cudaDeviceSynchronize();}
+    : StreamHelper<T>(rows, cols), _output_stream(output_stream) {CHECK_CUDA_ERROR(cudaDeviceSynchronize());}
 
 template <typename T>
 void StreamGet<T>::writeChunk(bool isText) {

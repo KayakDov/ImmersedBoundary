@@ -63,8 +63,8 @@
  * static storage duration, since static destructors run very late, during
  * global teardown. EventDeleter tolerates that specific case rather than
  * throwing into its noexcept operator() (which would call
- * std::terminate()), mirroring GpuPointer.h's makeCudaFreeDeleter, which
- * handles the exact same case for cudaFree().
+ * std::terminate()), through CHECK_CUDA_ERROR_OF_DESTRUCTION, which
+ * GpuPointer.h's deleters also use for cudaFree().
  */
 class Event {
 public:
@@ -118,14 +118,12 @@ private:
      *
      * Tolerates cudaErrorCudartUnloading ("driver shutting down"): see this
      * file's class-level @par Shutdown behavior section. Any other error is
-     * still reported via CHECK_CUDA_ERROR, same as before.
+     * still reported, by CHECK_CUDA_ERROR_OF_DESTRUCTION.
      */
     struct EventDeleter {
         void operator()(cudaEvent_t e) const noexcept {
             if (!e) return;
-            cudaError_t err = cudaEventDestroy(e);
-            if (err != cudaSuccess && err != cudaErrorCudartUnloading)
-                CHECK_CUDA_ERROR(err);
+            CHECK_CUDA_ERROR_OF_DESTRUCTION(cudaEventDestroy(e));
         }
     };
 

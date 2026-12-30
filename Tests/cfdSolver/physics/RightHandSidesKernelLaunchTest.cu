@@ -71,5 +71,5 @@ TEST(RightHandSidesKernelLaunch, CorrectVelocityMatchesHostGradient) {
         for (size_t index = 0; index < cells; ++index) mismatches.Check(reference[index], kernelResult[index]);
         mismatches.Finish();
     }
-    for (double* pointer : {velocityDevice, correctionDevice, hxD, hyD, hzD, hpxD, hpyD, hpzD}) cudaFree(pointer);
+    for (double* pointer : {velocityDevice, correctionDevice, hxD, hyD, hzD, hpxD, hpyD, hpzD}) ASSERT_EQ(cudaSuccess, cudaFree(pointer));
 }

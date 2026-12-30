@@ -63,7 +63,7 @@ void SimpleArray<T>::initDescr() const{
     ));
 
     dnVecDescr = DnVecDescrPtr(rawDescr, [](const cusparseDnVecDescr_t p) {
-        if (p) cusparseDestroyDnVec(p);
+        if (p) CHECK_SPARSE_ERROR(cusparseDestroyDnVec(p));
     });
 }
 

@@ -166,10 +166,10 @@ double steppingSeconds(const SpeedMeasurement& measurement, const Estimate& esti
     return startUpSeconds(measurement, estimate) + measurement.secondsPerStep * (double)(estimate.steps - single) + (single > 0 ? measurement.inSinglePrecision->secondsPerStep * (double)single : 0.0);
 }
 
-/// @return What the stepping of the run, or the measurement, includes beyond the steps that were counted before it: the steps of the start-up, with a space before; nothing if there are none.
+/// @return What the time of stepping of the run, or the measurement, includes beyond the steps that were counted before it: the steps of the start-up, with a space before; nothing if there are none.
 std::string theStartUpIsIncluded(const Estimate& estimate) {
     if (estimate.startUp.steps == 0) return "";
-    return " The stepping includes the " + std::to_string(estimate.startUp.steps) + " steps of the start-up.";
+    return " The time of stepping includes " + std::to_string(estimate.startUp.steps) + " more steps, those of the start-up.";
 }
 
 /// @return The seconds of setting up that the run, or the measurement, takes once: the solver of the run, and the one in single precision if the measurement takes steps there.
@@ -228,10 +228,10 @@ std::string whatTheTimedStepsStandFor(const Estimate& estimate) {
            "which are two for each path of such an engine at every interval, are not timed.";
 }
 
-/// @return The sentences about what the timed steps leave out of the projection of a measurement of the Lyapunov exponents, and how they are taken.
+/// @return The sentences about what the timed steps leave out of the projection of a measurement of the Lyapunov exponents, and what a timed step is.
 std::string notIncludedInTheMeasurement(const Estimate& estimate) {
-    return "Not included, and added to this: the orthonormalization of the perturbations at the end of each interval, and printing. Each timed step is taken as the measurement takes "
-           "it: the flow of the path is copied into the solver, one step of the time scheme is taken, and the flow is copied out again." + whatTheTimedStepsStandFor(estimate);
+    return "Not included, and added to this: the orthonormalization of the perturbations at the end of each interval, the copying of each path into the solver and out of it (once for each path "
+           "at every interval), and printing. Each timed step is one step of the time scheme in the solver." + whatTheTimedStepsStandFor(estimate);
 }
 
 /// @return The first line of the report of how long a run or a measurement takes.

@@ -324,7 +324,7 @@ TEST(ThomasAxisAssignment, VyRealMeshUniformRhsStaysSymmetric) {
                 Real normHost[1];
                 residual.norm(normDevice, hands[0]);
                 normDevice.get(normHost, hands[0]);
-                cudaDeviceSynchronize();
+                CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
                 Real rhsNorm = std::sqrt(Real(dim.size()));  // exact norm of a uniform-1.0 vector
                 Real relResidual = normHost[0] / rhsNorm;
@@ -763,7 +763,7 @@ Real vyShapedRelativeResidual(int N, Real shiftVelocity, Handles& hands) {
             Real normHost[1];
             residual.norm(normDevice, hands[0]);
             normDevice.get(normHost, hands[0]);
-            cudaDeviceSynchronize();
+            CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
             Real rhsNorm = std::sqrt(Real(dim.size()));
             relResidual = normHost[0] / rhsNorm;
@@ -1196,7 +1196,7 @@ TEST(ThomasAxisAssignment, VySquareDuctSmallNStaysSymmetric) {
                 Real normHost[1];
                 residual.norm(normDevice, hands[0]);
                 normDevice.get(normHost, hands[0]);
-                cudaDeviceSynchronize();
+                CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
                 Real rhsNorm = std::sqrt(Real(dim.size()));
                 Real relResidual = normHost[0] / rhsNorm;

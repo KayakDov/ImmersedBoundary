@@ -134,6 +134,7 @@ void EigenDecompThomas<T, SegmentT>::solveTridiagonalSystems(SimpleArray<T> &rhs
         this->isSingular,
         this->helmholtzShift
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 template<typename T, typename SegmentT>

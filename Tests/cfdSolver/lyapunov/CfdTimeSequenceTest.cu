@@ -484,12 +484,20 @@ SimulationConfig withEngines(SimulationConfig config, const std::vector<int>& gp
     return config;
 }
 
-/// @return `count` points of the flow of `sequence` that differ: its starting point, and then each one three steps after the one before.
+/// Sets `next` to the point of the flow of `sequence` that is three steps on from `previous`, once the copy and the steps are enqueued on `hand`.
+void setThreeStepsOn(CfdTimeSequence<double>& sequence, Vec<double> next, const Vec<double>& previous, Handle& hand) {
+    next.set(previous, hand);
+    stepTimes(sequence, next, hand, 3);
+}
+
+/// @return `count` points of the flow of `sequence` that differ: its starting point, and then each one three steps after the one before. They are the columns of one block, as the points of a measurement are.
 std::vector<Vec<double>> distinctPaths(CfdTimeSequence<double>& sequence, Handle& hand, size_t count) {
-    std::vector<Vec<double>> paths{startedPoint(sequence, hand)};
-    while (paths.size() < count) {
-        paths.push_back(cloneOf(paths.back(), hand));
-        stepTimes(sequence, paths.back(), hand, 3);
+    const Mat<double> block = Mat<double>::create(sequence.stateSize(), count, hand);
+    std::vector<Vec<double>> paths{block.col(0)};
+    sequence.startingPoint(paths.back(), hand);
+    for (size_t at = 1; at < count; ++at) {
+        paths.push_back(block.col(at));
+        setThreeStepsOn(sequence, paths[at], paths[at - 1], hand);
     }
     return paths;
 }

@@ -92,7 +92,7 @@ void verifyImmersedEqWithBoundary(const BoundaryConfig<Real, segX, segY, segZ>& 
 
     ImmersedEq<Real, Int> imEq(boundary, numB, B.values.size(), p0Host.data(), fHost.data(), 1, 1e-13, 1000);
     imEq.solve(resultX.data(), B.values.size(), rowOffsetsB.data(), colIndsB.data(), valuesB.data());
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
     // 6. Validate recovered solution (ASSERT_NEAR will trigger immediate test exit on failure)
 

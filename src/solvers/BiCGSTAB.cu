@@ -53,6 +53,7 @@ void BiCGSTAB<T>::pUpdate(const size_t streamInd) {
         beta.data(), // d_beta (Device pointer from Singleton)
         omega.data() // d_omega (Device pointer from Singleton)
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 template<typename T>

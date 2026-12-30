@@ -3,6 +3,8 @@
 #include <string>
 #include <memory>
 #include <stdexcept>
+#include <exception>
+#include <iostream>
 #include <cublas_v2.h> // Make sure this is included for cublasStatus_t
 
 void CublasDeleter::operator()(cublasHandle_t handle) const {
@@ -56,8 +58,8 @@ Handle::Handle(GpuIndex gpuIndex, cudaStream_t user_stream): gpuIndex_(gpuIndex)
     CHECK_SOLVER_ERROR(cusolverDnSetStream(solverHandlePtr.get(), this->stream));
     CHECK_SPARSE_ERROR(cusparseSetStream(sparseHandlePtr.get(), this->stream));
 
-    cublasSetPointerMode(handlePtr.get(), CUBLAS_POINTER_MODE_DEVICE);
-    cusparseSetPointerMode(sparseHandlePtr.get(), CUSPARSE_POINTER_MODE_DEVICE);
+    CHECK_CUBLAS_ERROR(cublasSetPointerMode(handlePtr.get(), CUBLAS_POINTER_MODE_DEVICE));
+    CHECK_SPARSE_ERROR(cusparseSetPointerMode(sparseHandlePtr.get(), CUSPARSE_POINTER_MODE_DEVICE));
 }
 Handle* Handle::_get_or_create_handle(Handle* handle, std::unique_ptr<Handle>& out_ptr_unique) {
     if (handle) return handle;
@@ -71,8 +73,8 @@ Handle* Handle::_get_or_create_handle(Handle* handle, std::unique_ptr<Handle>& o
 Handle::~Handle() {
     ensureDevice();
     if (this->isOwner) {
-        cudaStreamSynchronize(stream);
-        cudaStreamDestroy(stream);
+        CHECK_CUDA_ERROR_OF_DESTRUCTION(cudaStreamSynchronize(stream));
+        CHECK_CUDA_ERROR_OF_DESTRUCTION(cudaStreamDestroy(stream));
     }
 }
 
@@ -126,6 +128,12 @@ void checkCudaErrors(cudaError_t err, const char* file, int line) {
     if (err != cudaSuccess)
         throwError("CUDA Error: " + std::string(cudaGetErrorString(err)), file, line);
 
+}
+
+void checkCudaErrorsOfDestruction(cudaError_t err, const char* file, int line) {
+    if (err == cudaSuccess || err == cudaErrorCudartUnloading) return;
+    if (std::uncaught_exceptions() == 0) checkCudaErrors(err, file, line);
+    else std::cerr << "CUDA Error: " << cudaGetErrorString(err) << " at " << file << ":" << line << ", found while another exception is thrown" << std::endl;
 }
 
 void checkCublasErrors(cublasStatus_t status, const char* file, int line) {

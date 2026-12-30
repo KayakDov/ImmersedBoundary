@@ -36,6 +36,7 @@ void EigenDecomp3d<T>::multLEigenValInverse(const SimpleArray<T> &src, SimpleArr
         this->isSingular,
         this->helmholtzShift
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 template<typename T>

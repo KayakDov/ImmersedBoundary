@@ -32,6 +32,7 @@ void EigenDecomp2d<T>::eValsLInvMult(const SimpleArray<T> &src, SimpleArray<T> &
         this->isSingular,
         this->helmholtzShift
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 template<typename T>

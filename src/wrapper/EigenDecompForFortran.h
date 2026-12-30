@@ -52,7 +52,7 @@ class EigenDecompForFortran {
 
     static Real* allocPinned(size_t n) {
         Real* p = nullptr;
-        cudaMallocHost(&p, n * sizeof(Real));
+        CHECK_CUDA_ERROR(cudaMallocHost(&p, n * sizeof(Real)));
         return p;
     }
 public:

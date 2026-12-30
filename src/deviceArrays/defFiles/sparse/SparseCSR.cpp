@@ -20,7 +20,7 @@ void SparseCSR<Real, Int>::setDescriptor() {
         valueType
     ));
 
-    this->descriptor = SpMatDescrPtr(descr, [](cusparseSpMatDescr_t p) { if (p) cusparseDestroySpMat(p); });
+    this->descriptor = SpMatDescrPtr(descr, [](cusparseSpMatDescr_t p) { if (p) CHECK_SPARSE_ERROR(cusparseDestroySpMat(p)); });
 }
 
 template<typename Real, typename Int>

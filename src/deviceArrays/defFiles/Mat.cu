@@ -60,11 +60,11 @@ void Mat<T>::mult(
     const Singleton<T>* b = Singleton<T>::_get_or_create_target(0, *h, beta, temp_b_ptr);
 
     if constexpr(std::is_same_v<T, float>)
-        cublasSgemv(*h, transpose ? CUBLAS_OP_T : CUBLAS_OP_N, this->_rows, this->_cols, a->toKernel1d(), this->toKernel2d(), this->_ld,
-                other.toKernel1d(), other._ld, b->toKernel1d(), result.toKernel1d(), result._ld);
+        CHECK_CUBLAS_ERROR(cublasSgemv(*h, transpose ? CUBLAS_OP_T : CUBLAS_OP_N, this->_rows, this->_cols, a->toKernel1d(), this->toKernel2d(), this->_ld,
+                other.toKernel1d(), other._ld, b->toKernel1d(), result.toKernel1d(), result._ld));
     else if constexpr(std::is_same_v<T, double>)
-        cublasDgemv(*h, transpose ? CUBLAS_OP_T : CUBLAS_OP_N, this->_rows, this->_cols, a->toKernel1d(), this->toKernel2d(), this->_ld,
-                other.toKernel1d(), other._ld, b->toKernel1d(), result.toKernel1d(), result._ld);
+        CHECK_CUBLAS_ERROR(cublasDgemv(*h, transpose ? CUBLAS_OP_T : CUBLAS_OP_N, this->_rows, this->_cols, a->toKernel1d(), this->toKernel2d(), this->_ld,
+                other.toKernel1d(), other._ld, b->toKernel1d(), result.toKernel1d(), result._ld));
     else throw std::invalid_argument("Unsupported type.");
 }
 
@@ -111,42 +111,42 @@ size_t Mat<T>::bytes() const {
 
 template <typename T>
 void Mat<T>::set(const T* src, size_t srcLd, Handle& handle) {
-    cudaMemcpy2DAsync(
+    CHECK_CUDA_ERROR(cudaMemcpy2DAsync(
         this->_ptr.get(), this->_ld * sizeof(T),
         src, srcLd * sizeof(T),
         this->_rows * sizeof(T), this->_cols,
         cudaMemcpyHostToDevice, handle
-    );
+    ));
 }
 
 template <typename T>
 void Mat<T>::get(T * dst, size_t ld, Handle &handle) const {
-    cudaMemcpy2DAsync(
+    CHECK_CUDA_ERROR(cudaMemcpy2DAsync(
         dst, ld * sizeof(T),
         this->_ptr.get(), this->_ld * sizeof(T),
         this->_rows * sizeof(T), this->_cols,
         cudaMemcpyDeviceToHost, handle
-    );
+    ));
 }
 
 template <typename T>
 void Mat<T>::set(const GpuArray<T>& src, Handle& hand) {
-    cudaMemcpy2DAsync(
+    CHECK_CUDA_ERROR(cudaMemcpy2DAsync(
         this->data(), this->_ld * sizeof(T),
         src.data(), src._ld * sizeof(T),
         this->_rows * sizeof(T), this->_cols,
         cudaMemcpyDeviceToDevice, hand
-    );
+    ));
 }
 
 template <typename T>
 void Mat<T>::get(GpuArray<T>& dst, Handle& hand) const {
-    cudaMemcpy2DAsync(
+    CHECK_CUDA_ERROR(cudaMemcpy2DAsync(
         dst.data(), dst._ld * sizeof(T),
         this->data(), this->_ld * sizeof(T),
         this->_rows * sizeof(T), this->_cols,
         cudaMemcpyDeviceToDevice, hand
-    );
+    ));
 }
 
 /**
@@ -317,6 +317,7 @@ void Mat<T>::mult(const Singleton<T>& alpha, Handle* handle) {
         this->toKernel2d(),
         alpha.toKernel1d().data
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 template <typename T>
@@ -465,6 +466,7 @@ void Mat<T>::normalizeCols(size_t setRowTo1, Handle* handle) {
 
     KernelPrep kp = this->kernelPrep();
     normalizeByRowKernel<T><<<kp.numBlocks, kp.threadsPerBlock, 0, *h>>>(this->toKernel2d(), setRowTo1);
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 template<typename T>
@@ -636,7 +638,7 @@ void Mat<T>::initDescr() const{
     ));
 
     dnMatDescr = DnMatDescrPtr(rawDescr, [](const cusparseDnMatDescr_t p) {
-        if (p) cusparseDestroyDnMat(p);
+        if (p) CHECK_SPARSE_ERROR(cusparseDestroyDnMat(p));
     });
 }
 

@@ -37,6 +37,7 @@ void launchRightHandSideAndSolve(Field& field, Kernel kernel, Inputs... inputs) 
     const auto rightHandSide = field.rightHandSide();
     const KernelPrep threads = threadPerCell(rightHandSide.extents());
     kernel<<<threads.numBlocks, threads.threadsPerBlock, 0, field.handle()>>>(rightHandSide, inputs...);
+    CHECK_CUDA_ERROR(cudaGetLastError());
     field.solve();
 }
 
@@ -181,6 +182,7 @@ void TimeStepper<Real>::launchVelocityCorrections(const FieldView<Real>& correct
         Handle& hand = fields_.velocity[axis].handle();
         correctVelocityKernel<Real><<<threads.numBlocks, threads.threadsPerBlock, 0, hand>>>(
             fields_.velocity[axis].view(), fields_.solvedOn(hand, fields_.pressureCorrection), meshOf(fields_.velocity[axis]).spacing(), axis, coefficients_.correctionStep);
+        CHECK_CUDA_ERROR(cudaGetLastError());
     }
 }
 

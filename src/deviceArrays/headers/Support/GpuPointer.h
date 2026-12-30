@@ -28,29 +28,17 @@
  *
  * @warning Marked noexcept to match this codebase's existing deleter
  * convention (see CublasDeleter, EventDeleter in handle.h/Event.h) --
- * which means if cudaFree ever actually fails, CHECK_CUDA_ERROR's throw
- * escaping a noexcept function calls std::terminate rather than
- * propagating. Guarded against the one specific, benign failure mode
- * this is actually known to hit in practice: see the comment inline.
+ * which means if cudaFree ever actually fails, the throw of
+ * CHECK_CUDA_ERROR_OF_DESTRUCTION escaping a noexcept function calls
+ * std::terminate rather than propagating. That macro lets only the one
+ * benign failure that this is known to hit in practice,
+ * cudaErrorCudartUnloading, go by; see checkCudaErrorsOfDestruction in handle.h.
  */
 struct CudaFreeDeleter {
     template <typename T>
     void operator()(T* p) const noexcept {
         if (!p) return;
-        cudaError_t err = cudaFree(p);
-        // cudaErrorCudartUnloading ("driver shutting down") happens when
-        // this deleter runs during process exit, after the CUDA driver has
-        // already begun its own teardown -- e.g. a static object holding
-        // GPU memory getting destroyed as part of global static
-        // destruction, whose ordering relative to CUDA's own internal
-        // cleanup is unspecified. Nothing useful to do about this specific
-        // error -- the process is already exiting and the memory is being
-        // reclaimed by the driver's own teardown regardless -- and
-        // throwing out of a noexcept function calls std::terminate() and
-        // aborts the whole process, which is strictly worse. Swallow only
-        // this one case; still check everything else normally.
-        if (err != cudaSuccess && err != cudaErrorCudartUnloading)
-            CHECK_CUDA_ERROR(err);
+        CHECK_CUDA_ERROR_OF_DESTRUCTION(cudaFree(p));
     }
 };
 
@@ -71,10 +59,7 @@ inline auto makeCudaFreeDeleter(GpuIndex gpuIndex) {
     return [gpuIndex](auto* p) noexcept {
         if (!p) return;
         gpuIndex.switchDevice();
-        cudaError_t err = cudaFree(p);
-        // Same cudaErrorCudartUnloading reasoning as CudaFreeDeleter above.
-        if (err != cudaSuccess && err != cudaErrorCudartUnloading)
-            CHECK_CUDA_ERROR(err);
+        CHECK_CUDA_ERROR_OF_DESTRUCTION(cudaFree(p));
     };
 }
 

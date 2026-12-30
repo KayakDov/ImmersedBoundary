@@ -273,7 +273,7 @@ void ImmersedEq<Real, Int>::setRHSPPrime(Handle &hand) {
             delta,
             dT.data()
         );
-
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 template<typename Real, typename Int>

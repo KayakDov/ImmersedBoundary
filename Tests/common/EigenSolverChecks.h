@@ -135,7 +135,7 @@ void verifyEigenSolverIdentity(const GridDim& dim, const BoundaryConfigHost<Real
         ed.solve(x, rhs, hands[0]);
     }
     // std::cout << "verifyEigenSolverIdentity x_solution = \n" << GpuOut<Real>(x, hands[0]) << std::endl;
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
     laplacian.bandedMult(x, rhs, &hands[0], GPUScalar<Real>::get(1, hands[0]), GPUScalar<Real>::get(-1, hands[0]), false);
 
@@ -146,7 +146,7 @@ void verifyEigenSolverIdentity(const GridDim& dim, const BoundaryConfigHost<Real
 
     // std::cout << "verifyEigenSolverIdentity norm = \n" << normHost[0] << std::endl;
 
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
     ASSERT_NEAR(normHost[0], 0, tolerance) << " || L_i x - rhs|| > " << tolerance << std::endl << msg;
 
     if (dim.numDims()== 3) {
@@ -166,7 +166,7 @@ void verifyEigenSolverIdentity(const GridDim& dim, const BoundaryConfigHost<Real
         normDevice.get(normHost, hands[0]);
 
         // std::cout << "verifyEigenSolverIdentity norm Thomas = \n" << normHost[0] << std::endl;
-        cudaDeviceSynchronize();
+        CHECK_CUDA_ERROR(cudaDeviceSynchronize());
         ASSERT_NEAR(normHost[0], 0, tolerance) << " Thomas || L_i x - rhs|| > " << tolerance;
     }
 }

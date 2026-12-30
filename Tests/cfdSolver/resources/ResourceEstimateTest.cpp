@@ -1401,12 +1401,14 @@ TEST(SpeedReportTest, SeveralMeasurementsTakeTheTimeOfOneAsManyTimes) {
     EXPECT_TRUE(says(text, "4.50 s in all. The file asks for 3 runs, one after the other (program.what_to_do_with_this_file), so about 13.5 s in all.")) << text;
 }
 
-/// The orthonormalization at the end of an interval is not timed, and the timed step is the one that the measurement takes: copied into the solver, stepped, and copied out.
+/// The orthonormalization at the end of an interval and the copying of the paths into the solver and out of it are not timed, and a timed step is one step of the time scheme in the solver.
 TEST(SpeedReportTest, WhatTheTimedStepsOfAMeasurementLeaveOutIsSaid) {
     const SimulationConfig config = measurementOfTwoExponents();
     const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
-    EXPECT_TRUE(says(text, "Not included, and added to this: the orthonormalization of the perturbations at the end of each interval, and printing.")) << text;
-    EXPECT_TRUE(says(text, "Each timed step is taken as the measurement takes it: the flow of the path is copied into the solver, one step of the time scheme is taken, and the flow is copied out again.")) << text;
+    EXPECT_TRUE(says(text, "Not included, and added to this: the orthonormalization of the perturbations at the end of each interval, the copying of each path into the solver and out of it "
+                           "(once for each path at every interval), and printing.")) << text;
+    EXPECT_TRUE(says(text, "Each timed step is one step of the time scheme in the solver.")) << text;
+    EXPECT_FALSE(says(text, "is copied into the solver, one step of the time scheme is taken")) << "a timed step has no copy in or out";
     EXPECT_FALSE(says(text, "checkpoint")) << "a measurement writes no files";
     expectLinesToFit(text);
     expectSettingNamesToExist(text);
@@ -1637,7 +1639,7 @@ TEST(StartUpEstimateTest, TheSpeedReportOfARunAddsTheTimeOfTheStartUpToTheSteppi
     const SimulationConfig config = withAStartUpOfTwentySteps(configOf(XYZ<int>(4, 4, 4)));
     const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
     EXPECT_TRUE(says(text, "The run: at most 1000 steps, so about 52.2 s of stepping and 1.84 s of setting up, 54.1 s in all.")) << text;
-    EXPECT_TRUE(says(text, "The stepping includes the 20 steps of the start-up.")) << text;
+    EXPECT_TRUE(says(text, "The time of stepping includes 20 more steps, those of the start-up.")) << text;
 }
 
 TEST(StartUpEstimateTest, TheSpeedReportOfARunWithoutAStartUpIsAsItWas) {
@@ -1652,5 +1654,5 @@ TEST(StartUpEstimateTest, TheSpeedReportOfAMeasurementAddsTheTimeOfTheStartUpAtT
     const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
     EXPECT_TRUE(says(text, "The measurement: 52 steps")) << text;
     EXPECT_TRUE(says(text, "so about 3.69 s of stepping and 1.84 s of setting up, 5.53 s in all.")) << "52 steps and the 20 of the start-up at 51.2 ms: " << text;
-    EXPECT_TRUE(says(text, "The stepping includes the 20 steps of the start-up.")) << text;
+    EXPECT_TRUE(says(text, "The time of stepping includes 20 more steps, those of the start-up.")) << text;
 }

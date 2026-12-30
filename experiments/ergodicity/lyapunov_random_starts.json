@@ -24,15 +24,20 @@
 // With no random values 0.002 is fine. After 6 time units at 0.001 the flow went on at 0.002 for
 // 20 more time units without a NaN, for seeds 1 to 3; the largest convective term printed after
 // the switch was 0.958, 0.943 and 0.906, within 2 time units of it. The experiment switches at
-// t = 20, not t = 6. Whether the start-up as built here holds is TESTED on the laptop: NOT RUN YET.
-// If it does not, both settings go back to false and the whole run is taken at the time step
-// 0.0016, which costs a quarter more.
+// t = 20, not t = 6. The start-up as built here was tested on the laptop, in single precision, for
+// seeds 1 to 3: each flow stayed finite through t = 40, the 20 time units of the start-up and 20 more
+// at 0.002. The largest convective term printed was 0.828, 0.843 and 0.845 during the start-up (at
+// 0.001), and at most 0.125, 0.157 and 0.133 in the 5 time units after the switch to 0.002. Seeds 4
+// to 8 have not been tried; a run whose flow turns non-finite stops with a message at the first check
+// after it does.
+// If the start-up does not hold, both settings go back to false and the whole run is taken at the
+// time step 0.0016, which costs a quarter more.
 // Alex's own runs at 0.002 are restarts from a settled flow (Iprint -1000 in Conv.dat), which
 // never meet this burst.
 //
 // PRECISION: all of it, the warm-up and the measurement, is in single precision (32-bit numbers,
 // about 7 digits), because a step takes about a tenth of the time of a step in double precision
-// (20.3 ms against 222 ms on a laptop's RTX 500 Ada) and the first question is only whether the
+// (about 20 ms against 222 ms on a laptop's RTX 500 Ada) and the first question is only whether the
 // starts agree. If the first look is promising, the higher-accuracy repeat is this file with
 //     numerics.floating_point_precision                                    "double"
 //     lyapunov_exponents.perturbation_length                               1e-6
@@ -44,14 +49,25 @@
 // so 1e-6, which suits double precision, is 2e-10 for each number, far below what a 32-bit number
 // holds (a number of size 0.1 moves in steps of 7e-9), and the measurement would only measure
 // rounding. 1 is 2e-4 for each number, a thousandth of a number of size 0.2: far above the rounding
-// of a step, and small beside the variation of the flow. Whether 1 is right is TESTED by measuring 4
-// intervals after a warm-up of 5,000 steps with lengths 0.01, 0.1, 1 and 10: where the exponents
-// stop changing with the length is where the rounding no longer matters. The result is in the
-// next lines of this header, once it has been run: NOT RUN YET.
+// of a step, and small beside the variation of the flow. Whether 1 is right was TESTED on the laptop
+// by measuring 4 intervals of 500 steps after a warm-up of 5,000 steps (and 6 time units of the
+// start-up before it) with lengths 0.01, 0.1, 1 and 10: where the exponents stop changing with the
+// length is where the rounding no longer matters. The exponents printed were
+//     length      lambda 1     lambda 2     lambda 3
+//     0.01        -0.0426      -0.128       -0.137
+//     0.1         -0.2125      -0.505       -0.463
+//     1           -0.2133      -0.516       -0.479
+//     10          -0.2134      -0.539       -0.513
+// 0.01 is lost in rounding. Lambda 1 is the same from 0.1 to 10 to within 0.4%. Against the length 1,
+// lambda 2 and lambda 3 are 2% and 3% smaller in size at 0.1 and 4% and 7% larger at 10, so 1 sits
+// between the two. These intervals are the decaying start of the flow (every exponent is negative and
+// the dimension is 0), so they show how much the length matters and not what the exponents are.
+// Alex's machine repeats the test (check_this_machine.sh).
 //
-// TIME: 8.5 million steps a run, and 20,000 more for the start-up. On the laptop a step takes 20.3 ms in single precision. Alex's
-// machine has not timed it yet: "check_settings" does. At 5 ms a step (a guess: the laptop's
-// speed-up applied to Alex's machine) a run takes 12 hours and the eight take 2 days.
+// TIME: 8.5 million steps a run, and 20,000 more for the start-up. On Alex's machine a step takes
+// 2.76 ms in single precision ("check_settings"), so a run takes 6.53 hours and the eight, two at a
+// time on GPUs 0 and 1, take about 1.09 days. On the laptop a step takes 20.0 ms, so a run takes
+// 1.98 days there.
 //
 // CHECKING IN WHILE IT RUNS: each run has a folder of its own, output_1 to output_8 if the folder
 // that the program is started in has none yet, with a copy of this file and Lyapunov.dat, which the run writes a line

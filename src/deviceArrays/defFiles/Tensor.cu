@@ -136,6 +136,7 @@ void Tensor<T>::set(const T *hostData, Tensor<T> paddedBuffer, Handle &hand) {
     paddedBuffer.set(hostData, hand);
     KernelPrep kernelPrep = this->kernelPrep();
     copyPaddingKernel<T><<<kernelPrep.numBlocks, kernelPrep.threadsPerBlock, 0, hand>>>(paddedBuffer, toKernel3d());
+    CHECK_CUDA_ERROR(cudaGetLastError());
 
 }
 
@@ -143,6 +144,7 @@ template<typename T>
 void Tensor<T>::get(T *hostData, Tensor<T> paddedBuffer, Handle &hand) {
     KernelPrep kernelPrep = this->kernelPrep();
     copyPaddingKernel<T><<<kernelPrep.numBlocks, kernelPrep.threadsPerBlock, 0, hand>>>(toKernel3d(), paddedBuffer);
+    CHECK_CUDA_ERROR(cudaGetLastError());
     paddedBuffer.get(hostData, hand);
 }
 

@@ -24,7 +24,7 @@ template <typename T>
 T Singleton<T>::get(Handle& stream) const{
     T cpuPointer[1];
     this->Vec<T>::get(cpuPointer, 1, stream);
-    cudaStreamSynchronize(stream);
+    stream.synch();
     return cpuPointer[0];
 }
 template <typename T>
@@ -56,6 +56,7 @@ void Singleton<T>::setProductOfQuotients(const Singleton<T> &numA, const Singlet
         numB.toKernel1d().data,            // Scalar alpha (passed by value)
         denB.toKernel1d().data             // Scalar beta (passed by value)
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 template <typename T>

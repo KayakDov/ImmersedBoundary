@@ -99,8 +99,8 @@ std::vector<Real> warmedUpInSinglePrecision(const SimulationConfig& config, cons
  * @ingroup cfd_solver
  * @brief Rehearses a measurement: builds what a measurement builds, starts the flow, takes a few steps of a path the way the measurement takes them, and times them. Writes nothing.
  *
- * Each timed step is a step of CfdTimeSequence: the flow of the path is copied into the solver, one step of the time scheme is taken, and the flow is copied out again. The
- * orthonormalization at the end of each interval is not timed. For a configuration that lists the GPUs of the engines every engine is built, so that the setting up is as long as the
+ * Each timed step is one step of the time scheme in the solver (CfdTimeSequence::takeStepInTheSolver()), with no copy in or out: the measurement copies a path into the solver and out of it
+ * once at every interval, and neither that nor the orthonormalization at the end of each interval is timed. For a configuration that lists the GPUs of the engines every engine is built, so that the setting up is as long as the
  * measurement's and the memory is as the measurement needs it, and the steps timed are the first engine's, which stands for the others. If the configuration takes some of the warm-up
  * steps in single precision, the same is done in single precision too, and the result holds that rehearsal as inSinglePrecision.
  * @param config The configuration, already read; every field must be on one GPU, unless it lists the GPUs of the engines.

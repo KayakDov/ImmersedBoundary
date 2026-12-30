@@ -72,7 +72,7 @@ protected:
 
     /// @brief Frees every device array that Upload made.
     void TearDown() override {
-        for (double* ptr : devicePointers_) cudaFree(ptr);
+        for (double* ptr : devicePointers_) CFDTEST_CUDA_CHECK(cudaFree(ptr));
     }
 };
 

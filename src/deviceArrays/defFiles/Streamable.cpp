@@ -51,7 +51,7 @@ std::istream& GpuIn<T>::read(std::istream& is) {
 
         try {
             view.set(host_buffer.data(), this->hand);
-            cudaStreamSynchronize(this->hand);
+            this->hand.synch();
         } catch (const std::exception& e) {
             std::cerr << "Error during Host to GPU transfer for streaming: " << e.what() << std::endl;
             throw;
@@ -85,7 +85,7 @@ std::ostream& GpuOut<T>::write(std::ostream& os) const {
 
         view.get(host_buffer.data(), this->hand);
         CHECK_CUDA_ERROR(cudaGetLastError());
-        cudaStreamSynchronize(this->hand);
+        this->hand.synch();
 
         if (this->isText) {
             os << "[";

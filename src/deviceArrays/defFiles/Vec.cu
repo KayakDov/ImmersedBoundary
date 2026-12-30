@@ -17,8 +17,9 @@ Vec<T>::Vec(const size_t size, const GpuPointer<T> ptr, const size_t stride) : G
 
 template<typename T>
 Vec<T> Vec<T>::create(size_t length, Handle& handle) {
+    handle.ensureDevice();
     T *rawPtr = nullptr;
-    cudaMallocAsync(&rawPtr, length * sizeof(T), handle);
+    if (length > 0) CHECK_CUDA_ERROR(cudaMallocAsync(&rawPtr, length * sizeof(T), handle));
 
     return {length, GpuPointer<T>(rawPtr), 1};
 }
@@ -74,18 +75,18 @@ void Vec<T>::mult(
 
 
     if constexpr (std::is_same_v<T, float>)
-        cublasSdot(*h, this->_cols, this->toKernel1d(), this->_ld, other.toKernel1d(), other._ld, result.toKernel1d());
+        CHECK_CUBLAS_ERROR(cublasSdot(*h, this->_cols, this->toKernel1d(), this->_ld, other.toKernel1d(), other._ld, result.toKernel1d()));
     else if constexpr (std::is_same_v<T, double>)
-        cublasDdot(*h, this->_cols, this->toKernel1d(), this->_ld, other.toKernel1d(), other._ld, result.toKernel1d());
+        CHECK_CUBLAS_ERROR(cublasDdot(*h, this->_cols, this->toKernel1d(), this->_ld, other.toKernel1d(), other._ld, result.toKernel1d()));
     else static_assert(!std::is_same_v<T, float> && !std::is_same_v<T, double>, "Vec::add unsupported type.");
 }
 
 template<typename T>
 void Vec<T>::norm(Singleton<T> result, Handle &hand) const {
     if constexpr (std::is_same_v<T, float>)
-        cublasSnrm2(hand, this->_cols, this->toKernel1d(), this->_ld,  result.toKernel1d());
+        CHECK_CUBLAS_ERROR(cublasSnrm2(hand, this->_cols, this->toKernel1d(), this->_ld,  result.toKernel1d()));
     else if constexpr (std::is_same_v<T, double>)
-        cublasDnrm2(hand, this->_cols, this->toKernel1d(), this->_ld, result.toKernel1d());
+        CHECK_CUBLAS_ERROR(cublasDnrm2(hand, this->_cols, this->toKernel1d(), this->_ld, result.toKernel1d()));
     else static_assert(!std::is_same_v<T, float> && !std::is_same_v<T, double>, "Vec::add unsupported type.");
 }
 
@@ -110,27 +111,27 @@ size_t Vec<T>::bytes() const {
 
 template<typename T>
 void Vec<T>::set(const T *hostData, size_t stride, Handle &hand) {
-    if (this->_ld == 1) cudaMemcpyAsync(this->_ptr.get(), hostData, bytes(), cudaMemcpyHostToDevice, hand);
+    if (this->_ld == 1) CHECK_CUDA_ERROR(cudaMemcpyAsync(this->_ptr.get(), hostData, bytes(), cudaMemcpyHostToDevice, hand));
     else
-        cudaMemcpy2DAsync(
+        CHECK_CUDA_ERROR(cudaMemcpy2DAsync(
             this->_ptr.get(), this->_ld * sizeof(T),
             hostData, stride * sizeof(T),
             sizeof(T), this->_cols,
             cudaMemcpyHostToDevice, hand
-        );
+        ));
 }
 
 template<typename T>
 void Vec<T>::get(T *hostData, size_t stride, Handle &hand) const {
     if (this->_ld == 1)
-        cudaMemcpyAsync(hostData, this->_ptr.get(), bytes(), cudaMemcpyDeviceToHost, hand);
+        CHECK_CUDA_ERROR(cudaMemcpyAsync(hostData, this->_ptr.get(), bytes(), cudaMemcpyDeviceToHost, hand));
     else
-        cudaMemcpy2DAsync(
+        CHECK_CUDA_ERROR(cudaMemcpy2DAsync(
             hostData, stride * sizeof(T),
             this->_ptr.get(), this->_ld * sizeof(T),
             sizeof(T), this->_cols,
             cudaMemcpyDeviceToHost, hand
-        );
+        ));
 }
 
 /**
@@ -143,28 +144,28 @@ void Vec<T>::set(const GpuArray<T> &src, Handle& hand) {
     if (src == *this) return;
 
     if (this->_ld == 1 && src._ld == 1) {
-        cudaMemcpyAsync(this->data(), src.data(), bytes(), cudaMemcpyDeviceToDevice, hand);
+        CHECK_CUDA_ERROR(cudaMemcpyAsync(this->data(), src.data(), bytes(), cudaMemcpyDeviceToDevice, hand));
     } else {
-        cudaMemcpy2DAsync(
+        CHECK_CUDA_ERROR(cudaMemcpy2DAsync(
             this->data(), this->_ld * sizeof(T),
             src.data(), src._ld * sizeof(T),
             sizeof(T), this->_cols,
             cudaMemcpyDeviceToDevice, hand
-        );
+        ));
     }
 }
 
 template<typename T>
 void Vec<T>::get(GpuArray<T> &dst, Handle& hand) const {
     if (this->_ld == 1 && dst._ld == 1) {
-        cudaMemcpyAsync(dst.data(), this->data(), bytes(), cudaMemcpyDeviceToDevice, hand);
+        CHECK_CUDA_ERROR(cudaMemcpyAsync(dst.data(), this->data(), bytes(), cudaMemcpyDeviceToDevice, hand));
     } else {
-        cudaMemcpy2DAsync(
+        CHECK_CUDA_ERROR(cudaMemcpy2DAsync(
             dst.data(), dst._ld * sizeof(T),
             this->data(), this->_ld * sizeof(T),
             sizeof(T), this->_cols,
             cudaMemcpyDeviceToDevice, hand
-        );
+        ));
     }
 }
 
@@ -217,7 +218,7 @@ __global__ void fill1dKernel(DeviceData1d<T> a, const T* val) {
 template<typename T>
 void Vec<T>::fill(T val, Handle& stream) {
     if (this->_ld == 1 && (val == static_cast<T>(0) || sizeof(T) == 1))
-        cudaMemsetAsync(this->toKernel1d(), val, size() * sizeof(T), stream);
+        CHECK_CUDA_ERROR(cudaMemsetAsync(this->toKernel1d(), val, size() * sizeof(T), stream));
     else {
         KernelPrep kp = kernelPrep();
         fill1dKernel<<<kp.numBlocks, kp.threadsPerBlock, 0, stream>>>(this->toKernel1d(), val);
@@ -253,6 +254,7 @@ void Vec<T>::add(const Vec<T>& other, const Singleton<T>& timesOther, const Sing
         timesThis.data(),
         timesOther.data()
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 template<typename T>
@@ -271,9 +273,9 @@ void Vec<T>::mult(const Singleton<T> &alpha, Handle *handle) {
     Handle *h = Handle::_get_or_create_handle(handle, temp_hand_ptr);
 
     if constexpr (std::is_same_v<T, float>)
-        cublasSscal(*h, this->_cols, alpha.toKernel1d(), this->toKernel1d(), this->_ld);
+        CHECK_CUBLAS_ERROR(cublasSscal(*h, this->_cols, alpha.toKernel1d(), this->toKernel1d(), this->_ld));
     else if constexpr (std::is_same_v<T, double>)
-        cublasDscal(*h, this->_cols, alpha.toKernel1d(), this->toKernel1d(), this->_ld);
+        CHECK_CUBLAS_ERROR(cublasDscal(*h, this->_cols, alpha.toKernel1d(), this->toKernel1d(), this->_ld));
     else throw std::invalid_argument("Unsupported type.");
 }
 
@@ -367,6 +369,7 @@ void Vec<T>::setSum(const Vec<T> &a, const Vec<T> &b, const Singleton<T> &alpha,
         alpha.data(), // Scalar alpha (passed by value)
         beta.data() // Scalar beta (passed by value)
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 
@@ -390,6 +393,7 @@ void Vec<T>::setDifference(const Vec<T> &a, const Vec<T> &b, const Singleton<T> 
         alpha.data(), // Scalar alpha (passed by value)
         beta.data()
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 
@@ -426,9 +430,9 @@ void Vec<T>::absSum(Singleton<T> result, Handle *handle) {
     Handle *h = Handle::_get_or_create_handle(handle, temp_hand_ptr);
 
     if constexpr (std::is_same_v<T, float>)
-        cublasSasum(*h, size(), this->toKernel1d(), this->_ld, result.toKernel1d());
+        CHECK_CUBLAS_ERROR(cublasSasum(*h, size(), this->toKernel1d(), this->_ld, result.toKernel1d()));
     else if constexpr (std::is_same_v<T, double>)
-        cublasDasum(*h, size(), this->toKernel1d(), this->_ld, result.toKernel1d());
+        CHECK_CUBLAS_ERROR(cublasDasum(*h, size(), this->toKernel1d(), this->_ld, result.toKernel1d()));
     else throw std::invalid_argument("Vec::add unsupported type.");
 }
 
@@ -484,6 +488,7 @@ template<typename T>
 void Vec<T>::setValsToIndecies(Handle& hand) {
     KernelPrep kp = kernelPrep();
     valsToIndsKernel<<<kp.numBlocks, kp.threadsPerBlock, 0, hand>>>(this->toKernel1d());
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 template<typename Real, typename Int>
@@ -497,6 +502,7 @@ template<typename Int>
 void Vec<T>::permute(Vec<Int> permutation, Vec<T> dst, Handle& hand) {
     KernelPrep kp = kernelPrep();
     permuteKernel<<<kp.numBlocks, kp.threadsPerBlock, 0, hand>>>(permutation.toKernel1d(), this->toKernel1d(), dst.toKernel1d());
+    CHECK_CUDA_ERROR(cudaGetLastError());
 }
 
 __host__ void AdjacencyPatern::loadMapRowToDiag(Vec<int32_t> &diags, Handle& handle) const{
@@ -512,7 +518,7 @@ __host__ void AdjacencyPatern::loadMapRowToDiag(Vec<int32_t> &diags, std::vector
     std::vector<int32_t> diagsCpu(diags.size(), 0);
     for (AdjacencyInd ind : indices) diagsCpu[ind.colInBanded] = ind.diag;
     diags.set(diagsCpu.data(), hand);
-    cudaStreamSynchronize(hand);//Don't want diagsCpu to be destroyed before the memory is passed.
+    hand.synch();//Don't want diagsCpu to be destroyed before the memory is passed.
 }
 
 
@@ -537,9 +543,9 @@ void Vec<T>::add(const Vec<T> &x, const Singleton<T> *alpha, Handle *handle) {
     const Singleton<T> *a = Singleton<T>::_get_or_create_target(static_cast<T>(1), *h, alpha, temp_a_ptr);
 
     if constexpr (std::is_same_v<T, float>)
-        cublasSaxpy(*h, this->_cols, a->toKernel1d(), x.toKernel1d(), x._ld, this->toKernel1d(), this->_ld);
+        CHECK_CUBLAS_ERROR(cublasSaxpy(*h, this->_cols, a->toKernel1d(), x.toKernel1d(), x._ld, this->toKernel1d(), this->_ld));
     else if constexpr (std::is_same_v<T, double>)
-        cublasDaxpy(*h, this->_cols, a->toKernel1d(), x.toKernel1d(), x._ld, this->toKernel1d(), this->_ld);
+        CHECK_CUBLAS_ERROR(cublasDaxpy(*h, this->_cols, a->toKernel1d(), x.toKernel1d(), x._ld, this->toKernel1d(), this->_ld));
     else throw std::invalid_argument("Vec::add unsupported type.");
 }
 
@@ -581,6 +587,7 @@ double Vec<T>::productAllElements(SimpleArray<T> bufferNumBlocksSize, Handle& ha
     block_product_kernel<<<kp.numBlocks, kp.threadsPerBlock, kp.threadsPerBlock.x * sizeof(T), hand>>>(
         toKernel1d(), bufferNumBlocksSize.toKernel1d()
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 
     double final_product = 1.0f;
 

@@ -23,6 +23,19 @@
 void checkCudaErrors(cudaError_t err, const char *file, int line);
 
 /**
+ * @brief Checks a CUDA runtime error for code that runs when an object is destroyed, and throws a std::runtime_error if an error occurred.
+ * @param err CUDA error code to check.
+ * @param file Source file where the check occurred.
+ * @param line Line number in the source file.
+ *
+ * It differs from checkCudaErrors in two cases that a destructor cannot do anything about. cudaErrorCudartUnloading passes: CUDA returns it once the
+ * process has begun to exit, when the destructor of a static object may run after CUDA's own teardown. While another exception is being thrown the error
+ * is printed to standard error and nothing is thrown, because a second exception would end the program before the first one is reported.
+ * This function is the backend of the CHECK_CUDA_ERROR_OF_DESTRUCTION macro.
+ */
+void checkCudaErrorsOfDestruction(cudaError_t err, const char *file, int line);
+
+/**
  * @brief Checks a cuBLAS status code and throws std::runtime_error on failure.
  * @param status cuBLAS status code to check.
  * @param file Source file where the check occurred.
@@ -53,6 +66,7 @@ void checkSparseErrors(cusparseStatus_t status, const char *file, int line);
  * Expands to a call to checkCudaErrors passing the current file and line number.
  */
 #define CHECK_CUDA_ERROR(err) checkCudaErrors(err, __FILE__, __LINE__)
+#define CHECK_CUDA_ERROR_OF_DESTRUCTION(err) checkCudaErrorsOfDestruction(err, __FILE__, __LINE__)
 #define CHECK_CUBLAS_ERROR(status) checkCublasErrors(status, __FILE__, __LINE__)
 #define CHECK_SOLVER_ERROR(status) checkSolverErrors(status, __FILE__, __LINE__)
 #define CHECK_SPARSE_ERROR(status) checkSparseErrors(status, __FILE__, __LINE__)

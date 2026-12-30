@@ -111,7 +111,7 @@ TEST(GPUScalarCorruption, ImmersedEqPrimeSolveCorruptsSharedConstantOne) {
     // the "prime" overload below, so this just reproduces
     // SolvesPrimes_3x2x1's own call order.
     imEq.solve(resultP.data(), valuesB.size(), rowOffsetsB.data(), colIndsB.data(), valuesB.data());
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
     // --- "Before": the baseline every other call site in the process relies on ---
     const Real oneBefore = GPUScalar<Real>::get(1, hand).toHost(hand)[0];
@@ -135,7 +135,7 @@ TEST(GPUScalarCorruption, ImmersedEqPrimeSolveCorruptsSharedConstantOne) {
         UGamma.data(),
         uStar.data()
     );
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
     // --- "After": nothing about solving a linear system should be able to
     // change what "1.0" means for the rest of the process. ---

@@ -153,7 +153,7 @@ double computeResidualNorm(const BoundaryConfig<Real, segX, segY, segZ>& boundar
     L.bandedMult(x, lxMinusRhs, &hands[0], GPUScalar<Real>::get(1, hands[0]), GPUScalar<Real>::get(0, hands[0]), false);
     lxMinusRhs.add(rhs, &GPUScalar<Real>::get(-1, hands[0]), &hands[0]);
     lxMinusRhs.norm(normResult, hands[0]);
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
     return normResult.get(hands[0]);
 }
@@ -167,12 +167,12 @@ double runEigenDecomp3d(const BoundaryConfig<Real, segX, segY, segZ>& boundary,
                         SimpleArray<Real>& sizeOfB,
                         Handles& hands) {
     x.fill(0, hands[0]);
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
     auto t0 = std::chrono::high_resolution_clock::now();
     EigenDecomp3d<Real> ed(boundary, hands, sizeOfB);
     ed.solve(x, rhs, hands[0]);
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
     return std::chrono::duration<double, std::milli>(
         std::chrono::high_resolution_clock::now() - t0).count();
@@ -185,12 +185,12 @@ double runEigenDecompThomas(const BoundaryConfigHost<Real, SegX, SegY, SegZ>& bo
                             SimpleArray<Real>& workspace,
                             Handles& hands) {
     x.fill(0, hands[0]);
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
     auto t0 = std::chrono::high_resolution_clock::now();
     EigenDecompThomas<Real, SegZ> ed(boundary, hands, workspace);
     ed.solve(x, rhs, hands[0]);
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
     return std::chrono::duration<double, std::milli>(
         std::chrono::high_resolution_clock::now() - t0).count();
@@ -324,18 +324,18 @@ BuildSolveTiming timeThomas(const BoundaryConfigHost<Real, SegX, SegY, SegZ>& bo
                         size_t repeats) {
     BuildSolveTiming timing;
     x.fill(0, hands[0]);
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
     auto t0 = std::chrono::high_resolution_clock::now();
     EigenDecompThomas<Real, SegZ> ed(boundary, hands, workspace);
     ed.solve(x, rhs, hands[0]);
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
     timing.buildAndSolveMs = std::chrono::duration<double, std::milli>(
         std::chrono::high_resolution_clock::now() - t0).count();
 
     t0 = std::chrono::high_resolution_clock::now();
     for (size_t i = 0; i < repeats; ++i) ed.solve(x, rhs, hands[0]);
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
     timing.solveMs = std::chrono::duration<double, std::milli>(
         std::chrono::high_resolution_clock::now() - t0).count() / static_cast<double>(repeats);
 
@@ -356,7 +356,7 @@ BuildSolveTiming timeThomas(const BoundaryConfigHost<Real, SegX, SegY, SegZ>& bo
 template <typename Real>
 size_t largestCubicGrid(size_t arraysOfN3, size_t reserveBytes) {
     size_t freeBytes = 0, totalBytes = 0;
-    cudaMemGetInfo(&freeBytes, &totalBytes);
+    CHECK_CUDA_ERROR(cudaMemGetInfo(&freeBytes, &totalBytes));
     if (freeBytes <= reserveBytes) return 0;
 
     const size_t maxTotal = (freeBytes - reserveBytes) / (arraysOfN3 * sizeof(Real));
@@ -385,7 +385,7 @@ template <typename Real, typename segX, typename segY, typename segZ>
 double residualIfItFits(const BoundaryConfig<Real, segX, segY, segZ>& boundary, const SimpleArray<Real>& x,
                         const SimpleArray<Real>& rhs, Singleton<Real>& normResult, Handles& hands, size_t total) {
     size_t freeBytes = 0, totalBytes = 0;
-    cudaMemGetInfo(&freeBytes, &totalBytes);
+    CHECK_CUDA_ERROR(cudaMemGetInfo(&freeBytes, &totalBytes));
     if (8 * total * sizeof(Real) + (size_t{64} << 20) > freeBytes) return -1;
     return computeResidualNorm(boundary, x, rhs, normResult, hands);
 }
@@ -571,18 +571,18 @@ BuildSolveTiming timeEigenDecomp3d(const BoundaryConfig<Real, SegX, SegY, SegZ>&
                                    size_t repeats) {
     BuildSolveTiming timing;
     x.fill(0, hands[0]);
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
 
     auto t0 = std::chrono::high_resolution_clock::now();
     EigenDecomp3d<Real> ed(boundary, hands, sizeOfB);
     ed.solve(x, rhs, hands[0]);
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
     timing.buildAndSolveMs = std::chrono::duration<double, std::milli>(
         std::chrono::high_resolution_clock::now() - t0).count();
 
     t0 = std::chrono::high_resolution_clock::now();
     for (size_t i = 0; i < repeats; ++i) ed.solve(x, rhs, hands[0]);
-    cudaDeviceSynchronize();
+    CHECK_CUDA_ERROR(cudaDeviceSynchronize());
     timing.solveMs = std::chrono::duration<double, std::milli>(
         std::chrono::high_resolution_clock::now() - t0).count() / static_cast<double>(repeats);
 

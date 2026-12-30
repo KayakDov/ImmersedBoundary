@@ -314,6 +314,7 @@ void generateEigenVariableSpacing(Handle& hand, SquareMat<T>& eVecs, SquareMat<T
         eVecs.diag(1).toKernel1d(),
         axisSegment
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 
     eVecs.eigenSPD(eVals, hand);
 
@@ -323,11 +324,13 @@ void generateEigenVariableSpacing(Handle& hand, SquareMat<T>& eVecs, SquareMat<T
         eVecsInv.toKernel2d(),
         axisSegment
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 
     mapEigenSymmToEigenLap<T><<<kp2d.numBlocks, kp2d.threadsPerBlock, 0, hand>>>(
         eVecs.toKernel2d(),
         axisSegment
     );
+    CHECK_CUDA_ERROR(cudaGetLastError());
 
     eVals.mult(GPUScalar<T>::get(-1, hand), &hand);
 }
