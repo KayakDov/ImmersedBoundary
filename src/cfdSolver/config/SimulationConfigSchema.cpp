@@ -693,9 +693,9 @@ std::vector<SectionInfo> buildSections() {
         {"gpu.pressure", "GPU: pressure", ""},
         {"gpu.electric_potential", "GPU: electric potential", ""},
         {"lyapunov_exponents", "Lyapunov exponents and the attractor dimension",
-         "A file that gives number_of_exponents_to_find, number_of_intervals, time_steps_per_interval, perturbation_length and warm_up_time_steps_before_measuring, and not null, "
+         "A file that gives number_of_exponents_to_find, time_steps_per_interval, perturbation_length and warm_up_time_steps_before_measuring, and not null, "
          "measures the Lyapunov exponents of the flow that the rest of the file describes: \"run\" makes the measurement in place of a run, and \"check_settings\" says what the measurement "
-         "needs and how long it takes. A file that leaves those five null, as they are, does not measure anything, and one that gives some "
+         "needs and how long it takes. A file that leaves those four null, as they are, does not measure anything, and one that gives some "
          "and not all of them is refused. program.use_gpus says where to measure and may stay null. A solver of the measurement needs every field on one GPU: the gpu settings "
          "put them there, or program.use_gpus puts a complete solver on each of several GPUs. A measurement writes no file of a run and prints nothing while it goes, so a file that measures "
          "may not switch on any setting that writes or prints: leave those out, or give them as false. The one setting of output that a measurement uses is "
@@ -703,12 +703,13 @@ std::vector<SectionInfo> buildSections() {
          "The program steps the flow, from its restart file if restart.resume_from_this_restart_file names one, "
          "together with one perturbed copy of it for each exponent. After every interval the perturbations are made orthonormal again, and an exponent is the average growth "
          "rate of its perturbation, per unit of simulated time. The Kaplan-Yorke dimension is found from the exponents in decreasing order; if their sum is not negative it is "
-         "only a lower bound, printed with >=, and more exponents are needed. A measurement takes (number_of_exponents_to_find + 1) * number_of_intervals * "
-         "time_steps_per_interval steps of the solver at most, fewer if its estimates settle first, and the warm-up steps, and prints nothing until it is done, unless a progress file is asked for. Each of those five settings is null until the file gives it, because how "
-         "long a measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows. The sixth, warm_up_time_steps_taken_in_single_precision, asks for nothing: "
-         "it is false unless the file gives a number, and then the warm-up takes that many of its first steps in single precision. The last three, stop_early_when_the_estimates_differ_by_less_than, "
-         "compare_estimates_every_this_many_intervals and number_of_estimates_compared, ask for nothing either: they are false unless the file gives all three, and then the measurement compares its "
-         "latest estimates of every exponent, ends once they have settled, and flags in its report the exponents that have not."},
+         "only a lower bound, printed with >=, and more exponents are needed. How long a measurement is, is numerics.total_time: the simulated time of all its intervals together, after the start-up and "
+         "the warm-up, which must be a whole number of intervals of time_steps_per_interval steps each. A measurement takes (number_of_exponents_to_find + 1) * those intervals * "
+         "time_steps_per_interval steps of the solver at most, fewer if its estimates settle first, and the warm-up steps, and prints nothing until it is done, unless a progress file is asked for. Each of those four settings is null until the file gives it, because how "
+         "long a measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows. The fifth, warm_up_time_steps_taken_in_single_precision, asks for nothing: "
+         "it is false unless the file gives a number, and then the warm-up takes that many of its first steps in single precision. The last two, compare_estimates_every_this_many_intervals and "
+         "number_of_estimates_compared, ask for nothing either: they are false unless the file gives both, and a number in numerics.stop_early_when_largest_residual_is_below, which a measurement "
+         "reads as how little its latest estimates may differ by; then the measurement compares them, ends once they have settled, and flags in its report the exponents that have not."},
     };
 }
 
@@ -725,26 +726,15 @@ Setting numberOfExponentsToFind() {
         .bind([](auto& config) -> auto& { return config.lyapunov.numExponents; });
 }
 
-/// @return The setting of how many intervals a measurement is cut into.
-Setting numberOfIntervals() {
-    return Entry("lyapunov_exponents", "number_of_intervals").atLeast(1)
-        .summary("The most intervals the run is cut into; each ends by making the perturbations orthonormal again.")
-        .details("An exponent is the average, over the intervals, of the growth rate of its perturbation. Use many intervals: the exponents of a run of a few, such as a "
-                 "first check that the program runs, are not to be read. The first interval carries a one-time transient, because the part of the random perturbation "
-                 "that is not divergence free is projected away by the first step. Exponents that come out of decreasing order have not settled, and the report says so. A measurement takes all "
-                 "of these intervals unless stop_early_when_the_estimates_differ_by_less_than ends it sooner, which it can do only after compare_estimates_every_this_many_intervals times "
-                 "number_of_estimates_compared intervals.")
-        .fortran("None.")
-        .bind([](auto& config) -> auto& { return config.lyapunov.numIntervals; });
-}
-
 /// @return The setting of how many time steps one interval takes.
 Setting timeStepsPerInterval() {
     return Entry("lyapunov_exponents", "time_steps_per_interval").atLeast(1)
         .summary("Time steps of numerics.time_step_size in one interval.")
-        .details("The time that the exponents are averaged over is at most number_of_intervals * time_steps_per_interval * numerics.time_step_size, and the exponents are per unit "
-                 "of simulated time. The perturbations are made orthonormal again at the end of each interval, so an interval should be short enough that they are "
-                 "still small when it ends.")
+        .details("An exponent is the average, over the intervals, of the growth rate of its perturbation, per unit of simulated time. The time that the exponents are averaged over is at most "
+                 "numerics.total_time, which is a whole number of intervals of this many steps of numerics.time_step_size each. The perturbations are made orthonormal again at the end of each interval, "
+                 "so an interval should be short enough that they are still small when it ends. Use many intervals: the exponents of a run of a few, such as a first check that the program runs, "
+                 "are not to be read. The first interval carries a one-time transient, because the part of the random perturbation that is not divergence free is projected away by the first "
+                 "step. Exponents that come out of decreasing order have not settled, and the report says so.")
         .fortran("None.")
         .bind([](auto& config) -> auto& { return config.lyapunov.stepsPerInterval; });
 }
@@ -790,29 +780,11 @@ Setting warmUpTimeStepsTakenInSinglePrecision() {
         .bindNumberOrOffAs([](auto& config) -> auto& { return config.lyapunov.singlePrecisionWarmupSteps; }, 0);
 }
 
-/// @return The text that the settings that compare estimates end their details with: that they are given together, and what a file that gives none does.
+/// @return The text that the settings that compare estimates end their details with: that they are given together with the residual setting, and what a file that gives none does.
 std::string settlingDetailsEnding() {
-    return "Give the three settings that compare estimates, stop_early_when_the_estimates_differ_by_less_than, compare_estimates_every_this_many_intervals and number_of_estimates_compared, or none "
-           "of them. A file that gives none takes every interval, and cannot say which of its exponents have settled, beyond a note when they are out of decreasing order.";
-}
-
-/// @return The setting of how little the latest estimates may differ by for a measurement to end before its last interval.
-Setting stopEarlyWhenTheEstimatesDifferByLessThan() {
-    return Entry("lyapunov_exponents", "stop_early_when_the_estimates_differ_by_less_than").above(0)
-        .summary("How little the latest estimates of every exponent must differ by for the measurement to end before number_of_intervals; false takes every interval.")
-        .details("Every compare_estimates_every_this_many_intervals intervals the measurement keeps the exponents that the intervals done give, and compares the latest number_of_estimates_compared "
-                 "of them. It ends once, for every exponent, the largest of those estimates less the smallest is below this value, in the units of the exponents, per unit of simulated time; "
-                 "number_of_intervals is then the most intervals that it takes. The report says how many it took and by how much the latest estimates of each exponent differ, and flags "
-                 "every exponent whose estimates differ by this much or more as not settled, and the Kaplan-Yorke dimension, which is found from them.\n\n"
-                 "An estimate is an average over the intervals done, which changes by less and less as intervals are added whether or not it has reached its value, and a flow that stays in "
-                 "one part of its attractor for a long time looks settled for as long as that lasts. The estimates that are compared should therefore span a good part of the run: for a flow "
-                 "whose growth rates vary without a memory, the error of the last estimate is larger than the spread of the latest ones by about the square root of the intervals done over "
-                 "the intervals that they span. The tolerance should also be well below the differences that the runs are meant to tell apart. In single precision each estimate carries a "
-                 "rounding noise of about 5e-8 times number_of_intervals over the square root of the intervals done, so keep the tolerance well above that.\n\n" + settlingDetailsEnding())
-        .cost("Each estimate is read from the GPUs, which makes the program wait for them, every compare_estimates_every_this_many_intervals intervals: a read of a few numbers, which costs nothing "
-              "beside intervals of hundreds of steps.")
-        .fortran("None.")
-        .bindNumberOrOffAs([](auto& config) -> auto& { return config.lyapunov.settleTolerance; }, 0.0);
+    return "Give numerics.stop_early_when_largest_residual_is_below, which a measurement reads as how little the estimates may differ by, and the two settings that say how to compare them, "
+           "compare_estimates_every_this_many_intervals and number_of_estimates_compared, or none of them. A file that gives none takes every interval of numerics.total_time, and cannot say which "
+           "of its exponents have settled, beyond a note when they are out of decreasing order.";
 }
 
 /// @return The setting of how many intervals lie between the estimates that are compared.
@@ -820,7 +792,7 @@ Setting compareEstimatesEveryThisManyIntervals() {
     return Entry("lyapunov_exponents", "compare_estimates_every_this_many_intervals").atLeast(1)
         .summary("The intervals between the estimates that are kept and compared for settling; false looks at none.")
         .details("The first estimate is kept after this many intervals, the next after as many again, and so on, and the latest number_of_estimates_compared of them are compared. The "
-                 "measurement cannot end before this times number_of_estimates_compared intervals, so number_of_intervals must be at least that, and the stretch of the run that the "
+                 "measurement cannot end before this times number_of_estimates_compared intervals, so numerics.total_time must hold at least that many, and the stretch of the run that the "
                  "compared estimates span is this times one less than number_of_estimates_compared.\n\n" + settlingDetailsEnding())
         .cost("An estimate is read from the GPUs after this many intervals, which makes the program wait for them; it should not be 1 for intervals of few steps.")
         .fortran("None.")
@@ -832,7 +804,7 @@ Setting numberOfEstimatesCompared() {
     return Entry("lyapunov_exponents", "number_of_estimates_compared").atLeast(2)
         .summary("How many of the latest estimates are compared for settling; false looks at none.")
         .details("The latest this many of the estimates that compare_estimates_every_this_many_intervals keeps are compared, and the oldest is dropped when another is kept. More of them "
-                 "make a stricter test, since every one of them must lie within stop_early_when_the_estimates_differ_by_less_than of the others, and a longer stretch of the run.\n\n" +
+                 "make a stricter test, since every one of them must lie within numerics.stop_early_when_largest_residual_is_below of the others, and a longer stretch of the run.\n\n" +
                  settlingDetailsEnding())
         .cost("Nothing: the estimates are a few numbers each.")
         .fortran("None.")
@@ -840,11 +812,11 @@ Setting numberOfEstimatesCompared() {
 }
 
 /**
- * @brief Adds the settings of lyapunov_exponents: what a file that gives them measures in place of running. Each of the first five is null until the file gives it; the others are false.
+ * @brief Adds the settings of lyapunov_exponents: what a file that gives them measures in place of running. Each of the first four is null until the file gives it; the others are false.
  */
 void addLyapunovSettings(std::vector<Setting>& settings) {
-    settings.insert(settings.end(), {numberOfExponentsToFind(), numberOfIntervals(), timeStepsPerInterval(), perturbationLength(), warmUpTimeSteps(), warmUpTimeStepsTakenInSinglePrecision(),
-                                     stopEarlyWhenTheEstimatesDifferByLessThan(), compareEstimatesEveryThisManyIntervals(), numberOfEstimatesCompared()});
+    settings.insert(settings.end(), {numberOfExponentsToFind(), timeStepsPerInterval(), perturbationLength(), warmUpTimeSteps(), warmUpTimeStepsTakenInSinglePrecision(),
+                                     compareEstimatesEveryThisManyIntervals(), numberOfEstimatesCompared()});
 }
 
 /**
@@ -925,7 +897,7 @@ Setting whatToDoWithThisFile() {
                                      "grid_length.x, .y and .z and leaving a tenth of each GPU's memory free. Writes nothing.")
         .cost("\"check_settings\" takes no time to speak of for a file with a mistake or a computer that cannot time the run; otherwise it takes as long as a few steps and the "
               "setting up that every run does. A file that gives the settings of lyapunov_exponents takes, for \"run\", lyapunov_exponents.warm_up_time_steps_before_measuring steps "
-              "of the solver, and then lyapunov_exponents.number_of_exponents_to_find + 1 times lyapunov_exponents.number_of_intervals times "
+              "of the solver, and then lyapunov_exponents.number_of_exponents_to_find + 1 times the intervals of numerics.total_time times "
               "lyapunov_exponents.time_steps_per_interval more, and prints nothing until they are done unless output.write_lyapunov_progress_every_this_many_intervals asks for a "
               "progress file; \"check_settings\" says how long that takes.")
         .fortran("None.")
@@ -947,10 +919,24 @@ Setting divideGravitationalScaleByHartmannNumber() {
 /// @return The setting `numerics.stop_early_when_largest_residual_is_below`.
 Setting stopEarlyWhenLargestResidualIsBelow() {
     return Entry("numerics", "stop_early_when_largest_residual_is_below").above(0)
-        .details("The residuals are the relative change of a field over a step: RNSx, RNSy and RNSz for the three velocity components and RTmpr for "
-                 "the temperature. The run ends once the largest is below this value. false never stops early.")
-        .cost("Five reductions over the fields, and the copy of their results to the host, at every step while this is a number. With false they "
-              "are made only at the steps that print a progress report.")
+        .summary("A run ends once its largest residual is below this, and a measurement of the Lyapunov exponents once its latest estimates differ by less than this. false never stops early.")
+        .details("The residuals of a run are the relative change of a field over a step: RNSx, RNSy and RNSz for the three velocity components and RTmpr for "
+                 "the temperature. The run ends once the largest is below this value. false never stops early.\n\n"
+                 "A measurement of the Lyapunov exponents has no residuals, and reads this as how little its estimates must differ by, in the units of the exponents, per unit of simulated time. "
+                 "Every lyapunov_exponents.compare_estimates_every_this_many_intervals intervals it keeps the exponents that the intervals done give, and compares the latest "
+                 "lyapunov_exponents.number_of_estimates_compared of them. It ends once, for every exponent, the largest of those estimates less the smallest is below this value; numerics.total_time is then "
+                 "the most that it takes. The report says how many intervals it took and by how much the latest estimates of each exponent differ, and flags every exponent whose estimates differ by this "
+                 "much or more as not settled, and the Kaplan-Yorke dimension, which is found from them.\n\n"
+                 "An estimate is an average over the intervals done, which changes by less and less as intervals are added whether or not it has reached its value, and a flow that stays in "
+                 "one part of its attractor for a long time looks settled for as long as that lasts. The estimates that are compared should therefore span a good part of the run: for a flow "
+                 "whose growth rates vary without a memory, the error of the last estimate is larger than the spread of the latest ones by about the square root of the intervals done over "
+                 "the intervals that they span. The tolerance should also be well below the differences that the runs are meant to tell apart. In single precision each estimate carries a "
+                 "rounding noise of about 5e-8 times the intervals of numerics.total_time over the square root of the intervals done, so keep the tolerance well above that.\n\n"
+                 "A measurement is given this and the two settings of lyapunov_exponents that say how to compare estimates, or none of them: with none it takes every interval of numerics.total_time. "
+                 "A file that measures and does not give this takes it as false. A file that does not measure takes it as the residual of a run, and may not give the two settings that compare estimates.")
+        .cost("A run: five reductions over the fields, and the copy of their results to the host, at every step while this is a number. With false they "
+              "are made only at the steps that print a progress report. A measurement: each estimate is read from the GPUs, which makes the program wait for them, every "
+              "compare_estimates_every_this_many_intervals intervals: a read of a few numbers, which costs nothing beside intervals of hundreds of steps.")
         .fortran("EpsCnv, Conv.dat")
         .bindNumberOrOffAs([](auto& config) -> auto& { return config.epsConvergence; }, 0.0);
 }
@@ -1306,7 +1292,10 @@ void addNumericsSettings(std::vector<Setting>& settings) {
             .bind([](auto& config) -> auto& { return config.timeStep; }));
     settings.push_back(Entry("numerics", "total_time").required(0.1).atLeast(0)
             .details("An interval, as in the original: a run that starts at clock time t0 stops at t0 + this value, so a restart adds this much to "
-                     "the file's clock. The number of steps is this divided by time_step_size, give or take a step.")
+                     "the file's clock. The number of steps is this divided by time_step_size, give or take a step.\n\n"
+                     "For a measurement of the Lyapunov exponents it is the time of all the intervals together, after the start-up and the warm-up. Divided by the time of an interval, "
+                     "which is lyapunov_exponents.time_steps_per_interval times time_step_size, it is the number of intervals, which must be a whole number and at least one. "
+                     "The measurement takes that many unless its estimates settle first (stop_early_when_largest_residual_is_below).")
             .fortran("Time, Conv.dat")
             .bind([](auto& config) -> auto& { return config.runDuration; }));
     settings.push_back(startUpTimeStepSize());

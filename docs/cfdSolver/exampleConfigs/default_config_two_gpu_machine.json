@@ -117,6 +117,8 @@
     // Allowed: false, or a number that is greater than 0; 0 means false.
     "start_up_total_time": false,
 
+    // A run ends once its largest residual is below this, and a measurement of the Lyapunov
+    // exponents once its latest estimates differ by less than this. false never stops early.
     // Allowed: false, or a number that is greater than 0; 0 means false.
     "stop_early_when_largest_residual_is_below": 1e-06,
 
@@ -490,44 +492,41 @@
   },
 
   // ---- Lyapunov exponents and the attractor dimension ----
-  // A file that gives number_of_exponents_to_find, number_of_intervals, time_steps_per_interval,
-  // perturbation_length and warm_up_time_steps_before_measuring, and not null, measures the
-  // Lyapunov exponents of the flow that the rest of the file describes: "run" makes the measurement
-  // in place of a run, and "check_settings" says what the measurement needs and how long it takes.
-  // A file that leaves those five null, as they are, does not measure anything, and one that gives
-  // some and not all of them is refused. program.use_gpus says where to measure and may stay null.
-  // A solver of the measurement needs every field on one GPU: the gpu settings put them there, or
-  // program.use_gpus puts a complete solver on each of several GPUs. A measurement writes no file
-  // of a run and prints nothing while it goes, so a file that measures may not switch on any
-  // setting that writes or prints: leave those out, or give them as false. The one setting of
-  // output that a measurement uses is write_lyapunov_progress_every_this_many_intervals, which has
-  // it write a file of its progress that can be read while it goes. The program steps the flow,
-  // from its restart file if restart.resume_from_this_restart_file names one, together with one
-  // perturbed copy of it for each exponent. After every interval the perturbations are made
-  // orthonormal again, and an exponent is the average growth rate of its perturbation, per unit of
-  // simulated time. The Kaplan-Yorke dimension is found from the exponents in decreasing order; if
-  // their sum is not negative it is only a lower bound, printed with >=, and more exponents are
-  // needed. A measurement takes (number_of_exponents_to_find + 1) * number_of_intervals *
-  // time_steps_per_interval steps of the solver at most, fewer if its estimates settle first, and
-  // the warm-up steps, and prints nothing until it is done, unless a progress file is asked for.
-  // Each of those five settings is null until the file gives it, because how long a measurement
-  // must be, and how small its perturbations, depend on the flow, and only the person who asks
-  // knows. The sixth, warm_up_time_steps_taken_in_single_precision, asks for nothing: it is false
-  // unless the file gives a number, and then the warm-up takes that many of its first steps in
-  // single precision. The last three, stop_early_when_the_estimates_differ_by_less_than,
-  // compare_estimates_every_this_many_intervals and number_of_estimates_compared, ask for nothing
-  // either: they are false unless the file gives all three, and then the measurement compares its
-  // latest estimates of every exponent, ends once they have settled, and flags in its report the
-  // exponents that have not.
+  // A file that gives number_of_exponents_to_find, time_steps_per_interval, perturbation_length and
+  // warm_up_time_steps_before_measuring, and not null, measures the Lyapunov exponents of the flow
+  // that the rest of the file describes: "run" makes the measurement in place of a run, and
+  // "check_settings" says what the measurement needs and how long it takes. A file that leaves
+  // those four null, as they are, does not measure anything, and one that gives some and not all of
+  // them is refused. program.use_gpus says where to measure and may stay null. A solver of the
+  // measurement needs every field on one GPU: the gpu settings put them there, or program.use_gpus
+  // puts a complete solver on each of several GPUs. A measurement writes no file of a run and
+  // prints nothing while it goes, so a file that measures may not switch on any setting that writes
+  // or prints: leave those out, or give them as false. The one setting of output that a measurement
+  // uses is write_lyapunov_progress_every_this_many_intervals, which has it write a file of its
+  // progress that can be read while it goes. The program steps the flow, from its restart file if
+  // restart.resume_from_this_restart_file names one, together with one perturbed copy of it for
+  // each exponent. After every interval the perturbations are made orthonormal again, and an
+  // exponent is the average growth rate of its perturbation, per unit of simulated time. The
+  // Kaplan-Yorke dimension is found from the exponents in decreasing order; if their sum is not
+  // negative it is only a lower bound, printed with >=, and more exponents are needed. How long a
+  // measurement is, is numerics.total_time: the simulated time of all its intervals together, after
+  // the start-up and the warm-up, which must be a whole number of intervals of
+  // time_steps_per_interval steps each. A measurement takes (number_of_exponents_to_find + 1) *
+  // those intervals * time_steps_per_interval steps of the solver at most, fewer if its estimates
+  // settle first, and the warm-up steps, and prints nothing until it is done, unless a progress
+  // file is asked for. Each of those four settings is null until the file gives it, because how
+  // long a measurement must be, and how small its perturbations, depend on the flow, and only the
+  // person who asks knows. The fifth, warm_up_time_steps_taken_in_single_precision, asks for
+  // nothing: it is false unless the file gives a number, and then the warm-up takes that many of
+  // its first steps in single precision. The last two, compare_estimates_every_this_many_intervals
+  // and number_of_estimates_compared, ask for nothing either: they are false unless the file gives
+  // both, and a number in numerics.stop_early_when_largest_residual_is_below, which a measurement
+  // reads as how little its latest estimates may differ by; then the measurement compares them,
+  // ends once they have settled, and flags in its report the exponents that have not.
   "lyapunov_exponents": {
     // How many of the largest exponents to find.
     // Allowed: whole number, at least 1, or null for "not set".
     "number_of_exponents_to_find": null,
-
-    // The most intervals the run is cut into; each ends by making the perturbations orthonormal
-    // again.
-    // Allowed: whole number, at least 1, or null for "not set".
-    "number_of_intervals": null,
 
     // Time steps of numerics.time_step_size in one interval.
     // Allowed: whole number, at least 1, or null for "not set".
@@ -545,11 +544,6 @@
     // takes every step in the precision of the run.
     // Allowed: false, or a whole number that is at least 1; 0 means false.
     "warm_up_time_steps_taken_in_single_precision": false,
-
-    // How little the latest estimates of every exponent must differ by for the measurement to end
-    // before number_of_intervals; false takes every interval.
-    // Allowed: false, or a number that is greater than 0; 0 means false.
-    "stop_early_when_the_estimates_differ_by_less_than": false,
 
     // The intervals between the estimates that are kept and compared for settling; false looks at
     // none.

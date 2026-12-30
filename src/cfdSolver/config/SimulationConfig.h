@@ -99,13 +99,13 @@ constexpr int kNoCheckpointsWhileRunning = std::numeric_limits<int>::max();
  * @brief What a measurement of the Lyapunov exponents is asked to do: the settings of lyapunov_exponents. Every member is absent until the file gives it, because how long a
  * measurement must be, and how small its perturbations, depend on the flow, and only the person who asks knows. The list of engines and the steps in single precision are the exceptions
  * that ask nothing: the list says where the measurement is done, and a file that leaves it out is measured by one solver, on the GPU that the gpu settings name; the steps say how the
- * warm-up is taken, and a file that leaves them out takes every step in the precision of the run; the three settings that compare estimates say whether the measurement may end
- * before its last interval, and a file that leaves them out takes every interval.
+ * warm-up is taken, and a file that leaves them out takes every step in the precision of the run; the two settings that say how estimates are compared, with
+ * numerics.stop_early_when_largest_residual_is_below, say whether the measurement may end before its last interval, and a file that leaves them out takes every interval. How many
+ * intervals there are is not here: it is numerics.total_time over the time of an interval (SimulationConfig::lyapunovIntervals()).
  */
 struct LyapunovSettings {
     std::optional<int> numExponents;     ///< How many of the largest exponents to find.
-    std::optional<int> numIntervals;     ///< The intervals the run is cut into; each ends with the orthonormalization of the perturbations.
-    std::optional<int> stepsPerInterval; ///< Time steps of the configuration in one interval.
+    std::optional<int> stepsPerInterval; ///< Time steps of the configuration in one interval; each interval ends with the orthonormalization of the perturbations.
     std::optional<double> epsilon;       ///< The length of each perturbation in the Euclidean norm over every number of the state.
     std::optional<int> warmupSteps;      ///< Steps that the unperturbed path takes first, to reach the part of the flow the exponents are wanted for; their time is not measured.
 
@@ -115,27 +115,24 @@ struct LyapunovSettings {
     /// Of the warm-up steps, how many are taken first in single precision, which is faster, before the rest of them and the measurement are taken in the precision of the run, which must be double; 0 takes none, which the file writes as false or 0.
     int singlePrecisionWarmupSteps = 0;
 
-    /// How little the latest estimates of every exponent must differ by for them to have settled, which ends the measurement before its last interval and, for the exponents that have not settled by then, is said in the report; 0 takes every interval and
-    /// does not look, which the file writes as false or 0. The three settings that compare estimates are given together or not at all.
-    double settleTolerance = 0.0;
-
-    /// The intervals between the estimates that are kept and compared; 0 when settling is not looked at, which the file writes as false or 0.
+    /// The intervals between the estimates that are kept and compared; 0 when estimates are not compared, which the file writes as false or 0.
     int settleEveryIntervals = 0;
 
-    /// How many of the latest estimates are compared; 0 when settling is not looked at, which the file writes as false or 0.
+    /// How many of the latest estimates are compared; 0 when estimates are not compared, which the file writes as false or 0.
     int settleEstimatesCompared = 0;
 
-    /// @return Whether the file gives all three settings that compare estimates, so that the measurement compares them.
-    bool looksForSettling() const { return settleTolerance > 0.0 && settleEveryIntervals > 0 && settleEstimatesCompared > 0; }
+    /// @return Whether the file gives both settings that say how estimates are compared, how often one is kept and how many are compared. They end a measurement early only with the number that says how little the estimates
+    /// must differ by, which is numerics.stop_early_when_largest_residual_is_below (SimulationConfig::comparesEstimates()).
+    bool givesHowToCompare() const { return settleEveryIntervals > 0 && settleEstimatesCompared > 0; }
 
-    /// @return Whether the file gives any of the three settings that compare estimates, which it must then give all of.
-    bool asksAboutSettling() const { return settleTolerance > 0.0 || settleEveryIntervals > 0 || settleEstimatesCompared > 0; }
+    /// @return Whether the file gives either of the two settings that say how estimates are compared, which it must then give both of.
+    bool givesSomeOfHowToCompare() const { return settleEveryIntervals > 0 || settleEstimatesCompared > 0; }
 
     /// @return Whether the file gives every setting, which a measurement needs.
-    bool isComplete() const { return numExponents.has_value() && numIntervals.has_value() && stepsPerInterval.has_value() && epsilon.has_value() && warmupSteps.has_value(); }
+    bool isComplete() const { return numExponents.has_value() && stepsPerInterval.has_value() && epsilon.has_value() && warmupSteps.has_value(); }
 
     /// @return Whether the file gives any setting: a file that gives some and not all of them is refused, so for a configuration that was loaded this is whether it measures the exponents.
-    bool isAsked() const { return numExponents.has_value() || numIntervals.has_value() || stepsPerInterval.has_value() || epsilon.has_value() || warmupSteps.has_value(); }
+    bool isAsked() const { return numExponents.has_value() || stepsPerInterval.has_value() || epsilon.has_value() || warmupSteps.has_value(); }
 
     /// @return How many solvers take the paths of the measurement: as many as the file lists, or one.
     size_t engines() const { return gpuOfEachEngine ? gpuOfEachEngine->size() : 1; }
@@ -331,6 +328,21 @@ struct SimulationConfig {
 
     /// @return Whether the file gives the settings of lyapunov_exponents, so that "run" measures the Lyapunov exponents of the flow in place of running it, and "check_settings" says what that takes.
     bool measuresLyapunovExponents() const { return lyapunov.isComplete(); }
+
+    /// @return Whether a measurement of the Lyapunov exponents compares its estimates, and ends once they have settled: the file gives both settings that say how to compare them, and a number in
+    /// numerics.stop_early_when_largest_residual_is_below, which for a measurement is how little the latest estimates may differ by.
+    bool comparesEstimates() const { return epsConvergence > 0.0 && lyapunov.givesHowToCompare(); }
+
+    /// @return The simulated time of one interval of a measurement: lyapunov.stepsPerInterval steps of the time step; 0 if the file does not give the steps.
+    double lyapunovIntervalTime() const { return lyapunov.stepsPerInterval ? *lyapunov.stepsPerInterval * timeStep : 0.0; }
+
+    /// @return What is wrong with numerics.total_time as the time of the intervals of a measurement, which must be a whole number of them, and at least one, in a sentence that names the nearest times that do
+    /// not have it; nothing where it is fine, and where the file does not give an interval a time.
+    std::string totalTimeProblem() const;
+
+    /// @return How many intervals a measurement takes at most: numerics.total_time over the time of an interval, rounded to a whole number; 0 where the file does not give an interval a time. The
+    /// loader refuses a total time that is not a whole number of intervals (totalTimeProblem()), so for a configuration that was loaded this is exact.
+    size_t lyapunovIntervals() const;
 
     /// @return Whether a measurement of the Lyapunov exponents writes its progress to Lyapunov.dat as it goes, in a folder of its own.
     bool writesLyapunovProgress() const { return measuresLyapunovExponents() && lyapunovProgressEvery > 0; }

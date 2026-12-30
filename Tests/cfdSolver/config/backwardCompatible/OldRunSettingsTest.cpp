@@ -154,8 +154,8 @@ TEST(OldRunSettingsTest, TheGpusOfTheRunsBecomeTheGpusToUse) {
 
 /// A list of the GPUs of the engines of a measurement is the list of the GPUs to use, which is now in program, and the rest of lyapunov_exponents stays.
 TEST(OldRunSettingsTest, TheGpusOfTheEnginesBecomeTheGpusToUseAndTheRestOfTheMeasurementStays) {
-    json file = json{{"lyapunov_exponents", {{"gpu_of_each_engine", json::array({1, 0})}, {"number_of_intervals", 5}}}};
-    const json expected = json{{"program", {{"use_gpus", json::array({1, 0})}}}, {"lyapunov_exponents", {{"number_of_intervals", 5}}}};
+    json file = json{{"lyapunov_exponents", {{"gpu_of_each_engine", json::array({1, 0})}, {"time_steps_per_interval", 5}}}};
+    const json expected = json{{"program", {{"use_gpus", json::array({1, 0})}}}, {"lyapunov_exponents", {{"time_steps_per_interval", 5}}}};
     EXPECT_EQ(translated(file), expected);
 }
 

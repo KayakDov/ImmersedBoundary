@@ -34,20 +34,30 @@ size_t nonNegativeCount(int count, const char* name) {
     return static_cast<size_t>(count);
 }
 
-/// @return The rule that `settings` give for when the estimates have settled; none if they give none.
-/// @throws std::invalid_argument if they give some of the three settings that compare estimates and not all of them, or a count that is negative.
-std::optional<SettlingRule> settlingOf(const LyapunovSettings& settings) {
-    if (settings.asksAboutSettling() && !settings.looksForSettling()) throw std::invalid_argument("the three settings that compare estimates are given together, or none of them are");
-    if (!settings.looksForSettling()) return std::nullopt;
+/// @return The rule that `config` gives for when the estimates have settled; none if it gives none.
+/// @throws std::invalid_argument if it gives some of the settings that end a measurement early and not all of them, or a count that is negative.
+std::optional<SettlingRule> settlingOf(const SimulationConfig& config) {
+    const LyapunovSettings& settings = config.lyapunov;
+    if (!settings.givesSomeOfHowToCompare()) return std::nullopt;
+    if (!config.comparesEstimates()) throw std::invalid_argument("the settings that compare estimates are given together with a number in numerics.stop_early_when_largest_residual_is_below, or none of them are");
     return SettlingRule{nonNegativeCount(settings.settleEveryIntervals, "compare_estimates_every_this_many_intervals"), nonNegativeCount(settings.settleEstimatesCompared, "number_of_estimates_compared"),
-                        settings.settleTolerance};
+                        config.epsConvergence};
 }
 
-/// @return The plan that `settings` give, which must all be given.
-LyapunovPlan planOf(const LyapunovSettings& settings) {
-    return {nonNegativeCount(*settings.numExponents, "number_of_exponents_to_find"), nonNegativeCount(*settings.numIntervals, "number_of_intervals"),
-            nonNegativeCount(*settings.stepsPerInterval, "time_steps_per_interval"), *settings.epsilon, nonNegativeCount(*settings.warmupSteps, "warm_up_time_steps_before_measuring"),
-            nonNegativeCount(settings.singlePrecisionWarmupSteps, "warm_up_time_steps_taken_in_single_precision"), settlingOf(settings)};
+/// @return The intervals that numerics.total_time of `config` holds.
+/// @throws std::invalid_argument if it is not a whole number of intervals, or holds none.
+size_t intervalsOf(const SimulationConfig& config) {
+    const std::string problem = config.totalTimeProblem();
+    if (!problem.empty()) throw std::invalid_argument(problem);
+    return config.lyapunovIntervals();
+}
+
+/// @return The plan that `config` gives, which must give every setting of lyapunov_exponents.
+LyapunovPlan planOf(const SimulationConfig& config) {
+    const LyapunovSettings& settings = config.lyapunov;
+    return {nonNegativeCount(*settings.numExponents, "number_of_exponents_to_find"), intervalsOf(config), nonNegativeCount(*settings.stepsPerInterval, "time_steps_per_interval"), *settings.epsilon,
+            nonNegativeCount(*settings.warmupSteps, "warm_up_time_steps_before_measuring"), nonNegativeCount(settings.singlePrecisionWarmupSteps, "warm_up_time_steps_taken_in_single_precision"),
+            settlingOf(config)};
 }
 
 /// @throws std::invalid_argument if `rule` cannot be used, or needs more intervals before every estimate is there than the `numIntervals` of the plan, so that it could never end the measurement.
@@ -311,17 +321,17 @@ std::vector<std::string> runsThatDidNotSettle(const std::vector<LyapunovResult>&
 std::string unsettledMarkNote(const std::vector<LyapunovResult>& results) {
     const std::vector<std::string> runs = runsThatDidNotSettle(results);
     if (runs.empty()) return "";
-    return noteOfTheReport("* marks a value that has not settled: the latest estimates of it differ by the tolerance or more (lyapunov_exponents.stop_early_when_the_estimates_differ_by_less_than). "
+    return noteOfTheReport("* marks a value that has not settled: the latest estimates of it differ by the tolerance or more (numerics.stop_early_when_largest_residual_is_below). "
                            "The dimension is marked when an exponent of its run has not settled, and the mean and the deviation of a column are marked when a run's value in it has not. "
                            "Runs with a value that has not settled: " + plain_text::commaSeparated(runs) + ".");
 }
 
 /// @return The note on how many intervals each run took, of the most that the file asks for, if the runs compared estimates; nothing otherwise.
 std::string intervalsTakenNote(const std::vector<LyapunovResult>& results, const SimulationConfig& config) {
-    if (!results.front().comparedEstimates() || !config.lyapunov.numIntervals) return "";
+    if (!results.front().comparedEstimates() || !config.measuresLyapunovExponents()) return "";
     std::vector<std::string> taken;
     for (const LyapunovResult& result : results) taken.push_back(std::to_string(result.intervalsTaken));
-    return noteOfTheReport("Intervals taken, of at most " + std::to_string(*config.lyapunov.numIntervals) + ", in the order of the runs: " + plain_text::commaSeparated(taken) + ".");
+    return noteOfTheReport("Intervals taken, of at most " + std::to_string(config.lyapunovIntervals()) + ", in the order of the runs: " + plain_text::commaSeparated(taken) + ".");
 }
 
 /// @return The note that says what the rows are and how the deviation is worked out.
@@ -369,9 +379,9 @@ std::string LyapunovPlan::inSinglePrecisionNote() const {
     return singlePrecisionWarmupSteps == 0 ? "" : ", the first " + std::to_string(singlePrecisionWarmupSteps) + " of them in single precision";
 }
 
-LyapunovPlan LyapunovPlan::from(const LyapunovSettings& settings) {
-    if (!settings.isComplete()) throw std::invalid_argument("a measurement of the Lyapunov exponents needs every setting of lyapunov_exponents, and the configuration gives null for one");
-    const LyapunovPlan plan = planOf(settings);
+LyapunovPlan LyapunovPlan::from(const SimulationConfig& config) {
+    if (!config.lyapunov.isComplete()) throw std::invalid_argument("a measurement of the Lyapunov exponents needs every setting of lyapunov_exponents, and the configuration gives null for one");
+    const LyapunovPlan plan = planOf(config);
     plan.requireUsable();
     return plan;
 }

@@ -426,7 +426,7 @@ void addTheProgressFile(const SimulationConfig& config, const LyapunovPlan& plan
 
 /// @brief Says what a measurement of the Lyapunov exponents needs: its steps, and the states that it keeps on the GPUs, and the file of its progress, if it writes one.
 void addWhatAMeasurementNeeds(const SimulationConfig& config, uint64_t bytesPerNumber, Estimate& result) {
-    const LyapunovPlan plan = LyapunovPlan::from(config.lyapunov);
+    const LyapunovPlan plan = LyapunovPlan::from(config);
     result.measurement = plan;
     result.steps = (long long)plan.solverStepsOn(result.engines());
     result.stateBytes = stateBytesOf(config, bytesPerNumber);

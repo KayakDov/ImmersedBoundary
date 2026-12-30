@@ -1,706 +1,260 @@
 // ================================================================================================
-// ERGODICITY EXPERIMENT: LYAPUNOV EXPONENTS FROM EIGHT RANDOM STARTS, IN SINGLE PRECISION
-//                                                                              (DRAFT FOR REVIEW)
+// ERGODICITY EXPERIMENT: LYAPUNOV EXPONENTS FROM EIGHT RANDOM STARTS
+// DRAFT: the kind of random start and the three numbers of the stop rule are not decided yet.
 // ================================================================================================
 //
-// Alex's insulated cube (Conv.dat and MeshStretch_old.f90): 150 intervals each way on the
-// sine-stretched mesh, Gr 5e7, Pr 0.71, no magnetic field, time step 0.002.
+// FOR ALEX'S COMPUTER, WHICH HAS TWO GPUs. use_gpus [0, 1] puts a whole solver on each GPU, so two
+// of the eight runs go at once. With one GPU of that speed, give [0]: the eight go one after
+// another, in 2.2 to 6.8 days. The laptop is too slow for this file: a step takes 20 ms there and
+// 2.8 ms on Alex's computer.
 //
-// 8 runs from 8 random starts (seeds 1 to 8), two at a time, one on each GPU. Each run
-//   0. starts up: 20 time units at the time step 0.001, 20,000 steps (see THE START-UP),
-//   1. warms up for 6,500,000 steps (t = 13000, where Alex says to start the analysis) on one path,
-//   2. follows the flow and 3 perturbed copies for at most 10,000 intervals of 500 steps (10,000
-//      time units), and for fewer if its exponents settle first (see WHEN IT ENDS),
-//   3. prints its 3 Lyapunov exponents, their sum and the Kaplan-Yorke dimension when it ends, and
-//      flags each exponent that has not settled as NOT SETTLED, and the dimension found from it.
-// The start-up is not counted in the warm-up, so the measurement begins at t = 13020.
-// After the eighth run the program prints the mean and deviation of the eight, with a * on every
-// value that has not settled.
+// THE FLOW is Alex's insulated cube (Conv.dat): Gr 5e7, Pr 0.71, no magnetic field, 150 intervals
+// each way, time step 0.002.
 //
-// THE START-UP: a flow that starts from random values bursts within its first few time units to a
-// speed far above that of the settled flow, and the scheme takes the convection explicitly, so it
-// is stable only below a time step that falls as the speed rises. At the time step 0.002 every
-// random start tried here becomes NaN at t = 3.6 to 3.8 (seeds 1 to 3, a laptop, 150 intervals,
-// single precision). The same start in double precision becomes NaN at the same step, so the cause
-// is the time step and not rounding. For seed 1, up to t = 4.6, the time steps 0.0012, 0.0014 and
-// 0.0016 stay finite and 0.0018 is marginal (the largest convective term printed reaches 1.12).
-// With no random values 0.002 is fine. After 6 time units at 0.001 the flow went on at 0.002 for
-// 20 more time units without a NaN, for seeds 1 to 3; the largest convective term printed after
-// the switch was 0.958, 0.943 and 0.906, within 2 time units of it. The experiment switches at
-// t = 20, not t = 6. The start-up as built here was tested on the laptop, in single precision, for
-// seeds 1 to 3: each flow stayed finite through t = 40, the 20 time units of the start-up and 20 more
-// at 0.002. The largest convective term printed was 0.828, 0.843 and 0.845 during the start-up (at
-// 0.001), and at most 0.125, 0.157 and 0.133 in the 5 time units after the switch to 0.002. Seeds 4
-// to 8 have not been tried; a run whose flow turns non-finite stops with a message at the first check
-// after it does.
-// If the start-up does not hold, both settings go back to false and the whole run is taken at the
-// time step 0.0016, which costs a quarter more.
-// Alex's own runs at 0.002 are restarts from a settled flow (Iprint -1000 in Conv.dat), which
-// never meet this burst.
+// EACH RUN (run n draws its random start with the seed n, for n = 1 to 8):
+//   1. Start-up: 20 time units at the time step 0.001. A random start bursts, and at 0.002 it gives
+//      NaN at t = 3.6 to 3.8 (seeds 1 to 3); with the start-up it stayed finite to t = 40. Seeds 4
+//      to 8 are untried (check_start_up.sh). If it fails, give both start_up settings false and the
+//      time step 0.0016, which costs a quarter more.
+//   2. Warm-up: 6,500,000 steps, to t = 13000, where Alex starts his analysis.
+//   3. Measurement: the flow and 3 perturbed copies, in intervals of 500 steps (one time unit).
+//   4. Report: the 3 Lyapunov exponents, their sum and the Kaplan-Yorke dimension, each marked
+//      NOT SETTLED if it has not settled. After all eight: their mean and deviation.
 //
-// PRECISION: all of it, the warm-up and the measurement, is in single precision (32-bit numbers,
-// about 7 digits), because a step takes about a tenth of the time of a step in double precision
-// (about 20 ms against 222 ms on a laptop's RTX 500 Ada) and the first question is only whether the
-// starts agree. If the eight runs give nothing helpful, the whole experiment is repeated in double
-// precision; if some give something, only those are repeated. The repeat is this file with
-//     numerics.floating_point_precision                                    "double"
-//     lyapunov_exponents.perturbation_length                               1e-6
-//     lyapunov_exponents.warm_up_time_steps_taken_in_single_precision      6000000
-// which takes the first 6,000,000 steps of the warm-up in single precision, and the rest of the
-// warm-up and the measurement in double precision.
+// WHEN A RUN ENDS: every 100 intervals it compares the latest 10 estimates of each exponent, and
+// ends once, for every exponent, they differ by less than 0.001 per unit of time. total_time,
+// 10,000 time units, which are 10,000 intervals, is the most. Settled is not right: an average
+// changes less and less whether or not it has reached its value, so the error of the last estimate
+// can be about 0.001 at 1000 intervals and 0.003 at 10,000. The three numbers are a first choice.
 //
-// THE PERTURBATIONS: their length is in the Euclidean norm over all 31 million numbers of the state,
-// so 1e-6, which suits double precision, is 2e-10 for each number, far below what a 32-bit number
-// holds (a number of size 0.1 moves in steps of 7e-9), and the measurement would only measure
-// rounding. 1 is 2e-4 for each number, a thousandth of a number of size 0.2: far above the rounding
-// of a step, and small beside the variation of the flow. Whether 1 is right was TESTED on the laptop
-// by measuring 4 intervals of 500 steps after a warm-up of 5,000 steps (and 6 time units of the
-// start-up before it) with lengths 0.01, 0.1, 1 and 10: where the exponents stop changing with the
-// length is where the rounding no longer matters. The exponents printed were
-//     length      lambda 1     lambda 2     lambda 3
-//     0.01        -0.0426      -0.128       -0.137
-//     0.1         -0.2125      -0.505       -0.463
-//     1           -0.2133      -0.516       -0.479
-//     10          -0.2134      -0.539       -0.513
-// 0.01 is lost in rounding. Lambda 1 is the same from 0.1 to 10 to within 0.4%. Against the length 1,
-// lambda 2 and lambda 3 are 2% and 3% smaller in size at 0.1 and 4% and 7% larger at 10, so 1 sits
-// between the two. These intervals are the decaying start of the flow (every exponent is negative and
-// the dimension is 0), so they show how much the length matters and not what the exponents are.
-// Alex's machine repeats the test (check_this_machine.sh).
+// TIME on Alex's computer (2.76 ms a step): the start-up and warm-up take 5.0 hours and every 1000
+// intervals 1.5 hours, so a run takes 6.5 hours (1000 intervals, the earliest end) to 20.3 hours
+// (10,000), and the eight, two at a time, 1.1 to 3.4 days.
 //
-// TIME: on Alex's machine a step takes 2.76 ms in single precision ("check_settings"). The start-up
-// and the warm-up are 6.52 million steps, which take 5.0 hours. Every interval of the measurement
-// takes 4 paths (the flow and its 3 perturbed copies) of 500 steps, 5.52 seconds, so 1000 intervals
-// take 1.53 hours and 10,000 take 15.3 hours. A run takes 6.5 hours at the least and 20.3 at the
-// most, and the eight, two at a time on GPUs 0 and 1 (four rounds), take 1.09 days at the least and
-// 3.4 days at the most. On the laptop a step takes 20.0 ms, so a run of 1000 intervals takes 1.98
-// days there.
+// PRECISION: single first, in which a step takes about a tenth of the time of double. If the eight
+// give nothing helpful, repeat all eight in double precision, or only those that do, with
+//     floating_point_precision "double", perturbation_length 1e-6,
+//     warm_up_time_steps_taken_in_single_precision 6000000
 //
-// WHEN IT ENDS: number_of_intervals, 10,000, is the most intervals that a run takes. Every 100
-// intervals (compare_estimates_every_this_many_intervals) it keeps the exponents that the intervals
-// so far give, and it ends at the first look at which, for every one of the 3 exponents, the latest
-// 10 of them (number_of_estimates_compared) differ by less than 0.001
-// (stop_early_when_the_estimates_differ_by_less_than), in the units of the exponents, per unit of
-// time. So it takes 1000 intervals at the least, the length that this file had before, and an
-// exponent that has not settled by the last interval is flagged NOT SETTLED in the report, in the
-// progress file and, with a *, in the table of the eight runs; so is the dimension found from it.
-// An estimate is an average over all the intervals so far, which changes by less and less whether
-// or not it has reached its value, so "settled" is not "right": the error of the last estimate is
-// about the spread of the latest ones times the square root of the intervals taken over the 900 that
-// they span, 1 times the tolerance at 1000 intervals and 3 times at 10,000. In single precision each
-// estimate also carries a rounding noise of about 5e-8 times 10,000 over the square root of the
-// intervals taken, 2e-5 at 1000 intervals. 0.001, 100 and 10 are a first choice, to be set to what
-// the exponents of this flow need: 0.001 must be well below the differences that the starts are
-// meant to be told apart by, which the first runs show.
+// WATCH A RUN: tail -n 3 output_*/Lyapunov.dat
 //
-// CHECKING IN WHILE IT RUNS: each run has a folder of its own, output_1 to output_8 if the folder
-// that the program is started in has none yet, with a copy of this file and Lyapunov.dat, which the run writes a line
-// at a time: every 10 intervals (5,000 steps) of the warm-up, with the flow time
-// reached, and then every 10 intervals of the measurement, with the exponents and
-// the dimension that the intervals so far give, which settle as the intervals add up. To read the
-// last lines:
-//     tail -n 3 output_*/Lyapunov.dat
-// A run that is stopped is not resumed; its file keeps what it reached.
-// The file does not slow the run: its 2,300 lines at the most take about 7 milliseconds to write in
-// all, and each time the program waits for the GPU to finish the steps before a line it loses only
-// the moment that starting the next steps takes. A run that ends early says so on its done line,
-// which gives the intervals taken, and a line that begins NOT SETTLED after it names every exponent
-// that did not settle.
+// WHAT IT SHOWS: starts whose exponents and dimension clearly differ are evidence against
+// ergodicity. Agreement proves nothing: the starts may all lie in one basin.
 //
-// What it shows: starts whose exponents and dimension clearly differ from one another are evidence
-// against ergodicity. Agreement proves nothing, because the starts may all lie in one basin.
+// DECISIONS
+//   Grid. Gelfgat (2017, doi 10.1007/s00162-017-0429-x) found the first oscillatory threshold at
+//     Gr 4.40e7 on 150^3 and 4.58e7 on 256^3, so 150^3 is right to about 4%. Runs that look
+//     promising are repeated at 200^3 (2.6 to 3.0 days for eight; scaled, not measured).
+//   Two attractors. At Gr 5e7 Gelfgat (2023, doi 10.1103/physrevfluids.8.043902) found a periodic
+//     one (largest exponent 0) and a stochastic one (positive) that coexist. Starts that reach
+//     different ones give different exponents.
+//   NOT DECIDED, the starts. Every cell gets its own random value, which has almost nothing at
+//     large scales once the small ones decay, so all eight may reach the same attractor. Other
+//     amplitudes, or random fields of large scales only, may reach the other (see initial).
 //
-// DECISIONS, AND WHAT THEY REST ON
-//   The case. Gr 5e7, Pr 0.71, no magnetic field, 150 intervals each way and the time step 0.002 are
-//     those of Alex's sample run (Conv.dat), and that run is the guide to every choice shared with it.
-//   The start of the analysis, t = 13000, is Alex's: "Start your analysis from t=13000".
-//   The grid. 150 intervals each way. Gelfgat (2017, Theor. Comput. Fluid Dyn. 31, 447,
-//     doi 10.1007/s00162-017-0429-x) found the first oscillatory threshold of this cube at Gr 4.40e7 on
-//     150^3 and 4.58e7 on 256^3, so 150^3 is right to about 4%, and he took the time step 0.002 on
-//     every grid. For the eight runs 200^3 would take about 2.6 to 3.0 days and 256^3 about 5.5 to 6.5
-//     (scaled from the 150^3 measurement, not measured), so runs that look promising are repeated
-//     at 200^3.
-//   Two attractors. At Gr 5e7 Gelfgat (2023, Phys. Rev. Fluids 8, 043902, doi
-//     10.1103/physrevfluids.8.043902) found two oscillatory states that coexist, one periodic (a
-//     multi-torus) and one stochastic (a strange attractor). Starts that reach different ones give
-//     different exponents: the largest is 0 on the first and positive on the second.
-//   The length. A run ends when its exponents settle (WHEN IT ENDS), in place of a fixed 1000
-//     time units.
-//   The precision. Single first; double for all eight, or for only those that give something, after
-//     (see PRECISION).
-//   NOT DECIDED: the starts. Every cell gets its own random value, which has almost nothing at large
-//     scales once its small scales have decayed, so all eight may reach the same attractor. Other
-//     amplitudes, or random fields of large scales only, may reach the other one. `initial` is where
-//     that is set; run n draws with the seed n.
-//
-// WHERE EACH VALUE COMES FROM (everything that differs from default_config_one_gpu_machine.json)
-//   physics.grashof 5e7, prandtl 0.71     Conv.dat: Grashof number, Prandtl number
-//   physics.hartmann 0                    Conv.dat has no Hartmann line, so there is no magnetic field
-//   grid_length.x, y, z 150               Conv.dat: Nx, Ny, Ny (its third size line is labelled Ny); 151 cells each way
-//   numerics.time_step_size 0.002         Conv.dat: Htime
-//   numerics.total_time 500               Conv.dat: Time; a Lyapunov measurement does not use it
-//   numerics.start_up_time_step_size 0.001, start_up_total_time 20   not in Conv.dat; see THE START-UP
-//   numerics.stop_early_when_largest_residual_is_below false   a measurement does not end on a residual; see WHEN IT ENDS
-//   numerics.floating_point_precision single   32-bit numbers, for speed (see PRECISION above)
-//   mesh                                  MeshStretch_old.f90: X = X - 0.12 sin(2 pi X) on each axis, without tanh clustering
-//   initial                               seed 1 (run n draws with seed n); velocity gaussian(0, 0.05); temperature uniform(-0.05, 0.05)
-//   program                               run(8): 8 runs, two at a time, on GPUs 0 and 1 (use_gpus)
-//   gpu                                   no field is placed: use_gpus puts a complete solver on each GPU it lists
-//   output, restart, diagnostics          everything that writes or prints is false, except the progress file of the measurement (below)
-//   output.write_lyapunov_progress_every_this_many_intervals 10   Lyapunov.dat in each run's folder, a line every 10 intervals
-//   lyapunov_exponents                    3 exponents, at most 10,000 intervals of 500 steps, perturbation length 1 (see THE PERTURBATIONS), warm-up 6,500,000 steps (t = 13000)
-//   lyapunov_exponents.stop_early_when_the_estimates_differ_by_less_than 0.001, compare_estimates_every_this_many_intervals 100,
-//     number_of_estimates_compared 10      a first choice (see WHEN IT ENDS)
-//
-// ALREADY AS IN CONV.DAT, so not changed: aspect and width ratio 1; x walls Dirichlet and y and z
-// walls Neumann for the temperature; no Fourier integrals (I_Fourier 1). Not carried over, because
-// this program has nothing that takes them: Biot, Eps, ItMax and the number of CPUs.
-//
-// ================================================================================================
-// CONFIGURATION FOR A COMPUTER WITH ONE GPU
-// ================================================================================================
-//
-// Every field is solved on GPU 0, which every computer with a GPU has. A computer with two GPUs
-// starts from default_config_two_gpu_machine.json, which splits the fields over both.
-//
-// This file gives every setting. Lines that begin with // are comments, and so is any entry whose
-// name begins with an underscore, which is a place for notes to yourself. Change what you want and
-// leave the rest.
-//
-// To check this file's settings and have a few steps of it timed without running it, or to find the
-// largest grid that fits, set the first setting, what_to_do_with_this_file, to "check_settings" or
-// "find_largest_grid", run `cfdSolver <this file>`, and set it back to "run". `cfdSolver --explain
-// <word>` prints the full documentation of any setting.
+// Lines that begin with // are comments. `cfdSolver --explain <setting>` documents a setting.
+// Giving what_to_do_with_this_file as "check_settings(8)" lists these settings and times a few
+// steps, without running anything.
 {
-  // ---- What the program does with this file ----
+  // ---- What the program does ----
   "program": {
-    // What to do with this file. A number in brackets after "run" or "check_settings" is the number
-    // of runs: run(8) makes eight.
-    // Allowed: one of "run", "check_settings", "find_largest_grid".
-    //   "run": Runs the simulation that the file describes. A file that gives the settings of lyapunov_exponents measures the Lyapunov exponents of that flow instead, and writes a file only if output.write_lyapunov_progress_every_this_many_intervals asks for one.
-    //   "check_settings": Lists every setting's value and every mistake in the file at once. If the file has no mistake, it also says what the run, or the measurement of the Lyapunov exponents, will need (memory on each GPU and of the computer, disk space, time steps) beside what this computer has, and times a few steps here to say how long the whole of it will take; where it cannot time them, because this computer lacks a GPU that the file names or a GPU lacks the room, it says why. Runs nothing and writes nothing.
-    //   "find_largest_grid": Says the largest grid that this computer's GPUs hold with this file's settings, in the proportions of grid_length.x, .y and .z and leaving a tenth of each GPU's memory free. Writes nothing.
+    // "run(8)" makes eight runs.
     "what_to_do_with_this_file": "run(8)",
 
-    // The GPUs to use: for several runs, one run on each at the same time; for one measurement of
-    // the Lyapunov exponents, one engine on each. Null uses the GPUs that the gpu settings name.
-    // Allowed: list of whole numbers, each at least 0, or null for "not set".
+    // A whole solver on each GPU listed, so two runs go at once. A GPU that the computer lacks
+    // stops the program before it starts: a computer with one GPU gives [0].
     "use_gpus": [0, 1]
   },
 
-  // ---- Grid ----
-  // Each is the number of grid intervals along its axis. Nz = 1, the original's
-  // quasi-two-dimensional run, is not supported. Only the memory of the GPUs limits the grid, not
-  // limits fixed when compiling like the original's Nxx = 200, Nyy = 1000 and Nzz = 200.
+  // ---- Grid: intervals along each axis (Conv.dat) ----
   "grid_length": {
-    // Allowed: whole number, at least 2.
     "x": 150,
-
-    // Allowed: whole number, at least 2.
     "y": 150,
-
-    // Allowed: whole number, at least 2.
     "z": 150
   },
 
-  // ---- Physical problem ----
-  // Grashof, Prandtl and Hartmann each take one number, or a range of numbers to run at. A range is
-  // written "range(start, stop, step)", in quotes. It begins at the start, adds the step to get the
-  // next number, and goes on adding the step until the next number would reach the stop; the stop
-  // itself is never used. So "range(1, 10, 2)" is 1, 3, 5, 7 and 9 (the next, 11, is past 10),
-  // "range(0.5, 2, 0.5)" is 0.5, 1 and 1.5, and "range(5, 0, -2)" is 5, 3 and 1, because a negative
-  // step counts down. All three numbers are needed, so write "range(1, 10, 1)" to count by one.
-  // Because the stop is never used, to end at 400 give a stop a little above it: "range(100, 401,
-  // 100)" is 100, 200, 300 and 400.
-  //
-  // A constant that is a range is looped over: the program makes its runs at each of its values.
-  // When more than one is a range, it makes them at every combination of the values, as nested
-  // loops. The first constant listed here, grashof, is the outermost loop and changes the slowest;
-  // the last, hartmann, is the innermost and changes at every point. With all three given as ranges
-  // it is a triple loop, and the number of points is the product of the three counts. For example,
-  // grashof "range(1, 10, 2)" (5 values), prandtl "range(0.01, 0.04, 0.01)" (3 values: 0.01, 0.02
-  // and 0.03) and hartmann "range(100, 400, 100)" (3 values: 100, 200 and 300) make 5 x 3 x 3 = 45
-  // points. They come in this order: grashof 1 with prandtl 0.01 and hartmann 100, then 200, then
-  // 300; then grashof 1 with prandtl 0.02 and hartmann 100, 200, 300; then prandtl 0.03; then
-  // grashof 3 with the same nine; and so on to grashof 9. A constant that is one number has that
-  // number at every point. At each point the program makes the number of runs of
-  // program.what_to_do_with_this_file runs from different random starts, so a file makes that many
-  // times 45 runs in all, and the report of a measurement of the Lyapunov exponents gives the mean
-  // and the deviation over the runs at each point.
-  //
-  // The cavity's shape, aspect_ratio and width_ratio, is always one number, because the mesh, the
-  // history probes and the files of grid lines depend on it. Every number of a range must be one
-  // that the setting allows, and a range that has no number, such as "range(5, 1, 2)", is refused.
+  // ---- Physics: Alex's sample case (Conv.dat) ----
   "physics": {
-    // Allowed: number, greater than 0.
     "aspect_ratio": 1.0,
-
-    // Allowed: number, greater than 0.
     "width_ratio": 1.0,
-
-    // A number, or a range written "range(start, stop, step)" in quotes to run at many values.
-    // Allowed: number, or a range written "range(start, stop, step)" in quotes, every number greater than 0.
     "grashof": 50000000.0,
-
-    // A number, or a range written "range(start, stop, step)" in quotes to run at many values.
-    // Allowed: number, or a range written "range(start, stop, step)" in quotes, every number at least 0.
     "prandtl": 0.71,
-
-    // A number, or a range written "range(start, stop, step)" in quotes to run at many values.
-    // Allowed: number, or a range written "range(start, stop, step)" in quotes, every number at least 0.
+    // Conv.dat has no Hartmann line: no magnetic field.
     "hartmann": 0.0,
-
-    // Use g = 1/(Hartmann sqrt(Gr)) in place of 1/sqrt(Gr), as the original's commented-out line
-    // would.
     "divide_gravitational_scale_by_hartmann_number": false
   },
 
-  // ---- Time stepping and stopping ----
+  // ---- Time stepping ----
   "numerics": {
-    // Allowed: number, greater than 0.
+    // Conv.dat: Htime.
     "time_step_size": 0.002,
-
-    // Allowed: number, at least 0.
-    "total_time": 500.0,
-
-    // The time step of the start-up, the first stretch of a fresh run, which is smaller than
-    // time_step_size; false takes no start-up.
-    // Allowed: false, or a number that is greater than 0; 0 means false.
+    // The most that a measurement takes: the time of all its intervals together, after the
+    // start-up and the warm-up. 10,000 time units are 10,000 intervals of 500 steps.
+    "total_time": 10000.0,
+    // A measurement ends once, for every exponent, its latest estimates differ by less than this
+    // per unit of time. With the last two settings of lyapunov_exponents it is all or none; false
+    // takes every interval.
+    "stop_early_when_largest_residual_is_below": 0.001,
+    // The start-up: 20 time units at a smaller time step, then the time step above.
     "start_up_time_step_size": 0.001,
-
-    // The simulated time of the start-up, which takes steps of start_up_time_step_size; false takes
-    // no start-up.
-    // Allowed: false, or a number that is greater than 0; 0 means false.
     "start_up_total_time": 20.0,
-
-    // Allowed: false, or a number that is greater than 0; 0 means false.
-    "stop_early_when_largest_residual_is_below": false,
-
-    "include_pressure_correction_residual_in_stop_test": false,
-
-    // The report goes to Conv.out as well as the terminal.
-    // Allowed: whole number, at least 1.
     "print_every_n_steps": 1000,
-
-    // Allowed: one of "double", "single".
-    //   "double": 64-bit numbers, as the original uses everywhere.
-    //   "single": 32-bit numbers, about 7 significant digits instead of about 16. About half the memory, and much faster on GPUs that do 64-bit arithmetic slowly, as most graphics cards do, but less accurate.
+    // "single" or "double".
     "floating_point_precision": "single"
   },
 
-  // ---- Values of a fresh start ----
-  // Each of the five fields that a run starts from, the temperature deviation, the pressure and the
-  // three velocity components, is given as a number, which every cell takes; as the name of a text
-  // file in quotes, which gives every cell its own value; or as "uniform(low, high)" or
-  // "gaussian(mean, standard_deviation)" in quotes, which draws every cell's value at random. They
-  // are used only by a run that starts fresh. A run that resumes takes every field from its restart
-  // file, so it ignores them and cannot also name a file or draw values here. Both time levels that
-  // the second-order scheme keeps start from the same values, and the clock starts at 0. The form
-  // of a file is described under initial.temperature_deviation, and the files in
-  // `docs/cfdSolver/exampleStartingValues` are examples, explained line by line. Random starts and
-  // their seed are described under initial.random_seed.
+  // ---- Random start: NOT DECIDED (see DECISIONS) ----
   "initial": {
-    // The temperature's deviation from the conduction profile: a number that every cell takes, the
-    // name of a text file that gives every cell its own value, or "uniform(low, high)" or
-    // "gaussian(mean, standard_deviation)", which give every cell a value of its own, drawn at
-    // random with initial.random_seed.
     "temperature_deviation": "uniform(-0.05, 0.05)",
-
-    // The pressure: a number that every cell takes, the name of a text file that gives every cell
-    // its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which give
-    // every cell a value of its own, drawn at random with initial.random_seed.
     "pressure": 1e-06,
-
-    // The seed of the starting values that are drawn at random; needed only when one of them is.
-    // Allowed: whole number, at least 0, or null for "not set".
+    // The seed of run 1; run n draws with the seed n.
     "random_seed": 1,
-
-    // ---- Velocity of a fresh start ----
     "velocity": {
-      // The x velocity: a number that every cell takes, the name of a text file that gives every
-      // cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which
-      // give every cell a value of its own, drawn at random with initial.random_seed.
       "x": "gaussian(0, 0.05)",
-
-      // The y velocity: a number that every cell takes, the name of a text file that gives every
-      // cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which
-      // give every cell a value of its own, drawn at random with initial.random_seed.
       "y": "gaussian(0, 0.05)",
-
-      // The z velocity: a number that every cell takes, the name of a text file that gives every
-      // cell its own value, or "uniform(low, high)" or "gaussian(mean, standard_deviation)", which
-      // give every cell a value of its own, drawn at random with initial.random_seed.
       "z": "gaussian(0, 0.05)"
     }
   },
 
-  // ---- Temperature equation ----
+  // ---- Temperature and electric potential at the walls (Conv.dat) ----
   "temperature": {
     "solve_as_stationary_without_time_derivative": false
   },
 
-  // ---- Temperature at the walls ----
-  // The original gives one value per axis, EVD_BCx, EVD_BCy or EVD_BCz, to both walls of the axis.
   "temperature_boundary": {
-    // The wall at the smallest x.
-    // Allowed: one of "dirichlet", "neumann".
     "x1": "dirichlet",
-
-    // The wall at the largest x.
-    // Allowed: one of "dirichlet", "neumann".
     "x2": "dirichlet",
-
-    // The wall at the smallest y.
-    // Allowed: one of "dirichlet", "neumann".
     "y1": "neumann",
-
-    // The wall at the largest y.
-    // Allowed: one of "dirichlet", "neumann".
     "y2": "neumann",
-
-    // The wall at the smallest z.
-    // Allowed: one of "dirichlet", "neumann".
     "z1": "neumann",
-
-    // The wall at the largest z.
-    // Allowed: one of "dirichlet", "neumann".
     "z2": "neumann"
   },
 
-  // ---- Electric potential at the walls ----
-  // The original gives one value per axis, EVD_Pot_X, EVD_Pot_Y or EVD_Pot_Z, to both walls of the
-  // axis.
   "electric_potential_boundary": {
-    // The wall at the smallest x.
-    // Allowed: one of "dirichlet", "neumann".
     "x1": "neumann",
-
-    // The wall at the largest x.
-    // Allowed: one of "dirichlet", "neumann".
     "x2": "neumann",
-
-    // The wall at the smallest y.
-    // Allowed: one of "dirichlet", "neumann".
     "y1": "neumann",
-
-    // The wall at the largest y.
-    // Allowed: one of "dirichlet", "neumann".
     "y2": "neumann",
-
-    // The wall at the smallest z.
-    // Allowed: one of "dirichlet", "neumann".
     "z1": "neumann",
-
-    // The wall at the largest z.
-    // Allowed: one of "dirichlet", "neumann".
     "z2": "neumann"
   },
 
-  // ---- Mesh spacing ----
+  // ---- Mesh: x = x - 0.12 sin(2 pi x) on each axis, no tanh clustering (MeshStretch_old.f90) ----
   "mesh": {
-    // Allowed: number, greater than 0.
     "tanh_clustering_strength_for_all_axes": 10.0,
-
     "apply_tanh_clustering_towards_walls": false,
-
     "apply_sine_distortion_before_tanh_clustering": true,
-
-    // Overrides every other setting of this section. null uses them.
     "read_grid_line_positions_from_this_file": null
   },
 
-  // ---- Mesh: tanh clustering strength of one axis ----
   "mesh_tanh_clustering_strength_per_axis": {
-    // null uses mesh.tanh_clustering_strength_for_all_axes.
-    // Allowed: number, greater than 0, or null for "not set".
     "x": null,
-
-    // null uses mesh.tanh_clustering_strength_for_all_axes.
-    // Allowed: number, greater than 0, or null for "not set".
     "y": null,
-
-    // null uses mesh.tanh_clustering_strength_for_all_axes.
-    // Allowed: number, greater than 0, or null for "not set".
     "z": null
   },
 
-  // ---- Mesh: sine law amplitude ----
   "mesh_sine_distortion_amplitude": {
-    // Used only when the sine law is on.
     "x": 0.12,
-
-    // Used only when the sine law is on.
     "y": 0.12,
-
-    // Used only when the sine law is on.
     "z": 0.12
   },
 
-  // ---- Mesh: sine law waves ----
   "mesh_sine_distortion_number_of_waves": {
-    // Used only when the sine law is on.
-    // Allowed: whole number, at least 1.
     "x": 1,
-
-    // Used only when the sine law is on.
-    // Allowed: whole number, at least 1.
     "y": 1,
-
-    // Used only when the sine law is on.
-    // Allowed: whole number, at least 1.
     "z": 1
   },
 
-  // ---- Time averages and Fourier modes ----
+  // ---- Off, because a measurement writes and prints nothing but its progress file ----
   "time_averaging": {
     "accumulate_time_averages_and_fourier_modes": false,
-
-    // May be empty.
-    // Both frequencies of the Conv.dat that the original ships with, to show the form of a list of
-    // several; its N_Fourier is 1, so the original reads only the first. They matter only while
-    // time averaging is on.
     "fourier_angular_frequencies": [1.17114,3.32]
   },
 
-  // ---- Checks and diagnostics ----
-  // None of them changes the solution.
   "diagnostics": {
-    // Print the original's conservation checks every this many time steps; false prints none.
-    // Allowed: false, or a whole number that is at least 1; 0 means false.
     "print_conservation_checks_to_terminal_every_this_many_time_steps": false
   },
 
-  // ---- History probe ----
-  // The probe is the grid cell whose centre is nearest the position, not counting the cells at the
-  // walls. Positions are in the units of the cavity: 0 to the aspect ratio along x, 0 to the width
-  // ratio along y and 0 to 1 along z. A null position is the middle cell, number (N+2)/2 of the
-  // grid along that axis, where the original puts the probe along y and z.
-  //
-  // The temperature is read at the centre of the cell and the z velocity at the face above it, as
-  // the original reads both with the one index. The top cell has no face above it, so a probe whose
-  // nearest cell is the top one reads the z velocity of the face below it.
   "history_probe_position": {
-    // Allowed: number, at least 0, or null for "not set".
     "x": 0.05,
-
-    // Allowed: number, at least 0, or null for "not set".
     "y": null,
-
-    // Allowed: number, at least 0, or null for "not set".
     "z": null
   },
 
-  // ---- Extra history probes ----
-  // Entry k of the lists x, y and z is the position of extra probe k, which writes
-  // History_extra_k.dat in the form of History.dat. The lists that are not empty must be equally
-  // long. An empty list puts every extra probe at the middle cell along its axis; unlike
-  // history_probe_position, an extra probe has no x = 0.05.
   "history_probe_extra_positions": {
     "x": [],
-
     "y": [],
-
     "z": []
   },
 
-  // ---- Restart and checkpoints ----
   "restart": {
-    // null starts a fresh run.
     "resume_from_this_restart_file": null,
-
-    // Allowed: one of "detect_from_the_file_itself", "this_programs_checkpoint", "original_fortran_conv_ddd".
-    //   "detect_from_the_file_itself": Decides from the file: this program's checkpoint starts with a mark that Conv.ddd cannot have.
-    //   "this_programs_checkpoint": The file must be a checkpoint.cfdc of this program; the program stops if it is not.
-    //   "original_fortran_conv_ddd": The file must be the original's Conv.ddd; the program stops if it is not.
     "restart_file_format": "detect_from_the_file_itself",
-
     "interpolate_restart_file_onto_this_runs_grid_if_its_grid_differs": false,
-
     "reset_clock_to_zero_after_reading": false,
-
-    // A checkpoint every this many time steps, and one when the run ends; false writes only the one
-    // at the end.
-    // Allowed: false, or a whole number that is at least 1; 0 means false.
     "write_checkpoint_every_this_many_time_steps": false,
-
     "also_write_the_original_fortran_conv_ddd_beside_each_checkpoint": false
   },
 
-  // ---- Output files ----
   "output": {
-    // A line of Serie.dat and History.dat every this many time steps; false writes neither file.
-    // Allowed: false, or a whole number that is at least 1; 0 means false.
     "write_serie_dat_and_history_dat_every_this_many_time_steps": false,
-
     "write_wall_clock_seconds_to_cpu_dat": false,
-
-    // A measurement of the Lyapunov exponents writes Lyapunov.dat, a line every this many
-    // intervals, in a folder of its own; false writes no file and makes no folder.
-    // Allowed: false, or a whole number that is at least 1; 0 means false.
+    // The one file a measurement writes: Lyapunov.dat in the folder of each run (output_1 to
+    // output_8), a line every 10 intervals.
     "write_lyapunov_progress_every_this_many_intervals": 10,
-
     "print_initial_nusselt_and_kinetic_energy": false,
-
-    // Write Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat when the run ends.
     "write_tecplot_field_snapshots_at_end_of_run": false,
-
-    // The six files of write_tecplot_field_snapshots_at_end_of_run into a new folder every this
-    // many steps; false writes none.
-    // Allowed: false, or a whole number that is at least 1; 0 means false.
     "write_tecplot_field_snapshots_every_this_many_time_steps": false,
-
     "write_steady_state_ddd_at_end_of_run": false,
-
-    // Needs time averaging.
     "write_pres_av_dat_pressure_average": false,
-
-    // Tmpr_Yaverage.dat then shows the full temperature.
     "add_conduction_profile_to_y_averaged_temperature": false,
-
     "print_mesh_tables_to_conv_out": false
   },
 
-  // ---- GPU placement ----
-  // Fields on different GPUs are solved at the same time. A GPU that the computer lacks stops the
-  // run before it starts.
-  //
-  // The placement that measured fastest on two GPUs gives each GPU two fields solved by the Thomas
-  // algorithm and one by eigendecomposition, which also gives them the same memory. At 448 x 448 x
-  // 448 in double precision, one run of each, it took 2.90 s per step, against 3.20 s for
-  // temperature, velocity.x and pressure on GPU 0 with the rest on GPU 1, 3.47 s on one GPU, and
-  // about 4.1 s for {temperature, velocity.y, electric_potential} against {velocity.x, velocity.z,
-  // pressure} in either order: avoid that split. `bash Tests/cfdSolver/gpu_placement_trial.sh`
-  // times the twelve placements on your machine, and program.what_to_do_with_this_file set to
-  // "check_settings" times any one. At small grids a run that fits on one GPU is faster there (the
-  // split took 1.07 to 1.10 times as long at 100 x 100 x 100): split only a large grid or one that
-  // does not fit.
-  // No field is placed in this section: program.use_gpus puts a complete solver with every field
-  // on each GPU that it lists, so only the algorithm of each field is given.
+  // ---- GPUs: each holds a whole solver (use_gpus), so no field is placed; only the algorithm of
+  // each field is chosen, the Thomas algorithm along y or eigendecomposition ----
   "gpu": {
-    // Allowed: one of "automatic", "direct", "copy".
-    //   "automatic": Reads directly if the machine's GPUs can read each other's memory, and copies if they cannot.
-    //   "direct": Each GPU reads the other's memory in place. Stops with an error on a machine where the GPUs cannot.
-    //   "copy": Each GPU first copies what it needs from the other, through the computer's memory if need be. Works on any machine.
     "how_gpus_share_fields": "automatic",
-
-    // ---- GPU: temperature ----
     "temperature": {
-
-      // Solve the temperature's Helmholtz equation with the Thomas algorithm along y.
       "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
     },
-
-    // ---- GPU: velocity ----
     "velocity": {
-      // ---- GPU: x velocity ----
       "x": {
-
-        // Solve the x velocity's Helmholtz equation with the Thomas algorithm along y.
         "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
       },
-
-      // ---- GPU: y velocity ----
       "y": {
-
-        // Solve the y velocity's Helmholtz equation with the Thomas algorithm along y.
         "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
       },
-
-      // ---- GPU: z velocity ----
       "z": {
-
-        // Solve the z velocity's Helmholtz equation with the Thomas algorithm along y.
         "use_thomas_algorithm_instead_of_eigendecomposition_along_y": true
       }
     },
-
-    // ---- GPU: pressure ----
     "pressure": {
-
-      // Solve the pressure's Poisson equation with the Thomas algorithm along y.
       "use_thomas_algorithm_instead_of_eigendecomposition_along_y": false
     },
-
-    // ---- GPU: electric potential ----
     "electric_potential": {
-
-      // Solve the electric potential's Poisson equation with the Thomas algorithm along y.
       "use_thomas_algorithm_instead_of_eigendecomposition_along_y": false
     }
   },
 
-  // ---- Lyapunov exponents and the attractor dimension ----
-  // A file that gives number_of_exponents_to_find, number_of_intervals, time_steps_per_interval,
-  // perturbation_length and warm_up_time_steps_before_measuring, and not null, measures the
-  // Lyapunov exponents of the flow that the rest of the file describes: "run" makes the measurement
-  // in place of a run, and "check_settings" says what the measurement needs and how long it takes.
-  // A file that leaves those five null, as they are, does not measure anything, and one that gives
-  // some and not all of them is refused. program.use_gpus says where to measure and may stay null.
-  // A solver of the measurement needs every field on one GPU: the gpu settings put them there, or
-  // program.use_gpus puts a complete solver on each of several GPUs. A measurement writes no file
-  // of a run and prints nothing while it goes, so a file that measures may not switch on any
-  // setting that writes or prints: leave those out, or give them as false. The one setting of
-  // output that a measurement uses is write_lyapunov_progress_every_this_many_intervals, which has
-  // it write a file of its progress that can be read while it goes. The program steps the flow,
-  // from its restart file if restart.resume_from_this_restart_file names one, together with one
-  // perturbed copy of it for each exponent. After every interval the perturbations are made
-  // orthonormal again, and an exponent is the average growth rate of its perturbation, per unit of
-  // simulated time. The Kaplan-Yorke dimension is found from the exponents in decreasing order; if
-  // their sum is not negative it is only a lower bound, printed with >=, and more exponents are
-  // needed. A measurement takes (number_of_exponents_to_find + 1) * number_of_intervals *
-  // time_steps_per_interval steps of the solver at most, fewer if its estimates settle first, and
-  // the warm-up steps, and prints nothing until it is done, unless a progress file is asked for.
-  // Each of those five settings is null until the file gives it, because how long a measurement
-  // must be, and how small its perturbations, depend on the flow, and only the person who asks
-  // knows. The sixth, warm_up_time_steps_taken_in_single_precision, asks for nothing: it is false
-  // unless the file gives a number, and then the warm-up takes that many of its first steps in
-  // single precision. The last three, stop_early_when_the_estimates_differ_by_less_than,
-  // compare_estimates_every_this_many_intervals and number_of_estimates_compared, ask for nothing
-  // either: they are false unless the file gives all three, and then the measurement compares its
-  // latest estimates of every exponent, ends once they have settled, and flags in its report the
-  // exponents that have not.
+  // ---- Lyapunov exponents and the Kaplan-Yorke dimension ----
   "lyapunov_exponents": {
-    // How many of the largest exponents to find.
-    // Allowed: whole number, at least 1, or null for "not set".
+    // The largest exponents to find.
     "number_of_exponents_to_find": 3,
-
-    // The most intervals the run is cut into; each ends by making the perturbations orthonormal
-    // again.
-    // Allowed: whole number, at least 1, or null for "not set".
-    "number_of_intervals": 10000,
-
-    // Time steps of numerics.time_step_size in one interval.
-    // Allowed: whole number, at least 1, or null for "not set".
+    // Time steps in one interval: 500 steps are one time unit.
     "time_steps_per_interval": 500,
-
-    // Single precision: 1 is 2e-4 for each of the 31 million numbers of the state, and 1e-6, which suits double precision, would be lost in
-    // the rounding. See THE PERTURBATIONS at the top of this file, which says how 1 is tested.
-    // The length of each perturbation in the Euclidean norm over every number of the state.
-    // Allowed: number, greater than 0, or null for "not set".
+    // The length of each perturbation, in the Euclidean norm over every number of the state. 1e-6,
+    // which suits double precision, would be lost in the rounding of single precision. Tested with
+    // 0.01 to 10: 0.01 is lost, 0.1 and 10 are within 7% of 1 (calibrate_perturbation_length.sh).
     "perturbation_length": 1.0,
-
-    // Steps that the unperturbed flow takes first, which are not measured.
-    // Allowed: whole number, at least 0, or null for "not set".
+    // Steps before the measurement: to t = 13000, where Alex starts his analysis.
     "warm_up_time_steps_before_measuring": 6500000,
-
-    // Of the warm-up steps, how many are taken first in single precision, which is faster; false
-    // takes every step in the precision of the run.
-    // Allowed: false, or a whole number that is at least 1; 0 means false.
+    // How many of the first warm-up steps are taken in single precision; false takes every step in
+    // the precision of the run. For the repeat in double precision.
     "warm_up_time_steps_taken_in_single_precision": false,
-
-    // This and the next two are a first choice: see WHEN IT ENDS at the top of this file.
-    // How little the latest estimates of every exponent must differ by for the measurement to end
-    // before number_of_intervals; false takes every interval.
-    // Allowed: false, or a number that is greater than 0; 0 means false.
-    "stop_early_when_the_estimates_differ_by_less_than": 0.001,
-
-    // The intervals between the estimates that are kept and compared for settling; false looks at
-    // none.
-    // Allowed: false, or a whole number that is at least 1; 0 means false.
+    // The intervals between the estimates that are kept and compared; false looks at none.
     "compare_estimates_every_this_many_intervals": 100,
-
-    // How many of the latest estimates are compared for settling; false looks at none.
-    // Allowed: false, or a whole number that is at least 2; 0 means false.
+    // How many of the latest estimates are compared, at least 2; false looks at none.
     "number_of_estimates_compared": 10
   }
 }

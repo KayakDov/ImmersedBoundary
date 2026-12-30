@@ -38,22 +38,36 @@ void expectContainsAll(const std::string& text, const std::vector<std::string>& 
     for (const std::string& part : parts) EXPECT_TRUE(contains(text, part)) << "\"" << part << "\" is not in:\n" << text;
 }
 
-/// @return The settings of a measurement of 2 exponents over 100 intervals of 5000 steps, with perturbations of 1e-6 and a warm-up of 10000 steps, as `change` leaves them.
-LyapunovSettings settingsChangedBy(const std::function<void(LyapunovSettings&)>& change) {
-    LyapunovSettings settings{2, 100, 5000, 1e-6, 10000};
-    change(settings);
-    return settings;
+/// @return The configuration of a measurement of 2 exponents over 100 intervals of 5000 steps of 0.002, which is a total time of 1000, with perturbations of 1e-6 and a warm-up of 10000 steps, as `change` leaves it.
+SimulationConfig configChangedBy(const std::function<void(SimulationConfig&)>& change) {
+    SimulationConfig config;
+    config.lyapunov = LyapunovSettings{2, 5000, 1e-6, 10000};
+    config.timeStep = 0.002;
+    config.runDuration = 1000.0;
+    change(config);
+    return config;
 }
 
-/// Expects the settings that `change` makes to be refused with an std::invalid_argument whose message contains `part`.
-void expectRefusal(const std::function<void(LyapunovSettings&)>& change, const std::string& part) {
+/// @return The configuration of that measurement with the settings of lyapunov_exponents that `change` leaves.
+SimulationConfig settingsChangedBy(const std::function<void(LyapunovSettings&)>& change) {
+    return configChangedBy([&](SimulationConfig& config) { change(config.lyapunov); });
+}
+
+/// Expects the configuration that `config` is to be refused with an std::invalid_argument whose message contains `part`.
+void expectConfigRefused(const SimulationConfig& config, const std::string& part) {
     try {
-        LyapunovPlan::from(settingsChangedBy(change));
-        ADD_FAILURE() << "settings were accepted that should have been refused for \"" << part << "\"";
+        LyapunovPlan::from(config);
+        ADD_FAILURE() << "a configuration was accepted that should have been refused for \"" << part << "\"";
     } catch (const std::invalid_argument& error) {
         EXPECT_TRUE(contains(error.what(), part)) << error.what();
     }
 }
+
+/// Expects the settings of lyapunov_exponents that `change` makes to be refused with an std::invalid_argument whose message contains `part`.
+void expectRefusal(const std::function<void(LyapunovSettings&)>& change, const std::string& part) { expectConfigRefused(settingsChangedBy(change), part); }
+
+/// Expects the configuration that `change` makes to be refused with an std::invalid_argument whose message contains `part`.
+void expectRefusalOfConfig(const std::function<void(SimulationConfig&)>& change, const std::string& part) { expectConfigRefused(configChangedBy(change), part); }
 
 /// Expects `plan` to ask for the given exponents, intervals, steps in an interval, perturbation length and warm-up steps.
 void expectPlan(const LyapunovPlan& plan, size_t exponents, size_t intervals, size_t steps, double epsilon, size_t warmup) {
@@ -128,8 +142,8 @@ std::string reportOfRunsOverRanges(int starts) {
 
 } // namespace
 
-/// The five settings of lyapunov_exponents make the plan, in the order of its members.
-TEST(CfdLyapunovReportTest, TheFiveSettingsMakeAPlan) {
+/// The four settings of lyapunov_exponents and the total time make the plan, in the order of its members: the total time over the time of an interval is its intervals.
+TEST(CfdLyapunovReportTest, TheFourSettingsAndTheTotalTimeMakeAPlan) {
     expectPlan(LyapunovPlan::from(settingsChangedBy([](LyapunovSettings&) {})), 2, 100, 5000, 1e-6, 10000);
 }
 
@@ -141,7 +155,6 @@ TEST(CfdLyapunovReportTest, ANoStepWarmUpIsAllowed) {
 /// A configuration that leaves one of the settings null is refused, and the message says that the settings of lyapunov_exponents are what it lacks.
 TEST(CfdLyapunovReportTest, ASettingThatIsNullIsRefused) {
     expectRefusal([](LyapunovSettings& settings) { settings.numExponents.reset(); }, "lyapunov_exponents");
-    expectRefusal([](LyapunovSettings& settings) { settings.numIntervals.reset(); }, "lyapunov_exponents");
     expectRefusal([](LyapunovSettings& settings) { settings.stepsPerInterval.reset(); }, "lyapunov_exponents");
     expectRefusal([](LyapunovSettings& settings) { settings.epsilon.reset(); }, "lyapunov_exponents");
     expectRefusal([](LyapunovSettings& settings) { settings.warmupSteps.reset(); }, "lyapunov_exponents");
@@ -150,7 +163,6 @@ TEST(CfdLyapunovReportTest, ASettingThatIsNullIsRefused) {
 /// A count below zero is refused by the name of the setting, and not turned into an enormous number of steps.
 TEST(CfdLyapunovReportTest, ACountBelowZeroIsRefusedByName) {
     expectRefusal([](LyapunovSettings& settings) { settings.numExponents = -1; }, "number_of_exponents_to_find");
-    expectRefusal([](LyapunovSettings& settings) { settings.numIntervals = -1; }, "number_of_intervals");
     expectRefusal([](LyapunovSettings& settings) { settings.stepsPerInterval = -1; }, "time_steps_per_interval");
     expectRefusal([](LyapunovSettings& settings) { settings.warmupSteps = -1; }, "warm_up_time_steps_before_measuring");
 }
@@ -158,10 +170,18 @@ TEST(CfdLyapunovReportTest, ACountBelowZeroIsRefusedByName) {
 /// A plan that asks for no exponent, no interval, no step, or perturbations that are not a positive length is refused.
 TEST(CfdLyapunovReportTest, AUnusablePlanIsRefused) {
     expectRefusal([](LyapunovSettings& settings) { settings.numExponents = 0; }, "at least one exponent");
-    expectRefusal([](LyapunovSettings& settings) { settings.numIntervals = 0; }, "at least one exponent");
+    expectRefusalOfConfig([](SimulationConfig& config) { config.runDuration = 0.0; }, "whole number of intervals, at least one: give 10");
     expectRefusal([](LyapunovSettings& settings) { settings.stepsPerInterval = 0; }, "at least one exponent");
     expectRefusal([](LyapunovSettings& settings) { settings.epsilon = 0.0; }, "positive");
     expectRefusal([](LyapunovSettings& settings) { settings.epsilon = -1e-6; }, "positive");
+}
+
+/// A total time that is not a whole number of intervals is refused, and the message says which times are, on either side of it; a total time of one interval is a plan.
+TEST(CfdLyapunovReportTest, ATotalTimeThatIsNotAWholeNumberOfIntervalsIsRefused) {
+    expectRefusalOfConfig([](SimulationConfig& config) { config.runDuration = 1005.0; }, "numerics.total_time is 1005, which is 100.5 intervals of 10");
+    expectRefusalOfConfig([](SimulationConfig& config) { config.runDuration = 1005.0; }, "give 1000 or 1010.");
+    expectRefusalOfConfig([](SimulationConfig& config) { config.runDuration = 4.0; }, "give 10.");
+    EXPECT_EQ(LyapunovPlan::from(configChangedBy([](SimulationConfig& config) { config.runDuration = 10.0; })).numIntervals, 1u);
 }
 
 /// The steps that a measurement takes are the warm-up and, in each interval, the steps of the flow itself and of each perturbed flow.
@@ -518,10 +538,12 @@ std::string flatReportOf(const LyapunovResult& result) {
     return flat(renderLyapunov(result, planThatMayEndEarly(), config, "alex_case.json"));
 }
 
-/// @return The configuration of a file that asks for `runs` runs of at most 100 intervals.
+/// @return The configuration of a file that asks for `runs` runs of at most 100 intervals of 5000 steps of 0.002, which is a total time of 1000.
 SimulationConfig configOfRunsOfAtMost100Intervals(int runs) {
     SimulationConfig config = configOfRuns(runs);
-    config.lyapunov.numIntervals = 100;
+    config.lyapunov = LyapunovSettings{3, 5000, 1e-6, 10000};
+    config.timeStep = 0.002;
+    config.runDuration = 1000.0;
     return config;
 }
 
@@ -533,13 +555,15 @@ std::vector<LyapunovResult> threeRunsOfWhichTheSecondDidNotSettle() {
 
 }  // namespace
 
-/// The three settings of the configuration make the rule of the plan, in the order that the rule holds them; without them the plan has no rule.
+/// The settings that compare estimates and the residual setting make the rule of the plan, in the order that the rule holds them; without the settings that compare the plan has no rule, whatever the residual
+/// setting is.
 TEST(CfdLyapunovReportTest, TheSettingsThatCompareEstimatesMakeTheRuleOfThePlan) {
     EXPECT_FALSE(LyapunovPlan::from(settingsChangedBy([](LyapunovSettings&) {})).settling.has_value());
-    const LyapunovPlan plan = LyapunovPlan::from(settingsChangedBy([](LyapunovSettings& settings) {
-        settings.settleTolerance = 1e-3;
-        settings.settleEveryIntervals = 10;
-        settings.settleEstimatesCompared = 5;
+    EXPECT_FALSE(LyapunovPlan::from(configChangedBy([](SimulationConfig& config) { config.epsConvergence = 1e-3; })).settling.has_value());
+    const LyapunovPlan plan = LyapunovPlan::from(configChangedBy([](SimulationConfig& config) {
+        config.epsConvergence = 1e-3;
+        config.lyapunov.settleEveryIntervals = 10;
+        config.lyapunov.settleEstimatesCompared = 5;
     }));
     ASSERT_TRUE(plan.settling.has_value());
     EXPECT_EQ(plan.settling->everyIntervals, 10u);
@@ -547,16 +571,17 @@ TEST(CfdLyapunovReportTest, TheSettingsThatCompareEstimatesMakeTheRuleOfThePlan)
     EXPECT_EQ(plan.settling->tolerance, 1e-3);
 }
 
-/// Some of the three settings and not all make no plan, and the message says that they are given together.
+/// One of the two settings that say how to compare, or both without a number for the residual, make no plan, and the message says that they are given together with it.
 TEST(CfdLyapunovReportTest, SomeOfTheSettingsThatCompareEstimatesAndNotAllAreRefused) {
-    expectRefusal([](LyapunovSettings& settings) { settings.settleTolerance = 1e-3; }, "given together");
-    expectRefusal([](LyapunovSettings& settings) { settings.settleEveryIntervals = 10; settings.settleEstimatesCompared = 5; }, "given together");
+    expectRefusalOfConfig([](SimulationConfig& config) { config.epsConvergence = 1e-3; config.lyapunov.settleEveryIntervals = 10; }, "given together");
+    expectRefusalOfConfig([](SimulationConfig& config) { config.epsConvergence = 1e-3; config.lyapunov.settleEstimatesCompared = 5; }, "given together");
+    expectRefusalOfConfig([](SimulationConfig& config) { config.epsConvergence = 0.0; config.lyapunov.settleEveryIntervals = 10; config.lyapunov.settleEstimatesCompared = 5; }, "given together");
 }
 
 /// A rule that needs more intervals before every estimate is there than the plan has could never end the measurement, so the plan is refused and the message says so.
 TEST(CfdLyapunovReportTest, ARuleThatCouldNeverEndTheMeasurementIsRefused) {
-    expectRefusal([](LyapunovSettings& settings) { settings.settleTolerance = 1e-3; settings.settleEveryIntervals = 30; settings.settleEstimatesCompared = 4; }, "could never end early");
-    EXPECT_NO_THROW(LyapunovPlan::from(settingsChangedBy([](LyapunovSettings& settings) { settings.settleTolerance = 1e-3; settings.settleEveryIntervals = 25; settings.settleEstimatesCompared = 4; })));
+    expectRefusalOfConfig([](SimulationConfig& config) { config.epsConvergence = 1e-3; config.lyapunov.settleEveryIntervals = 30; config.lyapunov.settleEstimatesCompared = 4; }, "could never end early");
+    EXPECT_NO_THROW(LyapunovPlan::from(configChangedBy([](SimulationConfig& config) { config.epsConvergence = 1e-3; config.lyapunov.settleEveryIntervals = 25; config.lyapunov.settleEstimatesCompared = 4; })));
 }
 
 /// A rule that cannot be used, such as one that compares one estimate, is refused when the plan is checked.

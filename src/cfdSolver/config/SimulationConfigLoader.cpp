@@ -189,12 +189,34 @@ void noteTopLevelSetting(const std::string& key, Problems& problems) {
                  " A note to yourself is fine if its name starts with an underscore.");
 }
 
-/// @brief Notes an entry of the section `path` that no setting of that section is named.
+/// @brief A setting that an earlier version had and that was removed because another setting says the same, with what a file that gives it should give instead.
+struct RetiredSetting {
+    const char* path;    ///< The section and the name, as a file gave them.
+    const char* instead; ///< What to give in its place.
+};
+
+/// The settings that were removed, which a file written for an earlier version may still give.
+const RetiredSetting kRetiredSettings[] = {
+    {"lyapunov_exponents.number_of_intervals", "A measurement takes the intervals that numerics.total_time holds: give numerics.total_time as the number of intervals times "
+                                               "lyapunov_exponents.time_steps_per_interval times numerics.time_step_size."},
+    {"lyapunov_exponents.stop_early_when_the_estimates_differ_by_less_than", "A measurement reads numerics.stop_early_when_largest_residual_is_below in its place: give the "
+                                                                              "number there."}};
+
+/// @return What to give in place of the setting `path`, if a version took it away; otherwise an empty string.
+std::string whatTookThePlaceOf(const std::string& path) {
+    for (const RetiredSetting& retired : kRetiredSettings)
+        if (path == retired.path) return retired.instead;
+    return "";
+}
+
+/// @brief Notes an entry of the section `path` that no setting of that section is named, and says which setting is meant, where it is one that an earlier version had and none has now.
 void noteUnknownSetting(const std::string& path, const std::string& key, Problems& problems) {
     std::string hint = didYouMean(closestNames(key, everyNameIn(path)));
     const std::vector<const Setting*> homes = settingsNamed(key);
     if (!homes.empty()) hint += " A setting by that name belongs in the \"" + homes.front()->section + "\" section.";
-    problems.add("\"" + path + "." + key + "\" is not a setting the program knows." + hint);
+    const std::string instead = whatTookThePlaceOf(path + "." + key);
+    if (instead.empty()) problems.add("\"" + path + "." + key + "\" is not a setting the program knows." + hint);
+    else problems.add("\"" + path + "." + key + "\" is no longer a setting. " + instead);
 }
 
 void walk(const json& object, const std::string& path, Walk& result, Problems& problems);
@@ -622,48 +644,68 @@ std::vector<std::string> singlePrecisionWarmUpProblems(const SimulationConfig& c
                                      singlePrecisionWarmUpLongerThanTheWarmUpProblems(config)});
 }
 
-/// The three settings that compare the estimates of a measurement, which a file gives together or not at all, as the messages that name them write them.
-constexpr const char* kSettleToleranceSetting = "lyapunov_exponents.stop_early_when_the_estimates_differ_by_less_than";
+/// The three settings that end a measurement early, which a file gives together or not at all, as the messages that name them write them: how little the latest estimates may differ by, which is the
+/// residual setting of a run, and the two that say how estimates are kept and compared.
+constexpr const char* kSettleToleranceSetting = "numerics.stop_early_when_largest_residual_is_below";
 constexpr const char* kSettleEverySetting = "lyapunov_exponents.compare_estimates_every_this_many_intervals";
 constexpr const char* kSettleComparedSetting = "lyapunov_exponents.number_of_estimates_compared";
 
-/// @return The paths of the settings that compare estimates which `config` gives, if `given`, and the paths of those that it leaves false otherwise.
-std::vector<std::string> settlingSettings(const SimulationConfig& config, bool given) {
+/// @return The paths of the two settings that say how estimates are compared which `config` gives, if `given`, and the paths of those that it leaves false otherwise.
+std::vector<std::string> howToCompareSettings(const SimulationConfig& config, bool given) {
     std::vector<std::string> paths;
-    if ((config.lyapunov.settleTolerance > 0.0) == given) paths.push_back(kSettleToleranceSetting);
     if ((config.lyapunov.settleEveryIntervals > 0) == given) paths.push_back(kSettleEverySetting);
     if ((config.lyapunov.settleEstimatesCompared > 0) == given) paths.push_back(kSettleComparedSetting);
     return paths;
 }
 
-/// @return What is wrong with a file that gives some of the three settings that compare estimates and not all of them; or nothing.
-std::vector<std::string> partlyGivenSettlingProblems(const SimulationConfig& config) {
-    if (!config.lyapunov.asksAboutSettling() || config.lyapunov.looksForSettling()) return {};
-    return {"The file gives " + plain_text::listedWithAnd(settlingSettings(config, true)) + " but not " + plain_text::listedWithAnd(settlingSettings(config, false)) + ". The three settings that compare "
-            "the estimates of a measurement are given together, or none of them are: give the others, or set these to false."};
+/// @return The paths of the three settings that end a measurement early which `config` gives, if `given`, and the paths of those that it leaves false otherwise.
+std::vector<std::string> settlingSettings(const SimulationConfig& config, bool given) {
+    std::vector<std::string> paths;
+    if ((config.epsConvergence > 0.0) == given) paths.push_back(kSettleToleranceSetting);
+    for (const std::string& path : howToCompareSettings(config, given)) paths.push_back(path);
+    return paths;
 }
 
-/// @return What is wrong with a file that gives the settings that compare estimates and no settings of lyapunov_exponents, so that it makes no measurement and has no estimates to compare; or nothing.
+/// @return What is wrong with a file that measures the Lyapunov exponents and gives some of the three settings that end it early and not all of them; or nothing.
+std::vector<std::string> partlyGivenSettlingProblems(const SimulationConfig& config) {
+    const size_t given = settlingSettings(config, true).size();
+    if (!config.measuresLyapunovExponents() || given == 0 || given == 3) return {};
+    return {"The file gives " + plain_text::listedWithAnd(settlingSettings(config, true)) + " but not " + plain_text::listedWithAnd(settlingSettings(config, false)) + ". A measurement compares its "
+            "estimates, and ends once they have settled, only if the file gives all three of " + kSettleToleranceSetting + ", " + kSettleEverySetting + " and " + kSettleComparedSetting +
+            ", and takes every interval if it gives none of them: give the others, or set these to false."};
+}
+
+/// @return What is wrong with a file that gives the settings that say how estimates are compared and no settings of lyapunov_exponents, so that it makes no measurement and has no estimates to compare; or nothing.
 std::vector<std::string> settlingWithoutAMeasurementProblems(const SimulationConfig& config) {
-    if (!config.lyapunov.looksForSettling() || config.measuresLyapunovExponents()) return {};
-    return {"The file gives " + plain_text::listedWithAnd(settlingSettings(config, true)) + ", but it does not give the settings of lyapunov_exponents, so it makes no measurement and has no estimates to "
-            "compare. Set them to false, or give the settings of lyapunov_exponents."};
+    if (!config.lyapunov.givesSomeOfHowToCompare() || config.measuresLyapunovExponents()) return {};
+    return {"The file gives " + plain_text::listedWithAnd(howToCompareSettings(config, true)) + ", but it does not give the settings of lyapunov_exponents, so it makes no measurement and has no "
+            "estimates to compare. Set them to false, or give the settings of lyapunov_exponents."};
+}
+
+/// @return What is wrong with a file that measures the Lyapunov exponents and gives a total time that is not a whole number of intervals, or holds none; or nothing.
+std::vector<std::string> totalTimeOfTheMeasurementProblems(const SimulationConfig& config) {
+    const std::string problem = config.totalTimeProblem();
+    if (!config.measuresLyapunovExponents() || problem.empty()) return {};
+    return {problem};
 }
 
 /// @return What is wrong with a file whose settings that compare estimates ask for more intervals before every estimate is there than the measurement has, so that it could never end early; or nothing.
 std::vector<std::string> settlingThatCannotEndTheMeasurementProblems(const SimulationConfig& config) {
-    const LyapunovSettings& lyapunov = config.lyapunov;
-    if (!lyapunov.looksForSettling() || !lyapunov.numIntervals) return {};
-    const long long needed = static_cast<long long>(lyapunov.settleEveryIntervals) * lyapunov.settleEstimatesCompared;
-    if (needed <= *lyapunov.numIntervals) return {};
-    return {plain_text::textOf(kSettleEverySetting, " is ", lyapunov.settleEveryIntervals, " and ", kSettleComparedSetting, " is ", lyapunov.settleEstimatesCompared, ", so the estimates are all there only after ",
-                               needed, " intervals, but lyapunov_exponents.number_of_intervals is ", *lyapunov.numIntervals, ", so the measurement could never end early. Ask for at least ", needed,
-                               " intervals, or compare fewer estimates, or keep them closer.")};
+    if (!config.measuresLyapunovExponents() || !config.comparesEstimates() || !config.totalTimeProblem().empty()) return {};
+    const long long needed = static_cast<long long>(config.lyapunov.settleEveryIntervals) * config.lyapunov.settleEstimatesCompared;
+    const long long intervals = static_cast<long long>(config.lyapunovIntervals());
+    if (needed <= intervals) return {};
+    return {plain_text::textOf(kSettleEverySetting, " is ", config.lyapunov.settleEveryIntervals, " and ", kSettleComparedSetting, " is ", config.lyapunov.settleEstimatesCompared,
+                               ", so the estimates are all there only after ", needed, " intervals, but numerics.total_time, ", plain_text::numberText(config.runDuration), ", holds only ", intervals,
+                               " of ", plain_text::numberText(config.lyapunovIntervalTime(), 10), " each, so the measurement could never end early. Give numerics.total_time at least ",
+                               plain_text::numberText(static_cast<double>(needed) * config.lyapunovIntervalTime(), 10), ", or compare fewer estimates, or keep them closer.")};
 }
 
-/// @return What is wrong with a file that gives the settings that compare estimates: some of them and not all, no measurement to compare the estimates of, or more intervals to wait for than the measurement has; or nothing where it gives none.
+/// @return What is wrong with a file that gives the settings that end a measurement early, or a total time for a measurement: some of them and not all, no measurement to compare the estimates of, a total time that is not
+/// a whole number of intervals, or more intervals to wait for than the measurement has; or nothing where it gives none.
 std::vector<std::string> settlingProblems(const SimulationConfig& config) {
-    return plain_text::concatenated({partlyGivenSettlingProblems(config), settlingWithoutAMeasurementProblems(config), settlingThatCannotEndTheMeasurementProblems(config)});
+    return plain_text::concatenated({partlyGivenSettlingProblems(config), settlingWithoutAMeasurementProblems(config), totalTimeOfTheMeasurementProblems(config),
+                                     settlingThatCannotEndTheMeasurementProblems(config)});
 }
 
 /// @return What is wrong with the Lyapunov settings and the GPUs to use of `config`: some Lyapunov settings given and not all, fields on more than one GPU where all are given, GPUs to use for one run that is no measurement, a list of engines that does not fit the measurement, warm-up steps in single precision that do not fit it, settings that compare estimates that do not fit it, and the progress of a measurement that the file does not make. Nothing is wrong with a file that gives none.
@@ -950,9 +992,17 @@ void addProblemsOfWhatAMeasurementDoesNot(LoadedConfig& loaded, const EarlierFor
     for (const std::string& problem : outputsOfAMeasurementProblems(givenOn)) problems.add(problem);
 }
 
+/// @brief Takes numerics.stop_early_when_largest_residual_is_below as false in a file that measures the Lyapunov exponents and does not give it: for a run it is 1e-06, which a measurement would take as how
+/// little its estimates may differ by, and a measurement that compares none takes every interval.
+void takeNoResidualStopWhereAMeasurementGivesNone(LoadedConfig& loaded) {
+    if (!loaded.config.measuresLyapunovExponents() || loaded.settingsGivenByFile.count(kSettleToleranceSetting)) return;
+    loaded.config.epsConvergence = 0.0;
+}
+
 /// @brief Notes in `problems` what is wrong with settings that were all read: where the GPUs to use go, what a measurement does not do, what the settings together say, and a file that asks, in the way of earlier versions, to measure without giving the settings.
 void addProblemsOfTheSettingsTogether(LoadedConfig& loaded, const EarlierForm& earlier, Problems& problems) {
     putUseGpusWhereTheFileUsesThem(loaded.config);
+    takeNoResidualStopWhereAMeasurementGivesNone(loaded);
     addProblemsOfWhatAMeasurementDoesNot(loaded, earlier, problems);
     for (const std::string& problem : fieldPlacementWithUseGpusProblems(loaded)) problems.add(problem);
     for (const std::string& problem : crossCheck(loaded.config)) problems.add(problem);

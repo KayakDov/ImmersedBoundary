@@ -7,9 +7,12 @@
 
 EXPERIMENT_FILE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lyapunov_random_starts.json
 SECONDS_LIMIT=1500
-SETTINGS_CHANGED="what_to_do_with_this_file use_gpus number_of_intervals time_steps_per_interval warm_up_time_steps_before_measuring floating_point_precision perturbation_length write_lyapunov_progress_every_this_many_intervals"
+SETTINGS_CHANGED="what_to_do_with_this_file use_gpus time_steps_per_interval warm_up_time_steps_before_measuring floating_point_precision perturbation_length write_lyapunov_progress_every_this_many_intervals"
 SETTINGS_CHANGED="$SETTINGS_CHANGED time_step_size grashof total_time print_every_n_steps print_conservation_checks_to_terminal_every_this_many_time_steps write_serie_dat_and_history_dat_every_this_many_time_steps number_of_exponents_to_find print_mesh_tables_to_conv_out"
 SETTINGS_CHANGED="$SETTINGS_CHANGED random_seed resume_from_this_restart_file start_up_time_step_size start_up_total_time"
+SETTLING_SETTINGS="stop_early_when_largest_residual_is_below compare_estimates_every_this_many_intervals number_of_estimates_compared"
+SETTINGS_CHANGED="$SETTINGS_CHANGED $SETTLING_SETTINGS"
+SETTLING_OFF=$(printf '%s false ' $SETTLING_SETTINGS)
 
 # Succeeds when the experiment file has exactly one line for each setting that these scripts change.
 experiment_file_has_the_settings() {
@@ -36,15 +39,26 @@ value_of() {
     grep -E "^[[:space:]]*\"$1\"[[:space:]]*:" "$EXPERIMENT_FILE" | sed -E 's/^[^:]*:[[:space:]]*(.*[^,[:space:]]),?[[:space:]]*$/\1/'
 }
 
+# Prints the value that a pair of the setting $1 and its value, among the pairs of a setting and its value that follow, gives; the experiment file's value if none does.
+value_given_or_of_the_file() {
+    local key=$1; shift
+    while [ $# -ge 2 ]; do
+        [ "$1" = "$key" ] && { echo "$2"; return; }
+        shift 2
+    done
+    value_of "$key"
+}
+
 # Prints the experiment file as a measurement on GPU 0 of $1 intervals of $2 steps after a warm-up of $3 steps, in the precision $4 (single or double) with
-# the perturbation length $5, with a line of progress after every interval and without the file's start-up. Pairs of a setting and its value as JSON text after the fifth
-# argument change the file's settings, the start-up among them.
+# the perturbation length $5, with a line of progress after every interval and without the file's start-up. The total time is the time of those intervals, at the time step
+# that the file gives or that a pair after the fifth argument gives. Pairs of a setting and its value as JSON text after the fifth argument change the file's settings, the start-up among them.
 short_measurement() {
     local intervals=$1 steps=$2 warm_up=$3 precision=$4 length=$5
     shift 5
-    with_settings what_to_do_with_this_file '"run"' use_gpus '[0]' number_of_intervals "$intervals" time_steps_per_interval "$steps" \
+    local total_time; total_time=$(awk -v n="$intervals" -v steps="$steps" -v dt="$(value_given_or_of_the_file time_step_size "$@")" 'BEGIN { printf "%.12g", n * steps * dt }')
+    with_settings what_to_do_with_this_file '"run"' use_gpus '[0]' total_time "$total_time" time_steps_per_interval "$steps" \
         warm_up_time_steps_before_measuring "$warm_up" floating_point_precision "\"$precision\"" perturbation_length "$length" write_lyapunov_progress_every_this_many_intervals 1 \
-        start_up_time_step_size false start_up_total_time false "$@"
+        start_up_time_step_size false start_up_total_time false $SETTLING_OFF "$@"
 }
 
 # Prints the exponents, their sum and the dimension that the solver wrote to the file $1, on one line.
@@ -115,15 +129,16 @@ every_field_on_gpu_0() {
 
 # Prints the experiment file as a plain run up to the time $1, with every field on GPU 0, in the precision $2, with a report, a check of the flow and a line of Serie.dat, which
 # holds the kinetic energy and the Nusselt number, every $3 steps, and with the mesh tables in Conv.out. The settings that make it a measurement, its progress file and the
-# file's start-up are switched off. Pairs of a setting and its value as JSON text after the third argument change the file's settings, the start-up among them.
+# file's start-up are switched off, and so is the stop on a residual, which the experiment file gives as the tolerance of its estimates: a plain run takes every step up to its end time. Pairs of a setting and its value as
+# JSON text after the third argument change the file's settings, the start-up among them.
 plain_run() {
     local end_time=$1 precision=$2 every=$3
     shift 3
     with_settings what_to_do_with_this_file '"run"' use_gpus null floating_point_precision "\"$precision\"" total_time "$end_time" \
         print_every_n_steps "$every" print_conservation_checks_to_terminal_every_this_many_time_steps "$every" write_serie_dat_and_history_dat_every_this_many_time_steps "$every" \
-        number_of_exponents_to_find null number_of_intervals null time_steps_per_interval null perturbation_length null \
+        number_of_exponents_to_find null time_steps_per_interval null perturbation_length null \
         warm_up_time_steps_before_measuring null write_lyapunov_progress_every_this_many_intervals false print_mesh_tables_to_conv_out true \
-        start_up_time_step_size false start_up_total_time false "$@" | every_field_on_gpu_0
+        start_up_time_step_size false start_up_total_time false $SETTLING_OFF "$@" | every_field_on_gpu_0
 }
 
 # Prints the settings that arrive on the standard input with the amplitude of every starting value that is drawn at random multiplied by $1: both ends of "uniform(low, high)" and

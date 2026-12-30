@@ -19,6 +19,7 @@
  * @ingroup cfd_solver
  * @brief What a measurement of the exponents is asked to do. No member has a default: how long a measurement must be, and how small its perturbations, depends on the flow,
  * and only the person who asks knows. The one member that may be left out is `settling`, and leaving it out is the plain request to take every interval.
+ * The number of intervals is numerics.total_time over the time of an interval, and the tolerance of `settling` is numerics.stop_early_when_largest_residual_is_below.
  */
 struct LyapunovPlan {
     size_t numExponents;     ///< How many of the largest exponents to find.
@@ -30,11 +31,11 @@ struct LyapunovPlan {
     std::optional<SettlingRule> settling; ///< When the estimates have settled, which ends the measurement before its last interval, and what says which exponents have not; absent to take every interval and say nothing of settling.
 
     /**
-     * @param settings The settings of lyapunov_exponents that a configuration gives.
-     * @return The plan that they ask for.
-     * @throws std::invalid_argument if a setting is null, a count is negative, or the plan is not usable.
+     * @param config A configuration that gives the settings of lyapunov_exponents; it also gives the intervals, as its total time over the time of an interval, and the tolerance of the estimates.
+     * @return The plan that it asks for.
+     * @throws std::invalid_argument if a setting is null, a count is negative, the total time is not a whole number of intervals, or the plan is not usable.
      */
-    static LyapunovPlan from(const LyapunovSettings& settings);
+    static LyapunovPlan from(const SimulationConfig& config);
 
     /// @throws std::invalid_argument if the plan asks for no exponent, no interval or no step in an interval, for perturbations whose length is not a positive number, for more warm-up steps in single precision than warm-up steps, or
     /// for a rule on when the estimates have settled that cannot be used or needs more intervals before every estimate is there than the plan has.

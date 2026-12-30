@@ -407,11 +407,14 @@ void expectNearRelative(double value, double reference, double relative) {
     EXPECT_NEAR(value, reference, relative * std::fabs(reference) + 1e-9);
 }
 
-/// @return kConfigText with the settings of a measurement of one exponent over 2 intervals of 3 steps, with no warm-up, which are what ask the program to measure.
+/// @return kConfigText with the settings of a measurement of one exponent over 2 intervals of 3 steps, with no warm-up, which are what ask the program to measure, and with the total time of those 6 steps
+/// in place of the time of the 5.5 that kConfigText runs for.
 std::string askingToMeasureTheLyapunovExponents() {
     std::string text = kConfigText;
+    const std::string fiveAndAHalfSteps = "5.5e-4";
+    text.replace(text.find(fiveAndAHalfSteps), fiveAndAHalfSteps.size(), "6e-4");
     text.insert(text.find('{') + 1, R"(
-  "lyapunov_exponents": { "number_of_exponents_to_find": 1, "number_of_intervals": 2, "time_steps_per_interval": 3,
+  "lyapunov_exponents": { "number_of_exponents_to_find": 1, "time_steps_per_interval": 3,
                           "perturbation_length": 1e-6, "warm_up_time_steps_before_measuring": 0 },)");
     return text;
 }

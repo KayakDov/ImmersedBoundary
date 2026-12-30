@@ -183,7 +183,7 @@ void forEachRunAnnounced(const SimulationConfig& config, const std::function<voi
  * @throws std::invalid_argument if the settings do not make a plan, or the fields are on more than one GPU.
  */
 void printTheLyapunovExponents(const std::string& path, const SimulationConfig& config) {
-    const LyapunovPlan plan = LyapunovPlan::from(config.lyapunov);
+    const LyapunovPlan plan = LyapunovPlan::from(config);
     std::vector<LyapunovResult> results(config.totalRuns());
     forEachRunAnnounced(config, [&](const SimulationConfig& run) { results[run.overallRunNumber() - 1] = measureAndPrintTheExponents(path, run, plan); });
     if (results.size() > 1) printWhole(renderLyapunovRuns(results, config, path));
@@ -282,7 +282,7 @@ void runTheRuns(const config_schema::LoadedConfig& loaded, const std::string& pa
  * @throws std::invalid_argument if the settings do not make a plan, or the fields are on more than one GPU.
  */
 void measureTheExponentsInTheirFolders(const config_schema::LoadedConfig& loaded, const std::string& path) {
-    const LyapunovPlan plan = LyapunovPlan::from(loaded.config.lyapunov);
+    const LyapunovPlan plan = LyapunovPlan::from(loaded.config);
     std::vector<LyapunovResult> results(loaded.config.totalRuns());
     makeInTheirFolders(loaded, path, [&](const SimulationConfig& run) { results[run.overallRunNumber() - 1] = measureAndPrintTheExponents(path, run, plan); });
     if (results.size() > 1) printWhole(renderLyapunovRuns(results, loaded.config, path));

@@ -105,14 +105,16 @@ const std::string kProgressSetting = "output.write_lyapunov_progress_every_this_
 
 /// The setting that has the warm-up of a measurement take its first steps in single precision.
 const std::string kSinglePrecisionWarmUpSetting = "lyapunov_exponents.warm_up_time_steps_taken_in_single_precision";
+const std::string kStepsOfAnIntervalSetting = "lyapunov_exponents.time_steps_per_interval";
 
 /// The steps of the warm-up in a measurement that has some of them taken in single precision.
 constexpr int kWarmUpOfTheLongerMeasurement = 100;
 
-/// The settings that compare the estimates of a measurement, which a file gives together or not at all, with the value of each in a document that gives them, and another value that goes with the other two.
-const std::vector<std::tuple<std::string, json, json>> kSettlingSettings = {{"stop_early_when_the_estimates_differ_by_less_than", 0.5, 0.25},
-                                                                             {"compare_estimates_every_this_many_intervals", 2, 3},
-                                                                             {"number_of_estimates_compared", 3, 4}};
+/// The settings that end a measurement early, which a file gives together or not at all, by their paths, with the value of each in a document that gives them, and another value that goes with the other two.
+/// The first is the residual setting of a run, which a measurement reads as how little its estimates may differ by.
+const std::vector<std::tuple<std::string, json, json>> kSettlingSettings = {{"numerics.stop_early_when_largest_residual_is_below", 0.5, 0.25},
+                                                                             {"lyapunov_exponents.compare_estimates_every_this_many_intervals", 2, 3},
+                                                                             {"lyapunov_exponents.number_of_estimates_compared", 3, 4}};
 
 /// The intervals of a short measurement that compares estimates: far more than the estimates that are compared need before the measurement can end, however the tests change them.
 constexpr int kIntervalsOfAMeasurementThatComparesEstimates = 50;
@@ -130,12 +132,15 @@ constexpr double kStartUpTimeInTheDocument = 1.0;
 /// @return Whether `setting` is one of the two of the start-up.
 bool isAStartUpSetting(const Setting& setting) { return std::find(kStartUpSettings.begin(), kStartUpSettings.end(), setting.path()) != kStartUpSettings.end(); }
 
-/// The settings of lyapunov_exponents, each with a value that makes a measurement short.
+/// The settings of lyapunov_exponents that a measurement needs, each with a value that makes a measurement short.
 const std::vector<std::pair<std::string, json>> kShortMeasurement = {{"number_of_exponents_to_find", 2},
-                                                                      {"number_of_intervals", 3},
                                                                       {"time_steps_per_interval", 4},
                                                                       {"perturbation_length", 1e-6},
                                                                       {"warm_up_time_steps_before_measuring", 0}};
+
+/// The intervals of a short measurement, which numerics.total_time holds, and the steps of each, which are time_steps_per_interval of kShortMeasurement.
+constexpr int kIntervalsOfAShortMeasurement = 3;
+constexpr int kStepsOfAnIntervalOfAShortMeasurement = 4;
 
 /// @return The full document with a restart file named and the averages switched on, so that no switch of the restart or output sections is refused for lack of what it needs.
 json documentWithWhatTheSwitchesNeed() {
@@ -170,6 +175,12 @@ json with(json document, const std::string& section, const std::string& name, co
     while (std::getline(path, part, '.')) node = &(*node)[part];
     (*node)[name] = value;
     return document;
+}
+
+/// @return `document` with the setting at `path`, which is its section, a dot and its name, given as `value`.
+json withSettingAt(const json& document, const std::string& path, const json& value) {
+    const std::size_t dot = path.rfind('.');
+    return with(document, path.substr(0, dot), path.substr(dot + 1), value);
 }
 
 /// @return `document` without the setting called `name` in the dotted `section`.
@@ -272,28 +283,36 @@ json withTheOutputsOff(json document) {
     return document;
 }
 
-/// @return `document` with every setting of lyapunov_exponents given a value that makes a short measurement, which is what asks the program to measure the exponents, and the outputs off.
+/// @return `document` with numerics.total_time given as the time of `intervals` intervals of kStepsOfAnIntervalOfAShortMeasurement steps of the document's time step.
+json withTheTotalTimeOfIntervals(const json& document, int intervals) {
+    const double timeStep = document.at("numerics").at("time_step_size").get<double>();
+    return with(document, "numerics", "total_time", intervals * kStepsOfAnIntervalOfAShortMeasurement * timeStep);
+}
+
+/// @return `document` with every setting of lyapunov_exponents given a value that makes a short measurement, which is what asks the program to measure the exponents, a total time of
+/// kIntervalsOfAShortMeasurement intervals, the outputs off, and numerics.stop_early_when_largest_residual_is_below false, since a measurement that compares no estimates takes every interval.
 json askingForAShortMeasurement(json document) {
     for (const auto& [name, value] : kShortMeasurement) document = with(document, "lyapunov_exponents", name, value);
-    return withTheOutputsOff(document);
+    document = withTheTotalTimeOfIntervals(document, kIntervalsOfAShortMeasurement);
+    return withTheOutputsOff(with(document, "numerics", "stop_early_when_largest_residual_is_below", false));
 }
 
 /// @return `document` asking for a short measurement of kIntervalsOfAMeasurementThatComparesEstimates intervals that gives every setting that compares its estimates.
 json askingForAShortMeasurementThatComparesEstimates(const json& document) {
-    json measuring = with(askingForAShortMeasurement(document), "lyapunov_exponents", "number_of_intervals", kIntervalsOfAMeasurementThatComparesEstimates);
-    for (const auto& [name, value, another] : kSettlingSettings) measuring = with(measuring, "lyapunov_exponents", name, value);
+    json measuring = withTheTotalTimeOfIntervals(askingForAShortMeasurement(document), kIntervalsOfAMeasurementThatComparesEstimates);
+    for (const auto& [path, value, another] : kSettlingSettings) measuring = withSettingAt(measuring, path, value);
     return measuring;
 }
 
-/// @return Whether `setting` is one of the three that compare the estimates of a measurement.
+/// @return Whether `setting` is one of the three that end a measurement early: the residual setting and the two that say how estimates are compared.
 bool isASettlingSetting(const Setting& setting) {
-    return setting.section == "lyapunov_exponents" && std::any_of(kSettlingSettings.begin(), kSettlingSettings.end(), [&](const auto& each) { return std::get<0>(each) == setting.name; });
+    return std::any_of(kSettlingSettings.begin(), kSettlingSettings.end(), [&](const auto& each) { return std::get<0>(each) == setting.path(); });
 }
 
-/// @return The value that goes with the other two settings that compare estimates in the document of the tests, and differs from the one that the document gives.
+/// @return The value that goes with the other two settings that end a measurement early in the document of the tests, and differs from the one that the document gives.
 json anotherSettlingValue(const Setting& setting) {
-    for (const auto& [name, value, another] : kSettlingSettings)
-        if (name == setting.name) return another;
+    for (const auto& [path, value, another] : kSettlingSettings)
+        if (path == setting.path()) return another;
     return json();
 }
 
@@ -524,11 +543,13 @@ namespace {
  * @param base The configuration of the document that does not give the setting a value of its own.
  * @param gridLinesFile The path of a grid line file that is right for the grid of the document.
  * @return The value to give: the grid line file for the setting that names one, half the document's number for a setting of the start-up, which a file may not turn off
- *         without turning off the other, and a legal value that differs from the document's for any other.
+ *         without turning off the other, half the steps of an interval, which make the document's total time twice as many whole intervals, and a legal value that
+ *         differs from the document's for any other.
  */
 json valueToGive(const Setting& setting, const SimulationConfig& base, const std::string& gridLinesFile) {
     if (setting.path() == "mesh.read_grid_line_positions_from_this_file") return json(gridLinesFile);
     if (isAStartUpSetting(setting)) return json(setting.valueOf(base).get<double>() / 2.0);
+    if (setting.path() == kStepsOfAnIntervalSetting) return json(setting.valueOf(base).get<int>() / 2);
     if (isASettlingSetting(setting)) return anotherSettlingValue(setting);
     return alternativeValue(setting, setting.valueOf(base));
 }
@@ -1190,18 +1211,18 @@ TEST(ConfigSchemaTest, AFileThatGivesNoSettingOfTheLyapunovSectionMeasuresNothin
 
 /// A file that gives some of the settings and not the rest is refused, and the message names the ones it gave and the ones that are null.
 TEST(ConfigSchemaTest, SomeSettingsOfTheLyapunovSectionWithoutTheRestAreRefusedAndEachOneThatIsNullIsNamed) {
-    const std::string problems = problemsOf(with(fullDocument(), "lyapunov_exponents", "number_of_intervals", 3));
+    const std::string problems = problemsOf(with(fullDocument(), "lyapunov_exponents", "time_steps_per_interval", 3));
     EXPECT_TRUE(contains(problems, "has 1 problem:")) << problems;
-    EXPECT_TRUE(contains(problems, "The file gives lyapunov_exponents.number_of_intervals of the lyapunov_exponents settings but null for ")) << problems;
+    EXPECT_TRUE(contains(problems, "The file gives lyapunov_exponents.time_steps_per_interval of the lyapunov_exponents settings but null for ")) << problems;
     for (const auto& [name, value] : kShortMeasurement)
-        if (name != "number_of_intervals") EXPECT_TRUE(contains(problems, "lyapunov_exponents." + name)) << name << " is not named in:\n" << problems;
+        if (name != "time_steps_per_interval") EXPECT_TRUE(contains(problems, "lyapunov_exponents." + name)) << name << " is not named in:\n" << problems;
     EXPECT_TRUE(contains(problems, "a file that gives none of them measures nothing")) << problems;
 }
 
 /// One setting that is null while the rest are given is the only one that the message names as null.
 TEST(ConfigSchemaTest, OneLyapunovSettingThatIsNullIsNamedAlone) {
-    const std::string problems = problemsOf(with(askingForAShortMeasurement(fullDocument()), "lyapunov_exponents", "number_of_intervals", nullptr));
-    EXPECT_TRUE(contains(problems, "but null for lyapunov_exponents.number_of_intervals. A measurement")) << problems;
+    const std::string problems = problemsOf(with(askingForAShortMeasurement(fullDocument()), "lyapunov_exponents", "perturbation_length", nullptr));
+    EXPECT_TRUE(contains(problems, "but null for lyapunov_exponents.perturbation_length. A measurement")) << problems;
     EXPECT_FALSE(contains(problems.substr(problems.find("but null for ")), "number_of_exponents_to_find")) << "that one was given:\n" << problems;
 }
 
@@ -1616,12 +1637,6 @@ const std::vector<FalseOrANumber>& falseOrANumberSettings() {
     return table;
 }
 
-/// @return `document` with the setting at `path`, which is its section, a dot and its name, given as `value`.
-json withSettingAt(const json& document, const std::string& path, const json& value) {
-    const std::size_t dot = path.rfind('.');
-    return with(document, path.substr(0, dot), path.substr(dot + 1), value);
-}
-
 /// @return What loading `document` says is wrong with the setting at `path`, or an empty string if it loads.
 std::string problemsOfGiving(const std::string& path, const json& value) { return problemsOf(withSettingAt(fullDocument(), path, value)); }
 
@@ -1755,20 +1770,20 @@ TEST(ConfigSchemaTest, TheWarmUpInSinglePrecisionIsAskedForWhateverTheFileIsTold
 
 /// The setting asks for nothing, so a file that gives some of the settings of lyapunov_exponents and not the rest is not told that this one is null.
 TEST(ConfigSchemaTest, TheWarmUpInSinglePrecisionIsNeverNamedAsMissingFromTheSettingsOfAMeasurement) {
-    const std::string problems = problemsOf(with(fullDocument(), "lyapunov_exponents", "number_of_intervals", 3));
+    const std::string problems = problemsOf(with(fullDocument(), "lyapunov_exponents", "time_steps_per_interval", 3));
     EXPECT_FALSE(contains(problems, "warm_up_time_steps_taken_in_single_precision")) << problems;
 }
 
 // ------------------------------------------------------------------------------------------------------------------
-// The settings that compare the estimates of a measurement
+// The settings that end a measurement early: the residual setting, which a measurement reads as how little its estimates may differ by, and the two that compare them
 // ------------------------------------------------------------------------------------------------------------------
 
 namespace {
 
-/// The paths of the settings that compare estimates, in the order of the section.
+/// The paths of the settings that end a measurement early: the residual setting, then the two that compare estimates in the order of the section.
 std::vector<std::string> settlingPaths() {
     std::vector<std::string> paths;
-    for (const auto& [name, value, another] : kSettlingSettings) paths.push_back("lyapunov_exponents." + name);
+    for (const auto& [path, value, another] : kSettlingSettings) paths.push_back(path);
     return paths;
 }
 
@@ -1786,30 +1801,49 @@ json comparingEstimatesGivenAs(const json& value) {
 
 }  // namespace
 
-/// A measurement that gives none of the settings that compare estimates takes every interval, and each of them reads back as false.
+/// A measurement that gives none of the settings that end it early takes every interval, and each of them reads back as false.
 TEST(ConfigSchemaTest, AMeasurementThatGivesNoSettingThatComparesEstimatesComparesNone) {
     const SimulationConfig config = load(askingForAShortMeasurement(fullDocument()));
-    EXPECT_FALSE(config.lyapunov.looksForSettling());
-    EXPECT_FALSE(config.lyapunov.asksAboutSettling());
+    EXPECT_FALSE(config.comparesEstimates());
+    EXPECT_FALSE(config.lyapunov.givesSomeOfHowToCompare());
     for (const std::string& path : settlingPaths()) EXPECT_EQ(config_schema::findSettingByPath(path)->valueOf(config), json(false)) << path;
 }
 
-/// A measurement that gives all three settings that compare estimates holds them, and looks for settling.
+/// A measurement that gives all three settings that end it early holds them, compares its estimates, and holds the intervals that its total time makes.
 TEST(ConfigSchemaTest, AMeasurementThatGivesTheThreeSettingsThatCompareEstimatesLooksForSettling) {
     const SimulationConfig config = load(askingForAShortMeasurementThatComparesEstimates(fullDocument()));
-    EXPECT_TRUE(config.lyapunov.looksForSettling());
-    EXPECT_EQ(config.lyapunov.settleTolerance, 0.5);
+    EXPECT_TRUE(config.comparesEstimates());
+    EXPECT_EQ(config.epsConvergence, 0.5);
     EXPECT_EQ(config.lyapunov.settleEveryIntervals, 2);
     EXPECT_EQ(config.lyapunov.settleEstimatesCompared, 3);
-    EXPECT_EQ(*config.lyapunov.numIntervals, kIntervalsOfAMeasurementThatComparesEstimates);
+    EXPECT_EQ(config.lyapunovIntervals(), (size_t)kIntervalsOfAMeasurementThatComparesEstimates);
+}
+
+/// A file that measures and leaves out the residual setting takes it as false, though a run takes it as 1e-06, and so compares no estimates; a file that does not measure keeps what a run has.
+TEST(ConfigSchemaTest, AMeasurementThatLeavesOutTheResidualSettingTakesItAsFalse) {
+    const json measuring = without(askingForAShortMeasurement(fullDocument()), "numerics", "stop_early_when_largest_residual_is_below");
+    const SimulationConfig measured = load(measuring);
+    EXPECT_EQ(measured.epsConvergence, 0.0);
+    EXPECT_FALSE(measured.comparesEstimates());
+    EXPECT_EQ(load(without(fullDocument(), "numerics", "stop_early_when_largest_residual_is_below")).epsConvergence, 1e-6);
+    const std::string problems = problemsOf(without(askingForAShortMeasurementThatComparesEstimates(fullDocument()), "numerics", "stop_early_when_largest_residual_is_below"));
+    EXPECT_TRUE(contains(problems, "The file gives " + settlingPaths()[1] + " and " + settlingPaths()[2] + " but not " + settlingPaths()[0] + ".")) << problems;
+}
+
+/// A measurement that gives the residual setting as a number and does not say how to compare estimates is refused, whether the file or a run's default gives the number, and the message says what to change.
+TEST(ConfigSchemaTest, AMeasurementWithAResidualAndNoWayToCompareEstimatesIsRefused) {
+    const std::vector<std::string> paths = settlingPaths();
+    const std::string problems = problemsOf(with(askingForAShortMeasurement(fullDocument()), "numerics", "stop_early_when_largest_residual_is_below", 1e-6));
+    EXPECT_TRUE(contains(problems, "The file gives " + paths[0] + " but not " + paths[1] + " and " + paths[2] + ".")) << problems;
+    EXPECT_TRUE(contains(problems, "give the others, or set these to false.")) << problems;
 }
 
 /// False and 0, written as a whole number or with a fraction, are one and the same answer for each of the three: none are compared, and each reads back as false.
 TEST(ConfigSchemaTest, FalseAndZeroBothMeanThatNoEstimatesAreCompared) {
     for (const json& off : {json(false), json(0), json(0.0)}) {
         const SimulationConfig config = load(comparingEstimatesGivenAs(off));
-        EXPECT_FALSE(config.lyapunov.looksForSettling()) << off.dump();
-        EXPECT_FALSE(config.lyapunov.asksAboutSettling()) << off.dump();
+        EXPECT_FALSE(config.comparesEstimates()) << off.dump();
+        EXPECT_FALSE(config.lyapunov.givesSomeOfHowToCompare()) << off.dump();
         for (const std::string& path : settlingPaths()) EXPECT_EQ(config_schema::findSettingByPath(path)->valueOf(config), json(false)) << path << " given as " << off.dump();
     }
 }
@@ -1825,7 +1859,7 @@ TEST(ConfigSchemaTest, GivingSomeOfTheSettingsThatCompareEstimatesAndNotAllIsRef
         EXPECT_TRUE(contains(problems, "The file gives " + paths[given] + " but not ")) << problems;
         for (size_t other = 0; other < paths.size(); ++other)
             if (other != given) EXPECT_TRUE(contains(problems, paths[other])) << paths[other] << " is not named in:\n" << problems;
-        EXPECT_TRUE(contains(problems, "are given together, or none of them are: give the others, or set these to false.")) << problems;
+        EXPECT_TRUE(contains(problems, "and takes every interval if it gives none of them: give the others, or set these to false.")) << problems;
     }
 }
 
@@ -1837,23 +1871,27 @@ TEST(ConfigSchemaTest, TheMessageOnTwoOfTheThreeSettingsNamesThemWithAnd) {
     EXPECT_TRUE(contains(problems, "The file gives " + paths[0] + " and " + paths[1] + " but not " + paths[2] + ".")) << problems;
 }
 
-/// The settings that compare estimates are refused for a file that measures nothing, and the message says what to change; false asks for none.
+/// The two settings that say how to compare estimates are refused for a file that measures nothing, and the message says what to change; false asks for none. The residual setting is no part of that, since a run has it.
 TEST(ConfigSchemaTest, SettingsThatCompareEstimatesAreRefusedForAFileThatMeasuresNothing) {
-    json document = fullDocument();
-    for (const auto& [name, value, another] : kSettlingSettings) document = with(document, "lyapunov_exponents", name, value);
     const std::vector<std::string> paths = settlingPaths();
+    json document = fullDocument();
+    for (size_t index = 1; index < paths.size(); ++index) document = withSettingAt(document, paths[index], std::get<1>(kSettlingSettings[index]));
     const std::string problems = problemsOf(document);
-    EXPECT_TRUE(contains(problems, "The file gives " + paths[0] + ", " + paths[1] + " and " + paths[2] + ", but it does not give the settings of lyapunov_exponents, so it makes no measurement and has no estimates to compare. "
+    EXPECT_TRUE(contains(problems, "The file gives " + paths[1] + " and " + paths[2] + ", but it does not give the settings of lyapunov_exponents, so it makes no measurement and has no estimates to compare. "
                                    "Set them to false, or give the settings of lyapunov_exponents.")) << problems;
+    EXPECT_FALSE(contains(problems, paths[0])) << "the residual setting is a run's: " << problems;
     EXPECT_EQ(problemsOf(comparingEstimatesGivenAs(false)), "");
+    EXPECT_EQ(problemsOf(fullDocument()), "");
 }
 
 /// Settings that could never end the measurement early are refused: the estimates are all there only after every times compared intervals, which may not be more than the measurement takes at most.
 TEST(ConfigSchemaTest, SettingsThatCouldNeverEndTheMeasurementEarlyAreRefusedAndTheMessageSaysHowManyIntervalsItNeeds) {
     const std::vector<std::string> paths = settlingPaths();
     const std::string problems = problemsOfComparingEstimatesWith(paths[1], 20);
-    EXPECT_TRUE(contains(problems, paths[1] + " is 20 and " + paths[2] + " is 3, so the estimates are all there only after 60 intervals, but lyapunov_exponents.number_of_intervals is 50, "
-                                   "so the measurement could never end early. Ask for at least 60 intervals, or compare fewer estimates, or keep them closer.")) << problems;
+    EXPECT_TRUE(contains(problems, paths[1] + " is 20 and " + paths[2] + " is 3, so the estimates are all there only after 60 intervals, but numerics.total_time, ")) << problems;
+    EXPECT_TRUE(contains(problems, " holds only 50 of ")) << problems;
+    EXPECT_TRUE(contains(problems, " each, so the measurement could never end early. Give numerics.total_time at least ")) << problems;
+    EXPECT_TRUE(contains(problems, ", or compare fewer estimates, or keep them closer.")) << problems;
 }
 
 /// A measurement may end at its last interval at the earliest: as many intervals as the estimates need is allowed, and more are not.
@@ -1880,13 +1918,24 @@ TEST(ConfigSchemaTest, EachSettingThatComparesEstimatesRefusesWhatItDoesNotTake)
 /// The settings that compare estimates are asked for the same way whatever the file is told to do, so that "check_settings" can say what its file takes.
 TEST(ConfigSchemaTest, TheEstimatesAreComparedWhateverTheFileIsToldToDo) {
     for (const char* what : {"run", "check_settings", "run(3)", "check_settings(3)"})
-        EXPECT_TRUE(load(toldTo(askingForAShortMeasurementThatComparesEstimates(fullDocument()), what)).lyapunov.looksForSettling()) << what;
+        EXPECT_TRUE(load(toldTo(askingForAShortMeasurementThatComparesEstimates(fullDocument()), what)).comparesEstimates()) << what;
+}
+
+/// A file written for a version that had number_of_intervals, or its own tolerance for the estimates, is told what took their place, and is not offered a setting whose name is like theirs.
+TEST(ConfigSchemaTest, ASettingThatWasRemovedIsRefusedAndTheMessageSaysWhatTookItsPlace) {
+    const std::string intervals = problemsOf(with(askingForAShortMeasurement(fullDocument()), "lyapunov_exponents", "number_of_intervals", 5));
+    EXPECT_TRUE(contains(intervals, "\"lyapunov_exponents.number_of_intervals\" is no longer a setting. A measurement takes the intervals that numerics.total_time holds: give "
+                                    "numerics.total_time as the number of intervals times lyapunov_exponents.time_steps_per_interval times numerics.time_step_size.")) << intervals;
+    EXPECT_FALSE(contains(intervals, "Did you mean")) << intervals;
+    const std::string tolerance = problemsOf(with(askingForAShortMeasurement(fullDocument()), "lyapunov_exponents", "stop_early_when_the_estimates_differ_by_less_than", 0.5));
+    EXPECT_TRUE(contains(tolerance, "\"lyapunov_exponents.stop_early_when_the_estimates_differ_by_less_than\" is no longer a setting. A measurement reads "
+                                    "numerics.stop_early_when_largest_residual_is_below in its place: give the number there.")) << tolerance;
 }
 
 /// The settings ask for nothing by themselves, so a file that gives some of the settings of lyapunov_exponents and not the rest is not told that these are null.
 TEST(ConfigSchemaTest, TheSettingsThatCompareEstimatesAreNeverNamedAsMissingFromTheSettingsOfAMeasurement) {
-    const std::string problems = problemsOf(with(fullDocument(), "lyapunov_exponents", "number_of_intervals", 3));
-    for (const auto& [name, value, another] : kSettlingSettings) EXPECT_FALSE(contains(problems, name)) << name << " is named in:\n" << problems;
+    const std::string problems = problemsOf(with(fullDocument(), "lyapunov_exponents", "time_steps_per_interval", 3));
+    for (const auto& [path, value, another] : kSettlingSettings) EXPECT_FALSE(contains(problems, path)) << path << " is named in:\n" << problems;
 }
 
 /// A setting that is false or a number is of a kind that says so, and is never null: switching it off is false.

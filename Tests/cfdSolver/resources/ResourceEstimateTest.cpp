@@ -67,17 +67,18 @@ std::vector<std::string> linesOf(const std::string& text) {
 
 using resource_test::configOf;
 
-/// @return The configuration of the first grid with the settings of a measurement of the Lyapunov exponents: 2 exponents, 3 intervals of 5 steps each, and 7 steps of warm-up.
+/// @return The configuration of the first grid with the settings of a measurement of the Lyapunov exponents: 2 exponents, 3 intervals of 5 steps each, which is a total time of 15 steps, and 7 steps of warm-up.
 SimulationConfig measurementOfTwoExponents() {
     SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
-    config.lyapunov = LyapunovSettings{2, 3, 5, 1e-6, 7};
+    config.lyapunov = LyapunovSettings{2, 5, 1e-6, 7};
+    config.runDuration = 15 * config.timeStep;
     return config;
 }
 
 /// @return The measurement of two exponents that ends before its 3 intervals if the latest 2 estimates, kept every interval, differ by less than 0.001.
 SimulationConfig measurementThatMayEndEarly() {
     SimulationConfig config = measurementOfTwoExponents();
-    config.lyapunov.settleTolerance = 1e-3;
+    config.epsConvergence = 1e-3;
     config.lyapunov.settleEveryIntervals = 1;
     config.lyapunov.settleEstimatesCompared = 2;
     return config;
