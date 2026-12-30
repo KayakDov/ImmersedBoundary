@@ -7,6 +7,7 @@
 
 #include "SimulationConfig.h"
 
+#include <cmath>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -18,6 +19,18 @@ SimulationConfig SimulationConfig::loadFromText(const std::string& text, const s
 }
 
 SimulationConfig SimulationConfig::loadFromFile(const std::string& path) { return config_schema::loadConfigFile(path).config; }
+
+long long SimulationConfig::stepsToCover(double duration, double timeStep) {
+    constexpr double kMostStepsToCount = 1e8;
+    if (duration / timeStep > kMostStepsToCount) return (long long)std::ceil(duration / timeStep);
+    long long steps = 0;
+    double clock = 0.0;
+    do {
+        clock += timeStep;
+        ++steps;
+    } while (clock < duration);
+    return steps;
+}
 
 namespace config_schema {
 

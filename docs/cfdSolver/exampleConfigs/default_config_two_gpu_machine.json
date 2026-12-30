@@ -107,6 +107,16 @@
     // Allowed: number, at least 0.
     "total_time": 0.1,
 
+    // The time step of the start-up, the first stretch of a fresh run, which is smaller than
+    // time_step_size; false takes no start-up.
+    // Allowed: false, or a number that is greater than 0; 0 means false.
+    "start_up_time_step_size": false,
+
+    // The simulated time of the start-up, which takes steps of start_up_time_step_size; false takes
+    // no start-up.
+    // Allowed: false, or a number that is greater than 0; 0 means false.
+    "start_up_total_time": false,
+
     // Allowed: false, or a number that is greater than 0; 0 means false.
     "stop_early_when_largest_residual_is_below": 1e-06,
 

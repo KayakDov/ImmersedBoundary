@@ -67,6 +67,16 @@ struct FileUse {
 
 /**
  * @ingroup cfd_solver
+ * @brief What the start-up of a run or of a measurement takes: the first stretch of a fresh run, taken at a smaller time step, which numerics.total_time and the warm-up do not count.
+ */
+struct StartUpUse {
+    long long steps = 0; ///< The steps of the start-up; 0 if there is none.
+    double duration = 0; ///< Simulated time of the start-up, numerics.start_up_total_time.
+    double timeStep = 0; ///< numerics.start_up_time_step_size.
+};
+
+/**
+ * @ingroup cfd_solver
  * @brief Everything the estimate says about a run.
  */
 struct Estimate {
@@ -74,6 +84,7 @@ struct Estimate {
     Precision precision = Precision::Double; ///< The number type of the run.
     double runDuration = 0;              ///< Simulated time the run adds, numerics.total_time.
     double timeStep = 0;                 ///< numerics.time_step_size.
+    StartUpUse startUp;                  ///< The start-up that comes before the steps counted in `steps`; none if its steps are 0.
     long long steps = 0;                 ///< The most time steps the run takes, counted as the run counts them from a clock at zero. For a measurement that several engines share, the steps of the busiest engine, which is how long it takes in steps.
     FieldSharing sharing = FieldSharing::Automatic; ///< gpu.how_gpus_share_fields.
     std::vector<GpuUse> gpus;            ///< Every GPU that holds a field, by index; for a measurement that several engines share, every GPU that an engine is on, which holds each of its engines, as "engine 1" and so on; for runs that go at the same time, every GPU that one is on, which holds each of its runs, as "run worker 1" and so on.
@@ -144,12 +155,12 @@ std::string kindOfWork(const Estimate& estimate);
 std::string describeTheRuns(const Estimate& estimate);
 
 /**
- * @brief Counts the steps of a run as the run counts them: one at least, and then until the clock has reached the end time.
- * @param runDuration Simulated time to add.
- * @param timeStep The time step.
- * @return How many steps that is for a clock that starts at zero and gains `timeStep` in double precision at every step.
+ * @param startUp What the start-up takes.
+ * @param whatDoesNotCountIt The name of the setting that sets the length of what the start-up comes before, which the start-up's steps are not part of: numerics.total_time for a run, and the setting of the warm-up for a measurement.
+ * @return The sentence that says what the start-up adds to the steps of a run or a measurement, with a space before it: its steps, the time step they take, the simulated time they cover, and that
+ * `whatDoesNotCountIt` does not count them; nothing if the start-up has no steps.
  */
-long long stepsOfARun(double runDuration, double timeStep);
+std::string startUpSentence(const StartUpUse& startUp, const std::string& whatDoesNotCountIt);
 
 /**
  * @param bytes A length.

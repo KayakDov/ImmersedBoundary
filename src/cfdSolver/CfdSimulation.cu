@@ -182,7 +182,17 @@ template<typename Real>
 void CfdSimulation<Real>::recordAndReport(RunLog& log, const std::optional<Residuals<Real>>& residuals, double endTime) {
     if (log.recordsSerie() && iteration_ % config_.serieEvery == 0) recordSerie(log);
     if (timeAverage_) timeAverage_->accumulate(elapsedTime_);
-    if (config_.reportsAtStep(iteration_)) reportIteration(log, residuals.value(), endTime);
+    if (!config_.reportsAtStep(iteration_)) return;
+    reportIteration(log, residuals.value(), endTime);
+    requireFiniteFlow(residuals.value());
+}
+
+template<typename Real>
+void CfdSimulation<Real>::requireFiniteFlow(const Residuals<Real>& residuals) const {
+    if (residuals.areFinite()) return;
+    throw std::runtime_error(plain_text::textOf("The flow is not finite: at step ", iteration_, " of this run, Time=", plain_text::numberText(elapsedTime_, 8), ", a residual is NaN or infinite. ",
+                                                "The run is stopped, since nothing it computes from here on means anything. A time step that is too large for the flow does this; "
+                                                "numerics.start_up_time_step_size and numerics.start_up_total_time take the first stretch of the run at a smaller one."));
 }
 
 template<typename Real>
@@ -269,7 +279,7 @@ void CfdSimulation<Real>::reportFinal(const RunLog& log) {
 template<typename Real>
 void CfdSimulation<Real>::writeCheckpoint(const RunLog& log) const {
     const CheckpointData<Real> data = CheckpointIO::download(fields_, (Real)elapsedTime_);
-    CheckpointIO::writeData(log.path("checkpoint.cfdc"), grid_, data);
+    CheckpointIO::writeData(log.path(kCheckpointFileName), grid_, data);
     if (config_.alsoWriteConvDdd) ConvDdd::write(log.path("Conv.ddd"), config_.temperatureBoundaries, data);
 }
 
@@ -286,12 +296,33 @@ template class CfdSimulation<float>;
 
 namespace {
 
-/// @brief Runs a whole simulation with numbers of type `Real`.
+/// The folder, inside a run's folder, that the start-up of the run writes into.
+constexpr const char* kStartUpFolder = "start_up";
+
+/// @brief Runs a simulation with numbers of type `Real` from the flow that `config` starts: the restart file it names, or else its starting values.
 template<typename Real>
-void runIn(const SimulationConfig& config) {
+void runFrom(const SimulationConfig& config) {
     CfdSimulation<Real> simulation(config);
     simulation.initialize();
     simulation.run();
+}
+
+/**
+ * @brief Takes the start-up of a run with numbers of type `Real` as a run of its own, in the folder start_up of the run's folder, which is gone from the GPUs when this returns.
+ * @param config The run's configuration, which has a start-up.
+ * @return The checkpoint that the start-up left, which the run resumes from.
+ */
+template<typename Real>
+std::string takeTheStartUp(const SimulationConfig& config) {
+    const SimulationConfig startUp = config.forTheStartUp().writingInto(config.outputDirectory + "/" + kStartUpFolder);
+    runFrom<Real>(startUp);
+    return startUp.outputDirectory + "/" + kCheckpointFileName;
+}
+
+/// @brief Runs a whole simulation with numbers of type `Real`: its start-up first, if it has one, and then the run from the flow that the start-up left.
+template<typename Real>
+void runIn(const SimulationConfig& config) {
+    runFrom<Real>(config.hasStartUp() ? config.afterTheStartUp(takeTheStartUp<Real>(config)) : config);
 }
 
 /// @brief Rehearses a run with numbers of type `Real`.

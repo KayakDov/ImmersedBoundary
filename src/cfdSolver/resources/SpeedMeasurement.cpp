@@ -154,10 +154,22 @@ long long stepsInSinglePrecision(const SpeedMeasurement& measurement, const Esti
     return measurement.inSinglePrecision && estimate.measurement ? (long long)estimate.measurement->singlePrecisionWarmupSteps : 0;
 }
 
-/// @return The seconds of stepping that the run, or the measurement, takes once: its steps in the precision of the run at the mean time of a timed step, and those in single precision at the mean time of a timed step there.
+/// @return The seconds that the steps of the start-up take, which are in single precision where the measurement takes steps there, and in the precision of the run otherwise.
+double startUpSeconds(const SpeedMeasurement& measurement, const Estimate& estimate) {
+    const bool inSinglePrecision = stepsInSinglePrecision(measurement, estimate) > 0;
+    return (inSinglePrecision ? measurement.inSinglePrecision->secondsPerStep : measurement.secondsPerStep) * (double)estimate.startUp.steps;
+}
+
+/// @return The seconds of stepping that the run, or the measurement, takes once: the steps of the start-up, and its other steps in the precision of the run at the mean time of a timed step, and those in single precision at the mean time of a timed step there.
 double steppingSeconds(const SpeedMeasurement& measurement, const Estimate& estimate) {
     const long long single = stepsInSinglePrecision(measurement, estimate);
-    return measurement.secondsPerStep * (double)(estimate.steps - single) + (single > 0 ? measurement.inSinglePrecision->secondsPerStep * (double)single : 0.0);
+    return startUpSeconds(measurement, estimate) + measurement.secondsPerStep * (double)(estimate.steps - single) + (single > 0 ? measurement.inSinglePrecision->secondsPerStep * (double)single : 0.0);
+}
+
+/// @return What the stepping of the run, or the measurement, includes beyond the steps that were counted before it: the steps of the start-up, with a space before; nothing if there are none.
+std::string theStartUpIsIncluded(const Estimate& estimate) {
+    if (estimate.startUp.steps == 0) return "";
+    return " The stepping includes the " + std::to_string(estimate.startUp.steps) + " steps of the start-up.";
 }
 
 /// @return The seconds of setting up that the run, or the measurement, takes once: the solver of the run, and the one in single precision if the measurement takes steps there.
@@ -192,7 +204,7 @@ std::string singlePrecisionParagraph(const SpeedMeasurement& measurement, const 
 
 /// @return The paragraph on how long the run takes, and how long all the runs take when the file asks for several.
 std::string runParagraph(const SpeedMeasurement& measurement, const Estimate& estimate) {
-    return "The run: at most " + std::to_string(estimate.steps) + " steps, so " + aboutHowLong(measurement, estimate) +
+    return "The run: at most " + std::to_string(estimate.steps) + " steps, so " + aboutHowLong(measurement, estimate) + theStartUpIsIncluded(estimate) +
            " It takes fewer steps if every residual falls below numerics.stop_early_when_largest_residual_is_below first." + timeOfAllTheRuns(estimate, secondsOfOne(measurement, estimate));
 }
 
@@ -206,7 +218,7 @@ std::string measurementParagraph(const SpeedMeasurement& measurement, const Esti
     const LyapunovPlan& plan = *estimate.measurement;
     return "The measurement: " + std::to_string(estimate.steps) + " steps" + onTheBusiestEngine(estimate) + ", which are " + std::to_string(plan.warmupSteps) + " of warm-up and then " +
            std::to_string(engine_shares::mostPathsOfAnEngine(plan.numExponents + 1, estimate.engines())) + " paths times " + std::to_string(plan.numIntervals) + " intervals times " +
-           std::to_string(plan.stepsPerInterval) + " steps, so " + aboutHowLong(measurement, estimate) + timeOfAllTheRuns(estimate, secondsOfOne(measurement, estimate));
+           std::to_string(plan.stepsPerInterval) + " steps, so " + aboutHowLong(measurement, estimate) + theStartUpIsIncluded(estimate) + timeOfAllTheRuns(estimate, secondsOfOne(measurement, estimate));
 }
 
 /// @return What the timed steps of a measurement that several engines share stand for, with a space before it; nothing for one solver.

@@ -202,29 +202,6 @@ TEST(ResourceEstimateTest, HumanDurationChoosesTheUnitAPersonReads) {
     EXPECT_EQ(humanDuration(400.0 * 86400.0), "400 days");
 }
 
-TEST(ResourceEstimateTest, StepsAreCountedAsTheRunCountsThemNotAsAQuotient) {
-    EXPECT_EQ(stepsOfARun(0.1, 1e-4), 1000);
-    EXPECT_EQ(stepsOfARun(5.5e-4, 1e-4), 6) << "the sixth step is the first whose clock is not below the end time";
-    EXPECT_EQ(stepsOfARun(1.5e-4, 1e-4), 2);
-    EXPECT_EQ(stepsOfARun(1.0, 0.25), 4);
-    EXPECT_EQ(stepsOfARun(1.0, 0.5), 2);
-    EXPECT_EQ(stepsOfARun(0.3, 0.1), 3) << "0.1 + 0.1 + 0.1 is 0.30000000000000004, which is not below 0.3";
-    EXPECT_EQ(stepsOfARun(0.3, 1e-4), 3001) << "3000 additions of 1e-4 give a clock just below 0.3, so the run takes a 3001st step; the quotient 0.3 / 1e-4 is 2999.9999999999995, "
-                                               "and a run of some thousands of steps is stepped through to be counted, not counted by its quotient";
-    EXPECT_EQ(stepsOfARun(0.0025, 1e-4), 26) << "25 additions of 1e-4 give 0.0024999999999999996, which is below 0.0025, so the run takes a 26th step; the quotient 0.0025 / 1e-4 is 25";
-}
-
-TEST(ResourceEstimateTest, ARunTakesAtLeastOneStepWhateverItsDuration) {
-    EXPECT_EQ(stepsOfARun(0.0, 1e-4), 1) << "the run steps, then looks at the clock";
-    EXPECT_EQ(stepsOfARun(1e-4, 1e-4), 1);
-    EXPECT_EQ(stepsOfARun(1e-9, 1e-4), 1);
-}
-
-TEST(ResourceEstimateTest, AVeryLongRunIsCountedByItsQuotient) {
-    const long long steps = stepsOfARun(1e9, 1e-4);
-    EXPECT_NEAR((double)steps, 1e13, 1e13 * 1e-9) << "ten trillion steps are not stepped through to be counted";
-}
-
 TEST(ResourceEstimateTest, GpuMemoryOfASmallGridIsTheSumOfItsArrays) {
     SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
     const Estimate estimate = resource_estimate::estimate(config);
@@ -1602,3 +1579,78 @@ TEST(ResourceEstimateTest, AMeasurementIsNotStoppedByTheComputersMemory) {
     EXPECT_EQ(resource_estimate::whyItCannotBeTimed(estimate, noHostMemory), "");
 }
 
+
+namespace {
+
+/// @return `config` with a start-up of 20 steps of 5e-05, which cover the simulated time 0.001.
+SimulationConfig withAStartUpOfTwentySteps(SimulationConfig config) {
+    config.startUpTimeStep = 5e-5;
+    config.startUpDuration = 0.001;
+    return config;
+}
+
+} // namespace
+
+/// The estimate keeps the start-up apart from the run: the run's steps are those of numerics.total_time alone, and the start-up's steps are its own.
+TEST(StartUpEstimateTest, TheEstimateCountsTheStepsOfTheStartUpApartFromTheStepsOfTheRun) {
+    const Estimate plain = resource_estimate::estimate(configOf(XYZ<int>(4, 4, 4)));
+    const Estimate started = resource_estimate::estimate(withAStartUpOfTwentySteps(configOf(XYZ<int>(4, 4, 4))));
+    EXPECT_EQ(started.startUp.steps, 20);
+    EXPECT_EQ(started.startUp.timeStep, 5e-5);
+    EXPECT_EQ(started.startUp.duration, 0.001);
+    EXPECT_EQ(started.steps, plain.steps) << "the steps of the run do not count the start-up";
+    EXPECT_EQ(plain.startUp.steps, 0);
+}
+
+TEST(StartUpEstimateTest, TheReportOfARunSaysHowManyStepsTheStartUpTakesAndThatTheRunsTimeDoesNotCountThem) {
+    const std::string text = render(resource_estimate::estimate(withAStartUpOfTwentySteps(configOf(XYZ<int>(4, 4, 4)))), oneGpu(kPlentiful));
+    EXPECT_TRUE(says(text, "The start-up takes 20 more steps, of 5e-05 each (numerics.start_up_time_step_size), which cover the simulated time 0.001 (numerics.start_up_total_time); "
+                           "numerics.total_time does not count them.")) << text;
+    expectSettingNamesToExist(text);
+    expectLinesToFit(text);
+}
+
+TEST(StartUpEstimateTest, TheReportOfAMeasurementSaysThatTheWarmUpDoesNotCountTheStartUpAndNamesNoRunTime) {
+    const std::string text = render(resource_estimate::estimate(withAStartUpOfTwentySteps(measurementOfTwoExponents())), oneGpu(kPlentiful));
+    EXPECT_TRUE(says(text, "The start-up takes 20 more steps, of 5e-05 each (numerics.start_up_time_step_size), which cover the simulated time 0.001 (numerics.start_up_total_time); "
+                           "lyapunov_exponents.warm_up_time_steps_before_measuring does not count them.")) << text;
+    EXPECT_FALSE(says(text, "numerics.total_time")) << "a measurement is not as long as a run";
+    expectSettingNamesToExist(text);
+    expectLinesToFit(text);
+}
+
+TEST(StartUpEstimateTest, AReportWithoutAStartUpSaysNothingOfOne) {
+    EXPECT_FALSE(says(render(resource_estimate::estimate(configOf(XYZ<int>(4, 4, 4))), oneGpu(kPlentiful)), "start-up"));
+    EXPECT_FALSE(says(render(resource_estimate::estimate(measurementOfTwoExponents()), oneGpu(kPlentiful)), "start-up"));
+    EXPECT_EQ(resource_estimate::startUpSentence(StartUpUse{}, "numerics.total_time"), "");
+}
+
+/// The sentence begins with a space, so that it follows the sentence before it, and names the setting that is given as not counting the start-up.
+TEST(StartUpEstimateTest, TheSentenceFollowsAnotherAndNamesWhatDoesNotCountTheStartUp) {
+    const std::string sentence = resource_estimate::startUpSentence(StartUpUse{20000, 20.0, 0.001}, "a setting of the test");
+    EXPECT_EQ(sentence.substr(0, 25), " The start-up takes 20000");
+    EXPECT_TRUE(contains(sentence, "a setting of the test does not count them."));
+}
+
+/// The start-up is stepped in the precision of the run, so the time of a run that has one is its steps and the start-up's at the mean time of a timed step.
+TEST(StartUpEstimateTest, TheSpeedReportOfARunAddsTheTimeOfTheStartUpToTheSteppingAndSaysSo) {
+    const SimulationConfig config = withAStartUpOfTwentySteps(configOf(XYZ<int>(4, 4, 4)));
+    const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
+    EXPECT_TRUE(says(text, "The run: at most 1000 steps, so about 52.2 s of stepping and 1.84 s of setting up, 54.1 s in all.")) << text;
+    EXPECT_TRUE(says(text, "The stepping includes the 20 steps of the start-up.")) << text;
+}
+
+TEST(StartUpEstimateTest, TheSpeedReportOfARunWithoutAStartUpIsAsItWas) {
+    SimulationConfig config = configOf(XYZ<int>(4, 4, 4));
+    const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
+    EXPECT_TRUE(says(text, "The run: at most 1000 steps, so about 51.2 s of stepping and 1.84 s of setting up, 53.0 s in all.")) << text;
+    EXPECT_FALSE(says(text, "start-up")) << text;
+}
+
+TEST(StartUpEstimateTest, TheSpeedReportOfAMeasurementAddsTheTimeOfTheStartUpAtTheSpeedOfTheRunsPrecision) {
+    const SimulationConfig config = withAStartUpOfTwentySteps(measurementOfTwoExponents());
+    const std::string text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
+    EXPECT_TRUE(says(text, "The measurement: 52 steps")) << text;
+    EXPECT_TRUE(says(text, "so about 3.69 s of stepping and 1.84 s of setting up, 5.53 s in all.")) << "52 steps and the 20 of the start-up at 51.2 ms: " << text;
+    EXPECT_TRUE(says(text, "The stepping includes the 20 steps of the start-up.")) << text;
+}

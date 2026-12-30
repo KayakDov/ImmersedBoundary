@@ -137,6 +137,13 @@ private:
     /// @brief Does at the step just taken what the configuration asks of the sample, the time average and the progress lines.
     void recordAndReport(RunLog& log, const std::optional<Residuals<Real>>& residuals, double endTime);
 
+    /**
+     * @brief Stops the run if the flow has gone bad, which the residuals of a progress report show: every number of the flow turns NaN within a step or two of the first.
+     * @param residuals The residuals at the step just taken.
+     * @throws std::runtime_error naming the step and the clock, if a residual is not finite.
+     */
+    void requireFiniteFlow(const Residuals<Real>& residuals) const;
+
     /// @brief Writes the checkpoint and the snapshot, at the steps where the configuration asks for them.
     void writeCheckpointAndSnapshot(const RunLog& log, const FieldFiles<Real>& files) const;
 

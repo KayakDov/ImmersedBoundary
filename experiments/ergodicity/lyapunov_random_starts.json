@@ -7,10 +7,28 @@
 // sine-stretched mesh, Gr 5e7, Pr 0.71, no magnetic field, time step 0.002.
 //
 // 8 runs from 8 random starts (seeds 1 to 8), two at a time, one on each GPU. Each run
+//   0. starts up: 20 time units at the time step 0.001, 20,000 steps (see THE START-UP),
 //   1. warms up for 6,500,000 steps (t = 13000, where Alex says to start the analysis) on one path,
 //   2. follows the flow and 3 perturbed copies for 1000 intervals of 500 steps (1000 time units),
 //   3. prints its 3 Lyapunov exponents, their sum and the Kaplan-Yorke dimension when it ends.
+// The start-up is not counted in the warm-up, so the measurement begins at t = 13020.
 // After the eighth run the program prints the mean and deviation of the eight.
+//
+// THE START-UP: a flow that starts from random values bursts within its first few time units to a
+// speed far above that of the settled flow, and the scheme takes the convection explicitly, so it
+// is stable only below a time step that falls as the speed rises. At the time step 0.002 every
+// random start tried here becomes NaN at t = 3.6 to 3.8 (seeds 1 to 3, a laptop, 150 intervals,
+// single precision). The same start in double precision becomes NaN at the same step, so the cause
+// is the time step and not rounding. For seed 1, up to t = 4.6, the time steps 0.0012, 0.0014 and
+// 0.0016 stay finite and 0.0018 is marginal (the largest convective term printed reaches 1.12).
+// With no random values 0.002 is fine. After 6 time units at 0.001 the flow went on at 0.002 for
+// 20 more time units without a NaN, for seeds 1 to 3; the largest convective term printed after
+// the switch was 0.958, 0.943 and 0.906, within 2 time units of it. The experiment switches at
+// t = 20, not t = 6. Whether the start-up as built here holds is TESTED on the laptop: NOT RUN YET.
+// If it does not, both settings go back to false and the whole run is taken at the time step
+// 0.0016, which costs a quarter more.
+// Alex's own runs at 0.002 are restarts from a settled flow (Iprint -1000 in Conv.dat), which
+// never meet this burst.
 //
 // PRECISION: all of it, the warm-up and the measurement, is in single precision (32-bit numbers,
 // about 7 digits), because a step takes about a tenth of the time of a step in double precision
@@ -31,7 +49,7 @@
 // stop changing with the length is where the rounding no longer matters. The result is in the
 // next lines of this header, once it has been run: NOT RUN YET.
 //
-// TIME: 8.5 million steps a run. On the laptop a step takes 20.3 ms in single precision. Alex's
+// TIME: 8.5 million steps a run, and 20,000 more for the start-up. On the laptop a step takes 20.3 ms in single precision. Alex's
 // machine has not timed it yet: "check_settings" does. At 5 ms a step (a guess: the laptop's
 // speed-up applied to Alex's machine) a run takes 12 hours and the eight take 2 days.
 //
@@ -63,6 +81,9 @@
 //   6. Is single precision good enough for a first look at whether the starts agree? A flow in
 //      single precision follows a path of its own, and may settle on an attractor that is a little
 //      different from the one in double precision.
+//   7. Does the Fortran code survive a random start at the time step 0.002, or does it start from
+//      a flow that has settled? Is a start-up at a smaller time step (THE START-UP) how it is done
+//      there?
 //
 // WHERE EACH VALUE COMES FROM (everything that differs from default_config_one_gpu_machine.json)
 //   physics.grashof 5e7, prandtl 0.71     Conv.dat: Grashof number, Prandtl number
@@ -70,6 +91,7 @@
 //   grid_length.x, y, z 150               Conv.dat: Nx, Ny, Ny (its third size line is labelled Ny); 151 cells each way
 //   numerics.time_step_size 0.002         Conv.dat: Htime
 //   numerics.total_time 500               Conv.dat: Time; a Lyapunov measurement does not use it
+//   numerics.start_up_time_step_size 0.001, start_up_total_time 20   not in Conv.dat; see THE START-UP
 //   numerics.stop_early... false          a measurement never stops early
 //   numerics.floating_point_precision single   32-bit numbers, for speed (see PRECISION above)
 //   mesh                                  MeshStretch_old.f90: X = X - 0.12 sin(2 pi X) on each axis, without tanh clustering
@@ -190,6 +212,16 @@
 
     // Allowed: number, at least 0.
     "total_time": 500.0,
+
+    // The time step of the start-up, the first stretch of a fresh run, which is smaller than
+    // time_step_size; false takes no start-up.
+    // Allowed: false, or a number that is greater than 0; 0 means false.
+    "start_up_time_step_size": 0.001,
+
+    // The simulated time of the start-up, which takes steps of start_up_time_step_size; false takes
+    // no start-up.
+    // Allowed: false, or a number that is greater than 0; 0 means false.
+    "start_up_total_time": 20.0,
 
     // Allowed: false, or a number that is greater than 0; 0 means false.
     "stop_early_when_largest_residual_is_below": false,

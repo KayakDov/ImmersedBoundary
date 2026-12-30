@@ -9,9 +9,20 @@
 #include "deviceArrays/headers/handle.h"
 
 #include <gtest/gtest.h>
+#include <cmath>
+#include <limits>
 #include <vector>
 
 namespace {
+
+/// @return The length of `values`, which are put on the GPU, as euclideanLengthOnTheHost reads it.
+template<typename Real>
+Real lengthOnTheHost(const std::vector<Real>& values) {
+    Handle handle;
+    const Vec<Real> vec = Vec<Real>::create(values, handle);
+    Singleton<Real> scratch = Singleton<Real>::create(handle);
+    return euclideanLengthOnTheHost(vec, scratch, handle);
+}
 
 /// @return What `norm` measures of `values`, which are put on the GPU.
 template<typename Real>
@@ -47,4 +58,21 @@ TEST(ODENorm, AWindowOfRowsIsMeasuredByItsEuclideanLength) {
 TEST(ODENorm, AWindowOfOneRowIsMeasuredLikeThatRowAlone) {
     const std::vector<double> values = {100.0, -7.0, 100.0};
     EXPECT_NEAR(measured<double>(NormRows<double>(1, 1), values), measured<double>(Norm1d<double>(1), values), 1e-12);
+}
+
+TEST(ODENorm, TheLengthOnTheHostIsTheEuclideanLengthInEitherPrecision) {
+    EXPECT_NEAR(lengthOnTheHost<double>({3.0, 4.0, 12.0}), 13.0, 1e-12);
+    EXPECT_NEAR(lengthOnTheHost<float>({3.0f, 4.0f, 12.0f}), 13.0f, 1e-5f);
+}
+
+TEST(ODENorm, TheLengthOnTheHostIsNotFiniteWhenAnEntryIsNaNOrInfinite) {
+    const double nan = std::numeric_limits<double>::quiet_NaN(), infinity = std::numeric_limits<double>::infinity();
+    EXPECT_FALSE(std::isfinite(lengthOnTheHost<double>({1.0, nan, 2.0})));
+    EXPECT_FALSE(std::isfinite(lengthOnTheHost<double>({1.0, infinity, 2.0})));
+    EXPECT_FALSE(std::isfinite(lengthOnTheHost<float>({1.0f, static_cast<float>(nan), 2.0f})));
+    EXPECT_FALSE(std::isfinite(lengthOnTheHost<float>({1.0f, static_cast<float>(infinity), 2.0f})));
+}
+
+TEST(ODENorm, TheLengthOnTheHostOfEntriesThatAreFiniteIsFiniteEvenWhenTheirSquaresWouldNotBe) {
+    EXPECT_TRUE(std::isfinite(lengthOnTheHost<float>({1e30f, 1e30f}))) << "the norm of the library scales, so the squares do not overflow";
 }

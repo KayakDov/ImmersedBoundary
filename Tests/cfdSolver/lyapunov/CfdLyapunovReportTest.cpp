@@ -244,6 +244,31 @@ TEST(CfdLyapunovReportTest, TheAnnouncementSaysThatTheWarmUpStepsInSinglePrecisi
     EXPECT_FALSE(contains(announceLyapunov({2, 100, 5000, 1e-6, 10000, 0}, 1), "single precision"));
 }
 
+/// @return The configuration of the report's flow with a start-up of 20000 steps of 0.001, which cover the simulated time 20.
+SimulationConfig configWithAStartUp() {
+    SimulationConfig config;
+    config.gridIntervals = XYZ<int>(150, 150, 150);
+    config.timeStep = 0.002;
+    config.startUpTimeStep = 0.001;
+    config.startUpDuration = 20.0;
+    return config;
+}
+
+/// The report says how many steps the start-up took and at what time step, before the warm-up, and says nothing of a start-up that was not taken.
+TEST(CfdLyapunovReportTest, TheReportSaysHowManyStepsTheStartUpTookBeforeTheWarmUp) {
+    const std::string report = renderLyapunov(resultOf({0.25, 0.0, -1.5}, 2.1666), {3, 100, 5000, 1e-6, 10000, 0}, configWithAStartUp(), "alex_case.json");
+    expectContainsAll(report, {"= 1000 time units, after 20000 start-up steps of 0.001 and then 10000 warm-up steps; perturbations of length 1e-06"});
+    EXPECT_FALSE(contains(reportOf(resultOf({0.25, 0.0, -1.5}, 2.1666)), "start-up")) << "a measurement that took none says nothing of it";
+}
+
+/// The announcement of a start-up says how many steps it takes, of what time step, over what time, and that the warm-up does not count them; a measurement without one announces none.
+TEST(CfdLyapunovReportTest, TheAnnouncementOfAStartUpSaysWhatItTakesAndThatTheWarmUpDoesNotCountIt) {
+    EXPECT_EQ(announceStartUp(configWithAStartUp()),
+              "The start-up takes 20000 more steps, of 0.001 each (numerics.start_up_time_step_size), which cover the simulated time 20 (numerics.start_up_total_time); "
+              "lyapunov_exponents.warm_up_time_steps_before_measuring does not count them.\n");
+    EXPECT_EQ(announceStartUp(SimulationConfig()), "");
+}
+
 /// The report says what was run, lists the exponents in the order they were found with their sum, and gives the dimension as a value when the exponents are enough to find it.
 TEST(CfdLyapunovReportTest, TheReportListsTheRunTheExponentsAndTheDimension) {
     const std::string report = reportOf(resultOf({0.25, 0.0, -1.5}, 2.1666));

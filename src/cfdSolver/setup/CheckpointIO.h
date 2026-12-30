@@ -34,6 +34,8 @@ template<typename Real> struct FlowFields;
 
 constexpr uint32_t kCheckpointMagic = 0x43464443; ///< ASCII "CFDC".
 
+constexpr const char* kCheckpointFileName = "checkpoint.cfdc"; ///< The name of the checkpoint that a run writes into its folder.
+
 /**
  * @ingroup cfd_solver
  * @brief What a checkpoint file starts with.

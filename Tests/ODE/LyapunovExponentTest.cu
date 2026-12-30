@@ -16,6 +16,7 @@
 #include "deviceArrays/headers/Vec.h"
 #include "deviceArrays/headers/handle.h"
 #include "math/Real3d.h"
+#include "common/ThrownErrors.h"
 
 #include <gtest/gtest.h>
 #include <cmath>
@@ -176,6 +177,9 @@ TEST(ODELyapunov, EveryIntervalAdvancesAllItsPathsThroughOneCallOfAdvanceTogethe
     for (size_t index = 0; index < found.size(); ++index) EXPECT_DOUBLE_EQ(found[index], expected[index]);
 }
 
+constexpr double kUsualStepSize = 0.005;  ///< The RK4 step of Lorenz's system that the tests of the observer use, with which its paths stay on the attractor.
+constexpr double kStepThatBlowsUp = 10.0; ///< An RK4 step far too large for Lorenz's system: its paths leave to infinity within a few dozen steps.
+
 /// @brief What an observer was told: the warm-up steps taken after each stretch, and the intervals done with the exponents they gave.
 struct WhatWasTold {
     std::vector<size_t> warmUps;                    ///< The steps of the warm-up taken, each time that the warm-up was told.
@@ -198,8 +202,9 @@ std::vector<double> twoExponentsAfterAWarmUp(LyapunovExponent<double>& lyapunov,
 
 /// @brief What the tests of the observer share: Lorenz's system and the LyapunovExponent of its two exponents on two handles.
 struct ObservedLorenz {
-    ObservedLorenz()
-        : handles(2), equation(0.005, handles[0]), buffer(Mat<double>::create(3, LyapunovExponent<double>::bufferColumns(equation, 2), handles[0])),
+    /// @param stepSize The time step of the system's RK4 steps.
+    explicit ObservedLorenz(double stepSize)
+        : handles(2), equation(stepSize, handles[0]), buffer(Mat<double>::create(3, LyapunovExponent<double>::bufferColumns(equation, 2), handles[0])),
           singletons(Vec<double>::create(LyapunovExponent<double>::numSingletons(2), handles[0])), lyapunov(equation, buffer, singletons, handles) {}
 
     Handles handles;                  ///< Two handles, one for each exponent.
@@ -215,7 +220,7 @@ struct ObservedLorenz {
  */
 TEST(ODELyapunov, AnObserverIsToldTheWarmUpInStretchesAndTheIntervalsAtTheStepsItAsksFor) {
     constexpr size_t intervals = 40, steps = 20, every = 8, warmup = 250;
-    ObservedLorenz lorenz;
+    ObservedLorenz lorenz(kUsualStepSize);
     WhatWasTold told;
     const LyapunovObserver<double> observer = observerKeepingIn(told, every);
 
@@ -232,7 +237,7 @@ TEST(ODELyapunov, AnObserverIsToldTheWarmUpInStretchesAndTheIntervalsAtTheStepsI
  */
 TEST(ODELyapunov, TellingAnObserverChangesNoExponent) {
     constexpr size_t intervals = 30, steps = 20, warmup = 100;
-    ObservedLorenz lorenz;
+    ObservedLorenz lorenz(kUsualStepSize);
     WhatWasTold told;
     const LyapunovObserver<double> observer = observerKeepingIn(told, 7);
 
@@ -249,7 +254,7 @@ TEST(ODELyapunov, TellingAnObserverChangesNoExponent) {
  */
 TEST(ODELyapunov, TheExponentsToldAfterSomeIntervalsAreThoseOfAMeasurementThatLong) {
     constexpr size_t intervals = 40, steps = 20, every = 10, warmup = 100;
-    ObservedLorenz lorenz;
+    ObservedLorenz lorenz(kUsualStepSize);
     WhatWasTold told;
     const LyapunovObserver<double> observer = observerKeepingIn(told, every);
     twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], intervals, steps, warmup, &observer);
@@ -264,7 +269,7 @@ TEST(ODELyapunov, TheExponentsToldAfterSomeIntervalsAreThoseOfAMeasurementThatLo
 
 /// @brief Verifies that an observer that is to be told every zero intervals is refused, and a measurement of no interval is refused with an observer too.
 TEST(ODELyapunov, AnObserverToldEveryZeroIntervalsIsRefused) {
-    ObservedLorenz lorenz;
+    ObservedLorenz lorenz(kUsualStepSize);
     WhatWasTold told;
     const LyapunovObserver<double> never = observerKeepingIn(told, 0);
     const LyapunovObserver<double> fine = observerKeepingIn(told, 1);
@@ -272,6 +277,36 @@ TEST(ODELyapunov, AnObserverToldEveryZeroIntervalsIsRefused) {
     EXPECT_THROW(twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], 10, 5, 0, &never), std::invalid_argument);
     EXPECT_THROW(twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], 0, 5, 0, &fine), std::invalid_argument);
     EXPECT_TRUE(told.intervalsDone.empty());
+}
+
+/**
+ * @brief Verifies that a warm-up in which the reference path blows up stops the measurement, and says after how many steps of the warm-up it found the path not finite: a step far too
+ *        large for the system sends its paths to infinity, and no exponent can be measured from there.
+ */
+TEST(ODELyapunov, AWarmUpInWhichThePathBlowsUpStopsTheMeasurementAndSaysHowManyStepsItTook) {
+    ObservedLorenz lorenz(kStepThatBlowsUp);
+    const std::string said = test_errors::runtimeErrorOf([&] { twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], 5, 5, 200, nullptr); });
+    EXPECT_NE(said.find("The reference path is not finite after 200 steps of the warm-up"), std::string::npos) << said;
+}
+
+/// @brief Verifies that a long warm-up is looked at after every stretch of at most kMostWarmUpStepsBetweenLooks steps, so that a path that blew up long before the end of it is found there.
+TEST(ODELyapunov, ALongWarmUpInWhichThePathBlowsUpIsFoundNotFiniteAfterTheFirstStretchOfLooks) {
+    ObservedLorenz lorenz(kStepThatBlowsUp);
+    const size_t warmUp = 3 * kMostWarmUpStepsBetweenLooks;
+    const std::string said = test_errors::runtimeErrorOf([&] { twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], 5, 5, warmUp, nullptr); });
+    const std::string expected = "after " + std::to_string(kMostWarmUpStepsBetweenLooks) + " steps of the warm-up";
+    EXPECT_NE(said.find(expected), std::string::npos) << said;
+}
+
+/// @brief Verifies that an observer is told a warm-up in stretches as before, and a warm-up that finds the path finite is not stopped, when the stretches are longer than the looks.
+TEST(ODELyapunov, AWarmUpInStretchesLongerThanTheLooksIsToldAndNotStoppedWhileThePathIsFinite) {
+    constexpr size_t steps = kMostWarmUpStepsBetweenLooks + 5, every = 1;
+    ObservedLorenz lorenz(kUsualStepSize);
+    WhatWasTold told;
+    const LyapunovObserver<double> observer = observerKeepingIn(told, every);
+    const std::vector<double> found = twoExponentsAfterAWarmUp(lorenz.lyapunov, lorenz.handles[0], 1, steps, steps, &observer);
+    EXPECT_EQ(told.warmUps, (std::vector<size_t>{steps}));
+    for (const double exponent : found) EXPECT_TRUE(std::isfinite(exponent));
 }
 
 /**

@@ -43,6 +43,25 @@ TEST(ResidualsTest, ANaNResidualNeverPassesAConvergenceTest) {
     EXPECT_FALSE(residuals(1e-9, kNaN, 1e-9, 1e-9, 0.0).worst() < 1e-6);
 }
 
+TEST(ResidualsTest, TheResidualsAreFiniteWhenEveryNumberIs) {
+    EXPECT_TRUE(residuals(5, 1, 2, 3, 0.5).areFinite());
+    EXPECT_TRUE(residuals(0, 0, 0, 0, 0).areFinite());
+}
+
+TEST(ResidualsTest, ANaNInAnyOfTheFiveResidualsMakesThemNotFinite) {
+    EXPECT_FALSE(residuals(kNaN, 1, 2, 3, 0.0).areFinite());
+    EXPECT_FALSE(residuals(1, kNaN, 2, 3, 0.0).areFinite());
+    EXPECT_FALSE(residuals(1, 2, kNaN, 3, 0.0).areFinite());
+    EXPECT_FALSE(residuals(1, 2, 3, kNaN, 0.0).areFinite());
+    EXPECT_FALSE(residuals(1, 2, 3, 4, kNaN).areFinite()) << "the pressure correction does not count in the stop test, but a flow that is NaN has it NaN too";
+}
+
+TEST(ResidualsTest, AnInfiniteResidualMakesThemNotFinite) {
+    const double infinity = std::numeric_limits<double>::infinity();
+    EXPECT_FALSE(residuals(infinity, 1, 2, 3, 0.0).areFinite());
+    EXPECT_FALSE(residuals(1, 2, 3, 4, infinity).areFinite());
+}
+
 /// @return The numbers, from 1 to `steps`, of the steps at which `config` says that something uses the residuals.
 std::vector<int> stepsThatUseResiduals(const SimulationConfig& config, int steps) {
     std::vector<int> used;

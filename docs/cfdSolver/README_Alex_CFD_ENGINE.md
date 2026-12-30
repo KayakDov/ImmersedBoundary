@@ -627,6 +627,30 @@ The time scheme is second-order backward (BDF2), whose coefficient 1.5 is the or
 
 An interval, as in the original: a run that starts at clock time t0 stops at t0 + this value, so a restart adds this much to the file's clock. The number of steps is this divided by time_step_size, give or take a step.
 
+#### `numerics.start_up_time_step_size`
+
+**The time step of the start-up, the first stretch of a fresh run, which is smaller than time_step_size; false takes no start-up.**
+
+- Type: false, or a number that is greater than 0; 0 means false
+- Default: `false`
+- Cost: The start-up's steps are extra: start_up_total_time divided by this value. A run writes them into a folder of its own, start_up, inside the run's folder, and resumes from the checkpoint that it leaves, which takes seconds. "check_settings" counts the steps of the start-up and times them.
+
+A flow that starts from rest, and above all one that starts from random values, bursts within its first few time units to a speed far above that of the settled flow. The scheme takes the convection explicitly, so it is stable only for a time step below a limit that falls as the speed rises and as the thinnest cell narrows. A time step that suits the settled flow can therefore blow up in the first burst, and every number becomes NaN. The start-up takes the first start_up_total_time of simulated time at this smaller step; the run then goes on at time_step_size.
+
+Neither numerics.total_time nor the warm-up of a measurement of the Lyapunov exponents counts the start-up, and the clock of the run goes on from its end. A run that resumes from a restart file takes no start-up, since the flow it resumes has settled. Give both start-up settings, or neither. It must be smaller than time_step_size.
+
+#### `numerics.start_up_total_time`
+
+**The simulated time of the start-up, which takes steps of start_up_time_step_size; false takes no start-up.**
+
+- Type: false, or a number that is greater than 0; 0 means false
+- Default: `false`
+- Cost: The start-up takes this divided by start_up_time_step_size steps, and none of them counts in numerics.total_time.
+
+Long enough for the first bursts of the flow to pass, after which the larger time step is safe. Serie.dat shows the bursts as peaks of the kinetic energy, so a short run at the small time step tells how long they last.
+
+Neither numerics.total_time nor the warm-up of a measurement of the Lyapunov exponents counts the start-up, and the clock of the run goes on from its end. A run that resumes from a restart file takes no start-up, since the flow it resumes has settled. Give both start-up settings, or neither.
+
 #### `numerics.stop_early_when_largest_residual_is_below`
 
 - Type: false, or a number that is greater than 0; 0 means false

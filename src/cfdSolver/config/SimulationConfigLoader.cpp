@@ -797,13 +797,40 @@ std::vector<std::string> restartSettingsWithoutAFileProblems(const SimulationCon
     return problems;
 }
 
+/// @return What is wrong with a start-up that one of its two settings gives and the other does not; or nothing.
+std::vector<std::string> halfAStartUpProblems(const SimulationConfig& config) {
+    const bool hasStep = config.startUpTimeStep > 0.0, hasTime = config.startUpDuration > 0.0;
+    if (hasStep == hasTime) return {};
+    const std::string given = hasStep ? "numerics.start_up_time_step_size" : "numerics.start_up_total_time", missing = hasStep ? "numerics.start_up_total_time" : "numerics.start_up_time_step_size";
+    return {given + " is a number, but " + missing + " is false, so the start-up has no " + (hasStep ? "time to take" : "time step") + ". Give both, or neither."};
+}
+
+/// @return What is wrong with a start-up whose time step is not below the run's; or nothing.
+std::vector<std::string> startUpStepNotBelowTheRunsProblems(const SimulationConfig& config) {
+    if (!config.hasStartUp() || config.startUpTimeStep < config.timeStep) return {};
+    return {plain_text::textOf("numerics.start_up_time_step_size is ", plain_text::numberText(config.startUpTimeStep), ", which is not below numerics.time_step_size, ", plain_text::numberText(config.timeStep),
+                               ". The start-up takes steps smaller than the run's, or it has no purpose.")};
+}
+
+/// @return What is wrong with a start-up that a run asks for while it resumes from a restart file; or nothing.
+std::vector<std::string> startUpWithARestartFileProblems(const SimulationConfig& config) {
+    if (!config.hasStartUp() || !config.restartFile) return {};
+    return {"numerics.start_up_time_step_size and numerics.start_up_total_time are numbers, but restart.resume_from_this_restart_file names a file, and a run that resumes takes no "
+            "start-up, since the flow in the file has settled. Set both to false."};
+}
+
+/// @return What is wrong with the settings of the start-up; or nothing.
+std::vector<std::string> startUpProblems(const SimulationConfig& config) {
+    return plain_text::concatenated({halfAStartUpProblems(config), startUpStepNotBelowTheRunsProblems(config), startUpWithARestartFileProblems(config)});
+}
+
 } // namespace
 
 std::vector<std::string> crossCheck(const SimulationConfig& config) {
     return plain_text::concatenated({divisionByAZeroHartmannProblems(config), tooManyRunsProblems(config), cavityProblems(config), extraProbeListLengthProblems(config),
                                      tooManyExtraProbesProblems(config), extraProbesWithoutHistoryProblems(config), gridLineFileProblems(config),
                                      interpolationOntoGridLineFileProblems(config), starting_fields::problemsWithTheStart(config), pressureAverageProblems(config),
-                                     convDddTooLargeProblems(config), restartSettingsWithoutAFileProblems(config), lyapunovProblems(config)});
+                                     convDddTooLargeProblems(config), restartSettingsWithoutAFileProblems(config), startUpProblems(config), lyapunovProblems(config)});
 }
 
 namespace {

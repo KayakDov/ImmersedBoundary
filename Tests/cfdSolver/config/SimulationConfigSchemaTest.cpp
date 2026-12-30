@@ -108,6 +108,19 @@ const std::string kSinglePrecisionWarmUpSetting = "lyapunov_exponents.warm_up_ti
 /// The steps of the warm-up in a measurement that has some of them taken in single precision.
 constexpr int kWarmUpOfTheLongerMeasurement = 100;
 
+/// The two settings of the start-up, which a file gives together or not at all.
+const std::vector<std::string> kStartUpSettings = {"numerics.start_up_time_step_size", "numerics.start_up_total_time"};
+
+/// The time step of the run in a document that has a start-up, which is larger than any number that the tests give a start-up setting.
+constexpr double kTimeStepOfARunWithAStartUp = 10.0;
+
+/// The time step and the time of the start-up in a document that has one.
+constexpr double kStartUpTimeStepInTheDocument = 0.5;
+constexpr double kStartUpTimeInTheDocument = 1.0;
+
+/// @return Whether `setting` is one of the two of the start-up.
+bool isAStartUpSetting(const Setting& setting) { return std::find(kStartUpSettings.begin(), kStartUpSettings.end(), setting.path()) != kStartUpSettings.end(); }
+
 /// The settings of lyapunov_exponents, each with a value that makes a measurement short.
 const std::vector<std::pair<std::string, json>> kShortMeasurement = {{"number_of_exponents_to_find", 2},
                                                                       {"number_of_intervals", 3},
@@ -125,6 +138,15 @@ json documentWithWhatTheSwitchesNeed() {
 
 /// @return The configuration that `document` gives.
 SimulationConfig load(const json& document) { return config_schema::loadConfig(document.dump(), "the test").config; }
+
+/// @return `document` with the two settings of the start-up given as numbers, in a run whose time step is larger than the start-up's and which resumes from no file, which a start-up refuses.
+json withAStartUp(json document) {
+    document["restart"]["resume_from_this_restart_file"] = nullptr;
+    document["numerics"]["time_step_size"] = kTimeStepOfARunWithAStartUp;
+    document["numerics"]["start_up_time_step_size"] = kStartUpTimeStepInTheDocument;
+    document["numerics"]["start_up_total_time"] = kStartUpTimeInTheDocument;
+    return document;
+}
 
 /// @return What loading `document` says is wrong with it, or an empty string if it loads.
 std::string problemsOf(const json& document) {
@@ -455,12 +477,30 @@ std::string evenGridLines(const SimulationConfig& config) {
 
 namespace {
 
-/// @return The document in which to give `setting`: the settings of the lyapunov_exponents section are accepted only together, so a document that gives one of them gives all of them, with the outputs off; steps of the warm-up in single precision are some of its steps, so that document has a longer warm-up; the GPUs to use are for several runs, and place no field.
+/// @return The document in which to give `setting`: the settings of the lyapunov_exponents section are accepted only together, so a document that gives one of them gives all of them, with the outputs off; steps of the warm-up in single precision are some of its steps, so that document has a longer warm-up; the GPUs to use are for several runs, and place no field; the two settings of the start-up are accepted only together and only for a run that resumes from no file, so that document has both, at a time step below the run's.
 json documentToGive(const Setting& setting) {
     const json document = documentWithWhatTheSwitchesNeed();
+    if (isAStartUpSetting(setting)) return withAStartUp(document);
     if (setting.path() == kSinglePrecisionWarmUpSetting) return askingForAShortMeasurementAfterAWarmUp(document);
     if (setting.section == "lyapunov_exponents" || setting.path() == kProgressSetting) return askingForAShortMeasurement(document);
     return setting.path() == kUseGpusSetting ? makingRunsAt(document, 2, nullptr) : document;
+}
+
+} // namespace
+
+namespace {
+
+/**
+ * @param setting The setting to give.
+ * @param base The configuration of the document that does not give the setting a value of its own.
+ * @param gridLinesFile The path of a grid line file that is right for the grid of the document.
+ * @return The value to give: the grid line file for the setting that names one, half the document's number for a setting of the start-up, which a file may not turn off
+ *         without turning off the other, and a legal value that differs from the document's for any other.
+ */
+json valueToGive(const Setting& setting, const SimulationConfig& base, const std::string& gridLinesFile) {
+    if (setting.path() == "mesh.read_grid_line_positions_from_this_file") return json(gridLinesFile);
+    if (isAStartUpSetting(setting)) return json(setting.valueOf(base).get<double>() / 2.0);
+    return alternativeValue(setting, setting.valueOf(base));
 }
 
 } // namespace
@@ -475,7 +515,7 @@ TEST(ConfigSchemaTest, EverySettingGivenInTheFileReachesTheConfigurationThroughT
         const json document = documentToGive(setting);
         const SimulationConfig base = load(document);
         const TemporaryFile gridLines("cfd_schema_lines_for_the_loader_test.txt", evenGridLines(base));
-        const json wanted = setting.path() == "mesh.read_grid_line_positions_from_this_file" ? json(gridLines.path()) : alternativeValue(setting, setting.valueOf(base));
+        const json wanted = valueToGive(setting, base, gridLines.path());
         const config_schema::LoadedConfig loaded = config_schema::loadConfig(with(document, setting.section, setting.name, wanted).dump(), "the test");
         EXPECT_EQ(setting.valueOf(loaded.config), wanted);
         EXPECT_TRUE(loaded.settingsGivenByFile.count(setting.path()));

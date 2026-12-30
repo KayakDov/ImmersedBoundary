@@ -28,6 +28,9 @@ struct Residuals {
     /// @return The larger of worst() and the pressure correction, which is the original's commented-out `max(RDP, RNSx, RNSy, RNSz, RTmpr)`; NaN if any is NaN.
     Real worstWithPressureCorrection() const { return larger(worst(), pressureCorrection); }
 
+    /// @return Whether every residual is a finite number, which a flow whose numbers have turned NaN or infinite does not have.
+    bool areFinite() const { return std::isfinite(worstWithPressureCorrection()); }
+
 private:
     /// @return The larger of two values, or NaN if either is NaN.
     static Real larger(Real a, Real b) { return a < b || std::isnan(b) ? b : a; }

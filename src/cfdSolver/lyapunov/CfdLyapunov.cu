@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 #include "CfdEngines.h"
 #include "CfdTimeSequence.h"
@@ -32,6 +34,15 @@ Vec<Real> startOf(CfdTimeSequence<Real>& sequence, Handle& hand) {
     Vec<Real> point = Vec<Real>::create(sequence.stateSize(), hand);
     sequence.startingPoint(point, hand);
     return point;
+}
+
+/// @return The point that a flow starts from, in an array on `hand`'s GPU: the flow that `before` holds, if something has stepped the flow already, which the start-up and the warm-up steps in
+/// single precision do, and otherwise the starting point of `sequence`. The flow of `sequence` is started either way.
+template<typename Real>
+Vec<Real> startingPointAfter(CfdTimeSequence<Real>& sequence, Handle& hand, const std::vector<Real>& before) {
+    if (before.empty()) return startOf(sequence, hand);
+    sequence.startFlow();
+    return Vec<Real>::create(before, hand);
 }
 
 /// @return What `progress` is to be told, as LyapunovExponent tells it, for exponents of type `Real`: the warm-up steps counted from `warmupStepsBefore`, which others took before, and the exponents and their dimension in doubles.
@@ -57,9 +68,30 @@ size_t stretchOfTheSinglePrecisionWarmUp(const LyapunovPlan& plan, const Lyapuno
     return progress ? progress->everyIntervals * plan.stepsPerInterval : plan.singlePrecisionWarmupSteps;
 }
 
-/// @brief Advances `point`, in place, by `steps` steps of `sequence`, and tells `progress`, if there is one, that the warm-up has taken `taken` steps.
+/// @throws std::runtime_error if `point`, the flow of the measurement after `taken` steps of its `stage`, is not finite: a flow that blows up does this, and nothing measured from it means anything.
+template<typename Real>
+void requireFiniteAfter(const char* stage, size_t taken, const Vec<Real>& point, Handle& hand) {
+    const Real length = euclideanLengthOnTheHost(point, Singleton<Real>::create(hand), hand);
+    if (std::isfinite(length)) return;
+    throw std::runtime_error("The flow is not finite after " + std::to_string(taken) + " steps of the " + stage + ": its length is " + std::to_string(length) + ". The measurement is stopped, since nothing "
+                             "computed from here on means anything. A time step that is too large for the flow does this; numerics.start_up_time_step_size and numerics.start_up_total_time take the first "
+                             "stretch of the flow at a smaller one.");
+}
+
+/// @brief Advances `point`, in place, by `steps` steps of `sequence`, which come after the `takenBefore` steps that the `stage` has taken, and looks at whether the flow is finite after every kMostWarmUpStepsBetweenLooks of them.
+template<typename Real>
+void advanceAndLook(const CfdTimeSequence<Real>& sequence, Vec<Real> point, Handle& hand, size_t steps, const char* stage, size_t takenBefore) {
+    for (size_t done = 0; done < steps;) {
+        const size_t some = std::min(kMostWarmUpStepsBetweenLooks, steps - done);
+        sequence.advancePoint(point, some, hand, Mat<Real>::empty());
+        done += some;
+        requireFiniteAfter(stage, takenBefore + done, point, hand);
+    }
+}
+
+/// @brief Advances `point`, in place, by `steps` steps of `sequence`, which end the first `taken` of the warm-up in single precision, and tells `progress`, if there is one, that the warm-up has taken `taken` steps.
 void advanceAndTell(const CfdTimeSequence<float>& sequence, Vec<float> point, Handle& hand, size_t steps, size_t taken, const LyapunovProgress* progress) {
-    sequence.advancePoint(point, steps, hand, Mat<float>::empty());
+    advanceAndLook(sequence, point, hand, steps, "warm-up in single precision", taken - steps);
     if (progress) progress->warmedUp(taken);
 }
 
@@ -76,13 +108,36 @@ void takeTheSinglePrecisionSteps(const CfdTimeSequence<float>& sequence, Vec<flo
 } // namespace
 
 template<typename Real>
+std::vector<Real> startedUpFlow(const SimulationConfig& config) {
+    if (!config.hasStartUp()) return {};
+    const std::unique_ptr<CfdTimeSequence<Real>> sequence = sequenceOf<Real>(config.forTheStartUp());
+    Handles hands(1, sequence->gpuIndex());
+    const Vec<Real> point = startOf(*sequence, hands[0]);
+    advanceAndLook(*sequence, point, hands[0], static_cast<size_t>(config.startUpSteps()), "start-up", 0);
+    return point.toHost(hands[0]);
+}
+
+template std::vector<float> startedUpFlow<float>(const SimulationConfig&);
+template std::vector<double> startedUpFlow<double>(const SimulationConfig&);
+
+namespace {
+
+/// @return The flow after the warm-up steps that `plan` takes in single precision, taken from `startedUp`, the flow after the start-up, if the start-up took steps, and otherwise from the starting flow of `single`.
+std::vector<float> steppedInSinglePrecision(const SimulationConfig& single, const std::vector<float>& startedUp, const LyapunovPlan& plan, const LyapunovProgress* progress) {
+    const std::unique_ptr<CfdTimeSequence<float>> sequence = sequenceOf<float>(single);
+    Handles hands(1, sequence->gpuIndex());
+    const Vec<float> point = startingPointAfter(*sequence, hands[0], startedUp);
+    takeTheSinglePrecisionSteps(*sequence, point, hands[0], plan, progress);
+    return point.toHost(hands[0]);
+}
+
+} // namespace
+
+template<typename Real>
 std::vector<Real> warmedUpInSinglePrecision(const SimulationConfig& config, const LyapunovPlan& plan, const LyapunovProgress* progress) {
     if (plan.singlePrecisionWarmupSteps == 0) return {};
-    const std::unique_ptr<CfdTimeSequence<float>> sequence = sequenceOf<float>(config.withPrecision(Precision::Single));
-    Handles hands(1, sequence->gpuIndex());
-    const Vec<float> point = startOf(*sequence, hands[0]);
-    takeTheSinglePrecisionSteps(*sequence, point, hands[0], plan, progress);
-    const std::vector<float> flow = point.toHost(hands[0]);
+    const SimulationConfig single = config.withPrecision(Precision::Single);
+    const std::vector<float> flow = steppedInSinglePrecision(single, startedUpFlow<float>(single), plan, progress);
     return std::vector<Real>(flow.begin(), flow.end());
 }
 
@@ -91,30 +146,29 @@ template std::vector<double> warmedUpInSinglePrecision<double>(const SimulationC
 
 namespace {
 
-/// @return The point that the measurement starts from, in an array on `hand`'s GPU: the flow that `warmed` holds, if the warm-up took steps in single precision, and otherwise the starting point of `sequence`. The flow of `sequence` is started either way.
+/// @return The flow that the solver of the measurement starts from, if something has stepped it already: the flow after the start-up, and after the warm-up steps in single precision if the plan takes some. Nothing if no step has been taken.
 template<typename Real>
-Vec<Real> startOfTheMeasurement(CfdTimeSequence<Real>& sequence, Handle& hand, const std::vector<Real>& warmed) {
-    if (warmed.empty()) return startOf(sequence, hand);
-    sequence.startFlow();
-    return Vec<Real>::create(warmed, hand);
+std::vector<Real> flowBeforeTheMeasurement(const SimulationConfig& config, const LyapunovPlan& plan, const LyapunovProgress* progress) {
+    if (plan.singlePrecisionWarmupSteps > 0) return warmedUpInSinglePrecision<Real>(config, plan, progress);
+    return startedUpFlow<Real>(config);
 }
 
-/// @return The exponents of `sequence` that `plan` asks for, per unit of time, largest first, told to `progress` if there is one; `timeStep` is the time that one step of the sequence takes, and `warmed` is the flow that the warm-up in single precision left, if it took steps.
+/// @return The exponents of `sequence` that `plan` asks for, per unit of time, largest first, told to `progress` if there is one; `timeStep` is the time that one step of the sequence takes, and `before` is the flow that the start-up and the warm-up in single precision left, if they took steps.
 template<typename Real>
-std::vector<Real> exponentsOf(CfdTimeSequence<Real>& sequence, const LyapunovPlan& plan, Real timeStep, const LyapunovProgress* progress, const std::vector<Real>& warmed) {
+std::vector<Real> exponentsOf(CfdTimeSequence<Real>& sequence, const LyapunovPlan& plan, Real timeStep, const LyapunovProgress* progress, const std::vector<Real>& before) {
     Handles hands(plan.numExponents, sequence.gpuIndex());
     Mat<Real> buffer = Mat<Real>::create(sequence.stateSize(), LyapunovExponent<Real>::bufferColumns(sequence, plan.numExponents), hands[0]);
     Vec<Real> singletons = Vec<Real>::create(LyapunovExponent<Real>::numSingletons(plan.numExponents), hands[0]);
     const LyapunovExponent<Real> lyapunov(sequence, buffer, singletons, hands);
-    return computeFrom(lyapunov, startOfTheMeasurement(sequence, hands[0], warmed), plan, timeStep, progress);
+    return computeFrom(lyapunov, startingPointAfter(sequence, hands[0], before), plan, timeStep, progress);
 }
 
-/// @return The measurement that `plan` asks for, in numbers of type `Real`, told to `progress` if there is one. The warm-up steps in single precision come first, before the solver of the measurement is built.
+/// @return The measurement that `plan` asks for, in numbers of type `Real`, told to `progress` if there is one. The start-up and the warm-up steps in single precision come first, before the solver of the measurement is built.
 template<typename Real>
 LyapunovResult measureIn(const SimulationConfig& config, const LyapunovPlan& plan, const LyapunovProgress* progress) {
-    const std::vector<Real> warmed = warmedUpInSinglePrecision<Real>(config, plan, progress);
+    const std::vector<Real> before = flowBeforeTheMeasurement<Real>(config, plan, progress);
     const std::unique_ptr<CfdTimeSequence<Real>> sequence = sequenceOf<Real>(config);
-    const std::vector<Real> exponents = exponentsOf(*sequence, plan, static_cast<Real>(config.timeStep), progress, warmed);
+    const std::vector<Real> exponents = exponentsOf(*sequence, plan, static_cast<Real>(config.timeStep), progress, before);
     return {sequence->stateSize(), static_cast<double>(plan.numIntervals * plan.stepsPerInterval) * config.timeStep,
             std::vector<double>(exponents.begin(), exponents.end()), static_cast<double>(AttractorDim<Real>::kaplanYorke(exponents))};
 }

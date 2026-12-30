@@ -45,6 +45,18 @@ const Norm<Real>& euclideanNorm() {
 }
 
 /**
+ * @param point A vector on the GPU of `hand`.
+ * @param scratch A scalar on that GPU that the length passes through.
+ * @param hand Carries the work; the call waits for it.
+ * @return The Euclidean length of `point` over every entry, read from the GPU: not finite (NaN or infinite) if an entry is not finite. The squares do not overflow on the way: the length of entries that are finite is finite whenever it is representable.
+ */
+template<typename Real>
+Real euclideanLengthOnTheHost(const Vec<Real>& point, Singleton<Real> scratch, Handle& hand) {
+    euclideanNorm<Real>().measure(point, scratch, hand);
+    return scratch.get(hand);
+}
+
+/**
  * @brief The absolute value of one entry, as a pseudo-norm.
  *
  * The one-entry counterpart of NormRows, for measuring growth along a

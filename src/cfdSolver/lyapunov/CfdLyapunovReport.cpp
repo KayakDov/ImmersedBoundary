@@ -48,11 +48,17 @@ std::string describeState(const LyapunovResult& result, const SimulationConfig& 
     return out.str();
 }
 
-/// @return The length of the run as the report says it: the intervals, the steps in them, the time they add up to, and the warm-up and perturbations.
+/// @return What the report says of the start-up before the warm-up: its steps and their time step, and "and then"; nothing for a run without a start-up.
+std::string startUpNote(const SimulationConfig& config) {
+    if (!config.hasStartUp()) return "";
+    return plain_text::textOf(config.startUpSteps(), " start-up steps of ", plain_text::numberText(config.startUpTimeStep), " and then ");
+}
+
+/// @return The length of the run as the report says it: the intervals, the steps in them, the time they add up to, and the start-up, the warm-up and the perturbations.
 std::string describeRun(const LyapunovResult& result, const LyapunovPlan& plan, const SimulationConfig& config) {
     std::ostringstream out;
     out << "  Run: " << plan.numIntervals << " intervals of " << plan.stepsPerInterval << " steps of " << config.timeStep << " = " << result.timeMeasured
-        << " time units, after " << plan.warmupSteps << " warm-up steps" << plan.inSinglePrecisionNote() << "; perturbations of length " << plan.epsilon << "\n";
+        << " time units, after " << startUpNote(config) << plan.warmupSteps << " warm-up steps" << plan.inSinglePrecisionNote() << "; perturbations of length " << plan.epsilon << "\n";
     return out.str();
 }
 
@@ -276,6 +282,11 @@ std::string announceLyapunov(const LyapunovPlan& plan, size_t engines) {
     out << "Measuring " << plan.numExponents << " exponents takes " << plan.solverSteps() << " steps of the solver" << sharedBetweenEngines(plan, engines)
         << ", each as long as a step that \"check_settings\" times" << stepsInSinglePrecisionNote(plan) << ".\n";
     return out.str();
+}
+
+std::string announceStartUp(const SimulationConfig& config) {
+    const std::string sentence = resource_estimate::startUpSentence({config.startUpSteps(), config.startUpDuration, config.startUpTimeStep}, "lyapunov_exponents.warm_up_time_steps_before_measuring");
+    return sentence.empty() ? "" : sentence.substr(1) + "\n";
 }
 
 std::string tellingWhileMeasuring(const std::string& progressFile, size_t everyIntervals) {

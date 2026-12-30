@@ -17,11 +17,15 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "deviceArrays/headers/Support/Streamable.h"
+
+/// The most steps that the reference path takes in the warm-up between two looks at whether it is still finite: a path that has turned NaN or infinite is found within this many steps.
+inline constexpr size_t kMostWarmUpStepsBetweenLooks = 10000;
 
 /**
  * @brief What a measurement tells while it goes, so that a person who waits for it can read how far it has got before it is done.
@@ -70,8 +74,9 @@ struct LyapunovObserver {
  * Nothing in an interval touches the host. On hand[0], each axis's growth ratio (r_i / epsilon)(N(q_i') / N(q_i)) is raised to the power 1/T,
  * where T is the elapsed time of the whole run, and multiplied into a running product, which the host reads once, at the end, and takes the
  * logarithm of. The 1/T is folded in at each interval because the raw ratios do not fit in a double over a long run: Lorenz's third axis
- * shrinks by about e^-1.46 every interval of 0.1. A norm that measures a deviation as zero length turns a product into 0 or NaN, which is
- * noticed at the end, as an exponent that is not finite.
+ * shrinks by about e^-1.46 every interval of 0.1. A norm that measures a deviation as zero length turns a product into 0 or NaN, and a path
+ * of the flow that becomes infinite or NaN turns it into NaN; either is noticed at the end, as an exponent that is not finite, and the error
+ * that says so gives the lengths that the deviations had in the last interval.
  *
  * @par Required Mat method
  * `void Mat<Real>::gramSchmidt(Mat<Real>& dst, Vec<Real>& lengths, Vec<Real>& inverseLengths, Handles& hands) const` orthonormalizes the
@@ -141,7 +146,7 @@ public:
      * @param norm How growth is measured; see the class comment.
      * @return The n exponents in the order of the deviations: largest first once the run is long enough for them to settle, and not sorted before then.
      * @throws std::invalid_argument if numIntervals or stepsPerInterval is zero.
-     * @throws std::runtime_error if an exponent is not finite, which a norm that measures a deviation as zero length produces.
+     * @throws std::runtime_error if the reference path is not finite after a stretch of the warm-up, which is looked at after every kMostWarmUpStepsBetweenLooks steps and sooner where an observer is told; or if an exponent is not finite, which a norm that measures a deviation as zero length produces.
      */
     std::vector<Real> compute(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps,
                               const Norm<Real>& norm) const {
@@ -157,7 +162,7 @@ public:
      * @param observer Told how far the warm-up has got, and the exponents that the intervals done give.
      * @return The exponents, as the other compute() returns them.
      * @throws std::invalid_argument if numIntervals or stepsPerInterval is zero, or observer.everyIntervals is.
-     * @throws std::runtime_error if an exponent is not finite, which a norm that measures a deviation as zero length produces; a telling finds it as soon as it is made.
+     * @throws std::runtime_error if the reference path is not finite after a stretch of the warm-up, which is looked at after every kMostWarmUpStepsBetweenLooks steps and after each telling; or if an exponent is not finite, which a norm that measures a deviation as zero length produces; a telling finds it as soon as it is made.
      * @throws whatever a callback of the observer throws, unchanged.
      */
     std::vector<Real> compute(const Vec<Real>& initialPoint, size_t numIntervals, size_t stepsPerInterval, Real epsilon, Real dt, size_t warmupSteps,
@@ -236,10 +241,28 @@ private:
     void warmUpInStretches(size_t warmupSteps, size_t stretch, const LyapunovObserver<Real>* observer) const {
         for (size_t taken = 0; taken < warmupSteps;) {
             const size_t steps = std::min(stretch, warmupSteps - taken);
-            referencePath().advance(steps);
+            advanceAndLook(steps, taken);
             taken += steps;
             if (observer) tellTheWarmUp(taken, *observer);
         }
+    }
+
+    /// @brief Advances the reference path `steps` steps, which come after the `takenBefore` steps of the warm-up that it has taken, and looks at whether it is finite after every kMostWarmUpStepsBetweenLooks of them.
+    void advanceAndLook(size_t steps, size_t takenBefore) const {
+        for (size_t done = 0; done < steps;) {
+            const size_t some = std::min(kMostWarmUpStepsBetweenLooks, steps - done);
+            referencePath().advance(some);
+            done += some;
+            requireFiniteReferencePath(takenBefore + done);
+        }
+    }
+
+    /// @throws std::runtime_error if the reference path is not finite after `taken` steps of the warm-up: a flow that blows up does this, and no exponent can be measured from there.
+    void requireFiniteReferencePath(size_t taken) const {
+        const Real length = euclideanLengthOnTheHost(referencePoint_, measuredUnderNorm_.get(0), hands_[0]);
+        if (std::isfinite(length)) return;
+        throw std::runtime_error("The reference path is not finite after " + std::to_string(taken) + " steps of the warm-up: its length is " + std::to_string(length) +
+                                 ". The measurement is stopped, since nothing computed from here on means anything.");
     }
 
     /// @brief Waits until the steps taken are done, which enqueued steps are not until the GPU has finished them, and tells `observer` that `taken` steps of the warm-up are done.
@@ -334,12 +357,31 @@ private:
     }
 
     /// @return The natural logarithm of the running product of exponent `exponentIndex`.
-    /// @throws std::runtime_error if it is not finite, which a norm that measured a deviation as zero length produces.
+    /// @throws std::runtime_error if it is not finite, which a norm that measured a deviation as zero length produces, and so does a path of the flow that became infinite or NaN; the
+    ///         message gives the lengths of the last interval, which say which of the two it was.
     Real exponentOfTheProduct(Real product, size_t exponentIndex) const {
         const Real exponent = std::log(product);
         if (std::isfinite(exponent)) return exponent;
         throw std::runtime_error("Exponent " + std::to_string(exponentIndex) + " of " + std::to_string(numExponents) + " is not finite: its running product is " +
-                                 std::to_string(product) + ". The norm may have measured a deviation as zero length.");
+                                 std::to_string(product) + ". " + describeTheLastInterval());
+    }
+
+    /// @return A sentence that gives each axis's length in the last interval before Gram-Schmidt made it a unit length, and the length that the norm then measured for the unit deviation.
+    /// A length of 0 says that a deviation collapsed; a length that is NaN or infinite says that a path of the flow did, since every deviation is a difference of two paths.
+    std::string describeTheLastInterval() const {
+        std::vector<Real> lengths(numExponents), measured(numExponents);
+        gramSchmidtLengths_.get(lengths.data(), hands_[0]);
+        measuredUnderNorm_.get(measured.data(), hands_[0]);
+        hands_.synch();
+        return "In the last interval the deviations were " + listed(lengths) + " long before they were made unit length, and the norm measured the unit deviations as " +
+               listed(measured) + ".";
+    }
+
+    /// @return The numbers, separated by commas.
+    static std::string listed(const std::vector<Real>& numbers) {
+        std::ostringstream text;
+        for (size_t index = 0; index < numbers.size(); ++index) text << (index == 0 ? "" : ", ") << numbers[index];
+        return text.str();
     }
 
     /// @return The exponents that the first `intervalsDone` of `numIntervals` intervals give. Each running product holds the growth of the intervals done to the power 1/T, with T the time of all

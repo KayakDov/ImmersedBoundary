@@ -24,6 +24,7 @@
 #define CFDSOLVER_SIMULATIONCONFIG_H
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <set>
@@ -157,6 +158,8 @@ struct SimulationConfig {
     double epsConvergence = 1e-6; ///< EpsCnv: the run stops once every residual is below it; 0 never stops it, which the file writes as false or 0.
     double timeStep = 1e-4;       ///< Htime.
     double runDuration = 0.1;     ///< Time: the simulated time this run adds, numerics.total_time.
+    double startUpTimeStep = 0.0; ///< numerics.start_up_time_step_size: the time step of the start-up, the first stretch of a fresh run; 0 for no start-up, which the file writes as false or 0. Not in the original.
+    double startUpDuration = 0.0; ///< numerics.start_up_total_time: the simulated time of the start-up, which runDuration and the warm-up of a measurement do not count; 0 for none. Not in the original.
     int printEvery = 1000;        ///< Iterations between progress reports; Iprint's magnitude.
     Precision precision = Precision::Double; ///< The number type of the run. The original has only double precision.
 
@@ -238,6 +241,55 @@ struct SimulationConfig {
     SimulationConfig withPrecision(Precision other) const {
         SimulationConfig copy = *this;
         copy.precision = other;
+        return copy;
+    }
+
+    /// @return Whether a fresh run takes a start-up first: a stretch of simulated time at a smaller time step than the run's.
+    bool hasStartUp() const { return startUpDuration > 0.0 && startUpTimeStep > 0.0; }
+
+    /// @return The steps of the start-up, counted as a run counts its steps (stepsToCover()); 0 if there is no start-up.
+    long long startUpSteps() const { return hasStartUp() ? stepsToCover(startUpDuration, startUpTimeStep) : 0; }
+
+    /**
+     * @brief Counts the steps of a run as the run counts them: one at least, and then until the clock has reached the end time.
+     * @param duration Simulated time to add.
+     * @param timeStep The time step.
+     * @return How many steps that is for a clock that starts at zero and gains `timeStep` in double precision at every step.
+     */
+    static long long stepsToCover(double duration, double timeStep);
+
+    /// @return A copy of this configuration without a start-up: only the start-up changes.
+    SimulationConfig withoutStartUp() const {
+        SimulationConfig copy = *this;
+        copy.startUpTimeStep = copy.startUpDuration = 0.0;
+        return copy;
+    }
+
+    /// @return A copy of this configuration that is its start-up: the start-up's time step and time are the time step and the time of the run, the run does not stop early, writes no Conv.ddd beside its checkpoint, and no start-up comes before it.
+    SimulationConfig forTheStartUp() const {
+        SimulationConfig copy = withoutStartUp();
+        copy.timeStep = startUpTimeStep;
+        copy.runDuration = startUpDuration;
+        copy.epsConvergence = 0.0;
+        copy.alsoWriteConvDdd = false;
+        return copy;
+    }
+
+    /**
+     * @param checkpoint The checkpoint that the start-up left, as the path that a restart file is named by.
+     * @return A copy of this configuration that is the run after its start-up: no start-up, and a restart from `checkpoint`, with the clock it holds.
+     */
+    SimulationConfig afterTheStartUp(const std::string& checkpoint) const {
+        SimulationConfig copy = withoutStartUp();
+        copy.restartFile = checkpoint;
+        copy.restartResetClock = false;
+        return copy;
+    }
+
+    /// @return A copy of this configuration that writes its files into `folder`: only where the files go changes.
+    SimulationConfig writingInto(const std::string& folder) const {
+        SimulationConfig copy = *this;
+        copy.outputDirectory = folder;
         return copy;
     }
 

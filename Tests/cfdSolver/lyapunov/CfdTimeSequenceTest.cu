@@ -13,6 +13,9 @@
  * CfdEngines, the sequence whose paths several solvers step at once, is tested here too, because it is a CfdTimeSequence and its tests use the same configuration and helpers: that
  * paths stepped together end where they end when one solver steps each, that a measurement shared between engines gives what one solver gives, and what is refused. Engines may share
  * a GPU, which is how a computer with one GPU tries them; the tests of engines on two GPUs skip themselves on a computer with one.
+ *
+ * The last suites are of the start-up that a measurement takes before its warm-up (the flow it hands over is that of a run of the start-up alone, and a measurement that takes it gives the
+ * exponents of one that resumes from that flow), and of the stops at a flow that is not finite, which a checkpoint with a NaN in it makes: in the start-up, in the steps in single precision and in the warm-up.
  */
 #include <gtest/gtest.h>
 #include <cuda_runtime.h>
@@ -48,6 +51,7 @@
 #include "common/TextChecks.h"
 #include "common/ThrownErrors.h"
 #include "CommandResult.h"
+#include "BlownUpFlow.h"
 #include "ConfigInFolder.h"
 
 namespace {
@@ -1267,4 +1271,85 @@ TEST(CfdEnginesFileTest, AFileThatListsAGpuTheComputerLacksIsRefusedWithoutMakin
     EXPECT_TRUE(contains(flat(result.err), "GPU 1000 (engine 2)")) << result.err;
     EXPECT_TRUE(contains(flat(result.err), "Set program.use_gpus to GPUs that this computer has.")) << result.err;
     EXPECT_FALSE(std::filesystem::exists(folders.inside("never_made")));
+}
+
+namespace {
+
+constexpr double kStartUpTimeStep = 5e-5;                ///< The time step of a start-up in the tests below, half the time step of the configuration.
+constexpr double kStartUpTime = 3.5 * kStartUpTimeStep;  ///< Its time, which takes four steps whatever the rounding of the clock.
+
+/// @return `config` with a start-up of four steps of half its time step.
+SimulationConfig withAStartUp(SimulationConfig config) {
+    config.startUpTimeStep = kStartUpTimeStep;
+    config.startUpDuration = kStartUpTime;
+    return config;
+}
+
+/// @return The run of the start-up of `config` alone, made by hand: the run at the time step of the start-up for its time, from the starting values, which writes into `folder`.
+SimulationConfig theStartUpAlone(SimulationConfig config, const std::filesystem::path& folder) {
+    config.timeStep = kStartUpTimeStep;
+    config.runDuration = kStartUpTime;
+    config.outputDirectory = folder.string();
+    return config;
+}
+
+/// @return `setting`'s configuration changed to resume from a checkpoint with a NaN in it, which is written into the setting's folder.
+SimulationConfig blownUp(const TestSetting& setting) { return cfd_blown_up::resumingFromANaN(setting.config, setting.folder.inside("nan.cfdc")); }
+
+}  // namespace
+
+/// The flow that the start-up hands over is the flow that a run of the start-up alone ends in.
+TEST(CfdLyapunovStartUpTest, TheFlowAfterTheStartUpIsTheCheckpointOfARunOfTheStartUpAlone) {
+    const TestSetting setting;
+    const SimulationConfig alone = theStartUpAlone(setting.config, setting.folder.inside("alone"));
+    printedBy([&] { runSimulation(alone); });
+    expectSameNumbers(startedUpFlow<double>(withAStartUp(setting.config)), checkpointState(alone), 1e-12);
+}
+
+/// The same in single precision, which is the precision of the experiment that takes a start-up.
+TEST(CfdLyapunovStartUpTest, TheFlowAfterTheStartUpInSinglePrecisionIsTheCheckpointOfARunOfTheStartUpAloneInSinglePrecision) {
+    const TestSetting setting;
+    const SimulationConfig single = setting.config.withPrecision(Precision::Single);
+    const SimulationConfig alone = theStartUpAlone(single, setting.folder.inside("alone"));
+    printedBy([&] { runSimulation(alone); });
+    expectSameNumbers(asDoubles(startedUpFlow<float>(withAStartUp(single))), checkpointState(alone), 1e-5);
+}
+
+TEST(CfdLyapunovStartUpTest, AConfigurationWithoutAStartUpHasNoFlowAfterIt) {
+    const TestSetting setting;
+    EXPECT_TRUE(startedUpFlow<double>(setting.config).empty());
+    EXPECT_TRUE(startedUpFlow<float>(setting.config.withPrecision(Precision::Single)).empty());
+}
+
+/// A measurement that takes a start-up gives the exponents of a measurement that resumes from the flow that a run of the start-up alone leaves.
+TEST(CfdLyapunovStartUpTest, AMeasurementThatTakesAStartUpGivesTheExponentsOfOneThatResumesFromTheFlowTheStartUpLeaves) {
+    const TestSetting setting;
+    const SimulationConfig alone = theStartUpAlone(setting.config, setting.folder.inside("alone"));
+    printedBy([&] { runSimulation(alone); });
+    SimulationConfig resumed = setting.config;
+    resumed.restartFile = (std::filesystem::path(alone.outputDirectory) / "checkpoint.cfdc").string();
+    const LyapunovResult withStartUp = measuredFor(withAStartUp(setting.config), 2), fromTheFlow = measuredFor(resumed, 2);
+    ASSERT_EQ(withStartUp.exponents.size(), fromTheFlow.exponents.size());
+    for (size_t at = 0; at < fromTheFlow.exponents.size(); ++at) expectNearRelative(withStartUp.exponents[at], fromTheFlow.exponents[at], 1e-6);
+}
+
+/// A start-up that finds the flow not finite stops and says that it was the start-up, and after how many steps.
+TEST(CfdLyapunovNotFiniteTest, AStartUpThatFindsTheFlowNotFiniteStopsAndSaysSo) {
+    const TestSetting setting;
+    const std::string said = runtimeErrorOf([&] { startedUpFlow<double>(withAStartUp(blownUp(setting))); });
+    EXPECT_TRUE(contains(said, "The flow is not finite after 4 steps of the start-up")) << said;
+}
+
+/// Steps in single precision that find the flow not finite stop and say that they were those.
+TEST(CfdLyapunovNotFiniteTest, AWarmUpInSinglePrecisionThatFindsTheFlowNotFiniteStopsAndSaysSo) {
+    const TestSetting setting;
+    const std::string said = runtimeErrorOf([&] { warmedUpInSinglePrecision<double>(blownUp(setting), {1, 2, 3, 1e-6, 10, 4}, nullptr); });
+    EXPECT_TRUE(contains(said, "The flow is not finite after 4 steps of the warm-up in single precision")) << said;
+}
+
+/// A warm-up that finds the reference path not finite stops the measurement, and says after how many steps of the warm-up.
+TEST(CfdLyapunovNotFiniteTest, AWarmUpThatFindsTheReferencePathNotFiniteStopsTheMeasurementAndSaysSo) {
+    const TestSetting setting;
+    const std::string said = runtimeErrorOf([&] { measureLyapunov(blownUp(setting), {1, 2, 3, 1e-6, 10, 0}); });
+    EXPECT_TRUE(contains(said, "The reference path is not finite after 10 steps of the warm-up")) << said;
 }

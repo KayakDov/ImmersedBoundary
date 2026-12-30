@@ -357,19 +357,6 @@ std::string shortNumber(double value) { return plain_text::numberText(value, 4);
 
 } // namespace
 
-long long stepsOfARun(double runDuration, double timeStep) {
-    constexpr double kMostStepsToCount = 1e8;
-    if (runDuration / timeStep > kMostStepsToCount) return (long long)std::ceil(runDuration / timeStep);
-    long long steps = 0;
-    double clock = 0.0;
-    const double endTime = clock + runDuration;
-    do {
-        clock += timeStep;
-        ++steps;
-    } while (clock < endTime);
-    return steps;
-}
-
 namespace {
 
 /// @return An estimate that holds what the configuration says outright: the grid, the precision, the length of the run in time and in steps, the number of runs and how the fields share a GPU.
@@ -379,7 +366,8 @@ Estimate whatTheConfigurationSays(const SimulationConfig& config) {
     result.precision = config.precision;
     result.runDuration = config.runDuration;
     result.timeStep = config.timeStep;
-    result.steps = stepsOfARun(config.runDuration, config.timeStep);
+    result.startUp = {config.startUpSteps(), config.startUpDuration, config.startUpTimeStep};
+    result.steps = SimulationConfig::stepsToCover(config.runDuration, config.timeStep);
     result.runs = (int)std::min<size_t>(config.totalRuns(), (size_t)std::numeric_limits<int>::max());
     result.sweepPoints = config.sweep.points();
     result.runsAtEachPoint = config.numberOfRuns;
@@ -542,6 +530,12 @@ void requireTheGpus(const SimulationConfig& config) {
     if (!lacking.empty()) throw std::runtime_error(lacking);
 }
 
+std::string startUpSentence(const StartUpUse& startUp, const std::string& whatDoesNotCountIt) {
+    if (startUp.steps == 0) return "";
+    return " The start-up takes " + std::to_string(startUp.steps) + " more steps, of " + shortNumber(startUp.timeStep) + " each (numerics.start_up_time_step_size), which cover the simulated time " + shortNumber(startUp.duration) +
+           " (numerics.start_up_total_time); " + whatDoesNotCountIt + " does not count them.";
+}
+
 namespace {
 
 /// @return Who takes the steps that the estimate counts: the program; the busiest GPU, where runs go at the same time on several; or, for a measurement that several engines share, the busiest
@@ -594,7 +588,7 @@ std::string measurementStepsSentence(const Estimate& estimate) {
     const LyapunovPlan& plan = *estimate.measurement;
     return "Time steps: " + std::to_string(plan.solverSteps()) + " steps of the solver" + (estimate.engines() > 1 ? " in all" : "") + ", which are " + whereTheStepsOfAMeasurementComeFrom(plan) + "." +
            singlePrecisionWarmUpSentence(plan) + enginesSharePathsSentence(estimate) + unequalSharesSentence(estimate) + " The exponents are averaged over the simulated time of the intervals, " +
-           shortNumber((double)(plan.numIntervals * plan.stepsPerInterval) * estimate.timeStep) + "." + stepsOfAllTheRuns(estimate) +
+           shortNumber((double)(plan.numIntervals * plan.stepsPerInterval) * estimate.timeStep) + "." + startUpSentence(estimate.startUp, "lyapunov_exponents.warm_up_time_steps_before_measuring") + stepsOfAllTheRuns(estimate) +
            " How long the steps take depends on the GPU and the grid, which the settings do not say.";
 }
 
@@ -602,8 +596,8 @@ std::string measurementStepsSentence(const Estimate& estimate) {
 std::string runStepsSentence(const Estimate& estimate) {
     std::ostringstream text;
     text << "Time steps: at most " << estimate.steps << " (numerics.total_time " << shortNumber(estimate.runDuration) << " divided by numerics.time_step_size "
-         << shortNumber(estimate.timeStep) << "), fewer if every residual falls below numerics.stop_early_when_largest_residual_is_below first." << stepsOfAllTheRuns(estimate) << " "
-         << "How long they take depends on the GPU and the grid, which the settings do not say.";
+         << shortNumber(estimate.timeStep) << "), fewer if every residual falls below numerics.stop_early_when_largest_residual_is_below first." << startUpSentence(estimate.startUp, "numerics.total_time")
+         << stepsOfAllTheRuns(estimate) << " " << "How long they take depends on the GPU and the grid, which the settings do not say.";
     return text.str();
 }
 

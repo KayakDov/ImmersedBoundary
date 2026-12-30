@@ -71,6 +71,18 @@ LyapunovResult measureLyapunov(const SimulationConfig& config, const LyapunovPla
 
 /**
  * @ingroup cfd_solver
+ * @brief Takes the start-up of a configuration, which measureLyapunov() takes before the warm-up: a solver at the time step of the start-up starts the flow as a run does and steps it for the time
+ * of the start-up, and is gone when this returns, so that the solver that comes next is built where it was.
+ * @tparam Real The type of the numbers of the configuration: float or double.
+ * @param config The configuration, in numbers of type `Real`.
+ * @return The flow after the start-up, in the order of a state; nothing if `config` has no start-up.
+ * @throws std::runtime_error if the flow is not finite after a stretch of the start-up.
+ */
+template<typename Real>
+std::vector<Real> startedUpFlow(const SimulationConfig& config);
+
+/**
+ * @ingroup cfd_solver
  * @brief Takes the warm-up steps that a plan takes in single precision, which measureLyapunov() takes before the others: a solver of the configuration with its numbers in single precision is built
  * on the first GPU of the measurement, starts the flow as a run does, and steps it; it is gone when this returns, so that the solver of the measurement is built where it was.
  * @tparam Real The type of the numbers that the flow is returned in, which is that of the configuration: float or double.
@@ -105,6 +117,11 @@ resource_estimate::SpeedMeasurement measureLyapunovSpeed(const SimulationConfig&
 /// @return What the cfdSolver program says before it starts to measure: how many steps of the solver the measurement takes, and, for several engines, how long it takes in steps, because
 /// they step at the same time.
 std::string announceLyapunov(const LyapunovPlan& plan, size_t engines);
+
+/// @ingroup cfd_solver
+/// @param config The configuration that the flow comes from.
+/// @return What the cfdSolver program says of the start-up before it measures: its steps and its time step and time, which neither the warm-up nor the steps of the measurement count, with a line break after; nothing if there is no start-up.
+std::string announceStartUp(const SimulationConfig& config);
 
 /// @ingroup cfd_solver
 /// @param progressFile The file that the progress of the measurement is written to, as the person is to name it; empty if none is written.

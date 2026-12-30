@@ -206,6 +206,8 @@ std::vector<Row> theOriginalsBehaviour() {
         {"numerics.total_time", Kind::MustBeGiven, convDat("Time"), main + ":55 reads Time from Conv.dat", {"Time"}, {}},
         {"numerics.stop_early_when_largest_residual_is_below", Kind::ReadFromConvDat, convDat("EpsCnv"),
          main + ":53 reads EpsCnv from Conv.dat; " + time + ":109 stops once the largest residual is below it", {"EpsCnv"}, {}},
+        {"numerics.start_up_time_step_size", Kind::NothingLikeItThere, constant(false), "the original takes every step at Htime, from the first to the last", {}, {}},
+        {"numerics.start_up_total_time", Kind::NothingLikeItThere, constant(false), "the original takes every step at Htime, from the first to the last", {}, {}},
         {"numerics.include_pressure_correction_residual_in_stop_test", Kind::DecidedBySource, constant(false),
          time + ":107 tests max(RNSx, RNSy, RNSz, RTmpr); the variant with RDP is a comment", {}, {}},
         {"numerics.print_every_n_steps", Kind::ReadFromConvDat, convDatWholeNumber("Iprint"),

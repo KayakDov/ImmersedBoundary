@@ -141,7 +141,7 @@ std::string whatIsToldWhileMeasuring(const SimulationConfig& run) {
  * @throws std::invalid_argument if the fields are on more than one GPU.
  */
 LyapunovResult measureAndPrintTheExponents(const std::string& path, const SimulationConfig& run, const LyapunovPlan& plan) {
-    printWhole(announceLyapunov(plan, run.lyapunov.engines()) + whatIsToldWhileMeasuring(run));
+    printWhole(announceLyapunov(plan, run.lyapunov.engines()) + announceStartUp(run) + whatIsToldWhileMeasuring(run));
     const LyapunovResult result = run.writesLyapunovProgress() ? measureWritingTheProgress(run, plan) : measureLyapunov(run, plan);
     printWhole(renderLyapunov(result, plan, run, path));
     return result;
