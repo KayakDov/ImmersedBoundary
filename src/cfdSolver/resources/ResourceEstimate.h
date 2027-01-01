@@ -185,9 +185,10 @@ uint64_t gpuBytesNeeded(const Estimate& estimate, const GpuUse& use, const Machi
 std::string lackingGpusMessage(const Estimate& estimate, int gpuCount);
 
 /**
- * @param config A run's configuration.
+ * @param config A run's configuration, or the configuration of a solver that a measurement makes for a stretch of its own, such as its start-up.
  * @return What lackingGpusMessage(const Estimate&, int) says when this computer has the GPUs that CUDA reports; empty if the computer has every GPU that the
- * configuration puts a field, an engine or a run on. Asks CUDA how many GPUs there are, and nothing more.
+ * configuration puts a field, an engine or a run on. Asks CUDA how many GPUs there are, and nothing more: it plans no measurement, so it does not refuse a configuration that no measurement
+ * could be planned from.
  */
 std::string lackingGpusMessage(const SimulationConfig& config);
 

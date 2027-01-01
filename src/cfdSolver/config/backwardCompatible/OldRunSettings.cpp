@@ -81,14 +81,32 @@ std::string earlierBesideUseGpusSentence(const std::string& earlier) {
     return "The file gives " + pathOf(kProgram, kUseGpus) + " and also " + earlier + ", which it took the place of. Give " + pathOf(kProgram, kUseGpus) + " only.";
 }
 
+/// @return The sentence for a file that gives a setting in `newSection`, where it is now, and also in `section`, where it was, which is the same setting.
+std::string movedBesideItsNewPlaceSentence(const std::string& section, const std::string& newSection, const std::string& name) {
+    return "The file gives " + pathOf(newSection, name) + " and also " + pathOf(section, name) + ", which is the same setting in the section that it was in before. Give " +
+           pathOf(newSection, name) + " only.";
+}
+
 } // namespace
 
 const std::vector<OldRunSettings::EarlierSwitch>& OldRunSettings::earlierSwitches() {
     static const std::vector<EarlierSwitch> table = {
-        {"output", "write_serie_dat_and_history_dat", "write_serie_dat_and_history_dat_every_this_many_time_steps", "write_serie_dat_and_history_dat_every_this_many_time_steps"},
-        {"diagnostics", "print_conservation_checks_to_terminal", "conservation_check_every_this_many_time_steps", "print_conservation_checks_to_terminal_every_this_many_time_steps"},
+        {"output", "write_serie_dat_and_history_dat", "write_serie_dat_and_history_dat_every_this_many_time_steps", "output", "write_serie_dat_and_history_dat_every_this_many_time_steps"},
+        {"diagnostics", "print_conservation_checks_to_terminal", "conservation_check_every_this_many_time_steps", "output", "print_conservation_checks_to_terminal_every_this_many_time_steps"},
     };
     return table;
+}
+
+const std::vector<OldRunSettings::MovedSetting>& OldRunSettings::movedSettings() {
+    static const std::vector<MovedSetting> table = {
+        {"diagnostics", "output", "print_conservation_checks_to_terminal_every_this_many_time_steps"},
+    };
+    return table;
+}
+
+const std::vector<std::string>& OldRunSettings::retiredSections() {
+    static const std::vector<std::string> sections = {"diagnostics"};
+    return sections;
 }
 
 std::vector<std::string> OldRunSettings::translate() {
@@ -102,7 +120,27 @@ void OldRunSettings::carryOverTheEarlierSettings() {
     carryOverTheEarlierActions();
     carryOverTheNumberOfRuns();
     carryOverTheGpus();
+    carryOverTheSwitchesAndTheMovedSettings();
+}
+
+void OldRunSettings::carryOverTheSwitchesAndTheMovedSettings() {
+    for (const MovedSetting& moved : movedSettings()) carryOverTheMovedSetting(moved);
     for (const EarlierSwitch& earlier : earlierSwitches()) carryOverTheSwitch(earlier);
+    dropTheRetiredSectionsThatAreEmpty();
+}
+
+void OldRunSettings::carryOverTheMovedSetting(const MovedSetting& moved) {
+    if (!settingIn(root_, moved.section, moved.name)) return;
+    const json value = takeSetting(moved.section, moved.name);
+    if (!settingIn(root_, moved.newSection, moved.name)) putSetting(moved.newSection, moved.name, value);
+    else problems_.push_back(movedBesideItsNewPlaceSentence(moved.section, moved.newSection, moved.name));
+}
+
+void OldRunSettings::dropTheRetiredSectionsThatAreEmpty() {
+    for (const std::string& section : retiredSections()) {
+        const json* found = sectionAt(root_, section);
+        if (found && found->empty()) root_.erase(section);
+    }
 }
 
 void OldRunSettings::carryOverTheEarlierActions() {
@@ -169,9 +207,9 @@ void OldRunSettings::carryOverTheSwitch(const EarlierSwitch& earlier) {
     const json number = takeSetting(earlier.section, earlier.numberName);
     const json now = replacementFor(earlier, on, number);
     if (now.is_null()) return;
-    if (!settingIn(root_, earlier.section, earlier.newName)) putSetting(earlier.section, earlier.newName, now);
-    else problems_.push_back("The file gives " + pathOf(earlier.section, earlier.newName) + " and also a setting of earlier versions that it took the place of, " +
-                             pathOf(earlier.section, earlier.switchName) + " or " + pathOf(earlier.section, earlier.numberName) + ". Give " + pathOf(earlier.section, earlier.newName) + " only.");
+    if (!settingIn(root_, earlier.newSection, earlier.newName)) putSetting(earlier.newSection, earlier.newName, now);
+    else problems_.push_back("The file gives " + pathOf(earlier.newSection, earlier.newName) + " and also a setting of earlier versions that it took the place of, " +
+                             pathOf(earlier.section, earlier.switchName) + " or " + pathOf(earlier.section, earlier.numberName) + ". Give " + pathOf(earlier.newSection, earlier.newName) + " only.");
 }
 
 json OldRunSettings::replacementFor(const EarlierSwitch& earlier, const json& on, const json& number) {
@@ -184,12 +222,12 @@ json OldRunSettings::replacementFor(const EarlierSwitch& earlier, const json& on
 json OldRunSettings::switchedOn(const EarlierSwitch& earlier, const json& number) {
     if (!config_schema::readsAsFalse(number)) return number.is_null() ? json(1) : number;
     problems_.push_back(pathOf(earlier.section, earlier.switchName) + " is true and " + pathOf(earlier.section, earlier.numberName) + " is " + number.dump() + ", which contradict one another. Give " +
-                        pathOf(earlier.section, earlier.newName) + " only.");
+                        pathOf(earlier.newSection, earlier.newName) + " only.");
     return json();
 }
 
 void OldRunSettings::noteNotASwitch(const EarlierSwitch& earlier, const json& on) {
-    problems_.push_back(pathOf(earlier.section, earlier.switchName) + " must be true or false, but the file gives " + on.dump() + ". It is now part of " + pathOf(earlier.section, earlier.newName) +
+    problems_.push_back(pathOf(earlier.section, earlier.switchName) + " must be true or false, but the file gives " + on.dump() + ". It is now part of " + pathOf(earlier.newSection, earlier.newName) +
                         ", which is false or a whole number of at least 1.");
 }
 

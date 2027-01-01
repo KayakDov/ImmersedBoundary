@@ -119,7 +119,7 @@ A field can also be drawn at random, by a text in quotes: `"uniform(low, high)"`
 
 Files written for earlier versions of the program, which kept the starting values in two sections called initial_conditions and initial_velocity_everywhere, and named a file of sections in the setting read_initial_fields_from_this_file, still load and mean what they always meant: the program renames those settings before it reads the file. A file that gives a field both the old way and the new way is refused, and the message names both settings.
 
-Files that gave the run settings the way of earlier versions load the same way and mean what they meant. program.number_of_runs becomes the number in brackets after the action, as in `run(8)`. program.gpu_of_each_run_at_the_same_time and lyapunov_exponents.gpu_of_each_engine become `program.use_gpus`, and the settings that place fields go with them, which did nothing beside either list. A switch with a number beside it, output.write_serie_dat_and_history_dat and diagnostics.print_conservation_checks_to_terminal, becomes the one setting that is `false` or the number. A file of that kind that measures the Lyapunov exponents is read with the settings that write or print switched off, as the earlier versions ignored them. A file that gives an earlier setting and the setting that took its place is refused, and the message names both.
+Files that gave the run settings the way of earlier versions load the same way and mean what they meant. program.number_of_runs becomes the number in brackets after the action, as in `run(8)`. program.gpu_of_each_run_at_the_same_time and lyapunov_exponents.gpu_of_each_engine become `program.use_gpus`, and the settings that place fields go with them, which did nothing beside either list. A switch with a number beside it, output.write_serie_dat_and_history_dat and diagnostics.print_conservation_checks_to_terminal, becomes the one setting that is `false` or the number. That setting of the conservation checks was the only one in a section called diagnostics, and is in output now; a file that gives it in diagnostics loads as one that gives it in output. A file of that kind that measures the Lyapunov exponents is read with the settings that write or print switched off, as the earlier versions ignored them. A file that gives an earlier setting and the setting that took its place is refused, and the message names both.
 
 ### Measuring the Lyapunov exponents and the attractor dimension
 
@@ -433,7 +433,7 @@ The original read these lines of Conv.dat, in this order. Each is now a setting.
 | `Time` | `numerics.total_time` |
 | `Iprint` | `numerics.print_every_n_steps` and `restart.write_checkpoint_every_this_many_time_steps`: two settings for the two jobs of the one number. |
 | `Iprint`, when negative | `restart.resume_from_this_restart_file`: a path resumes from that file, and null starts a fresh run, as a positive `Iprint` does. |
-| `Icheck` | `diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps`: 1 where `Icheck` is 0, which checks at every step, and `false` where it is not, the other way round. |
+| `Icheck` | `output.print_conservation_checks_to_terminal_every_this_many_time_steps`: 1 where `Icheck` is 0, which checks at every step, and `false` where it is not, the other way round. |
 | `Istat` | `temperature.solve_as_stationary_without_time_derivative`. The switch is on where `Istat` is 0, the other way round. |
 | `EVD_BCx`, `EVD_BCy`, `EVD_BCz` | `temperature_boundary.x1`, `temperature_boundary.x2`, `temperature_boundary.y1`, `temperature_boundary.y2`, `temperature_boundary.z1`, `temperature_boundary.z2`. "dirichlet" is the original's 0 and "neumann" its 1. The original has one value per axis: give both walls of an axis its value. |
 | `EVD_Pot_X`, `EVD_Pot_Y`, `EVD_Pot_Z` | `electric_potential_boundary.x1`, `electric_potential_boundary.x2`, `electric_potential_boundary.y1`, `electric_potential_boundary.y2`, `electric_potential_boundary.z1`, `electric_potential_boundary.z2`. Coded in the same way. |
@@ -486,7 +486,6 @@ marked required has none: the file must give it. A setting with no text of its o
 - [Mesh: sine law amplitude](#section-mesh_sine_distortion_amplitude) (`mesh_sine_distortion_amplitude`)
 - [Mesh: sine law waves](#section-mesh_sine_distortion_number_of_waves) (`mesh_sine_distortion_number_of_waves`)
 - [Time averages and Fourier modes](#section-time_averaging) (`time_averaging`)
-- [Checks and diagnostics](#section-diagnostics) (`diagnostics`)
 - [History probe](#section-history_probe_position) (`history_probe_position`)
 - [Extra history probes](#section-history_probe_extra_positions) (`history_probe_extra_positions`)
 - [Restart and checkpoints](#section-restart) (`restart`)
@@ -1048,25 +1047,6 @@ When the run ends the program writes Amplitudes.dat (the mean temperature and th
 
 One cosine and one sine amplitude per entry; N_Fourier is the length of the list. The default is the one frequency that the original reads from its shipped Conv.dat: its N_Fourier is 1, so it reads Omega1 = 1.17114, and the Omega2 = 3.32 below it is never read. The original can name at most three (its Title array stops at Omega3); this program takes any number, each of which costs two more buffers of the size of the temperature. The list is used only while accumulate_time_averages_and_fourier_modes is on.
 
-<a id="section-diagnostics"></a>
-### Checks and diagnostics (`diagnostics`)
-
-None of them changes the solution.
-
-#### `diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps`
-
-**Print the original's conservation checks every this many time steps; false prints none.**
-
-- Type: false, or a whole number that is at least 1; 0 means false
-- Default: `false`
-- Cost: A handful of passes over the grid on the GPU that holds the temperature, and a wait for the GPU, at each check.
-
-The program runs the original's Check routine, after the velocity has been corrected and the pressure updated, and before the step's results become the current flow, and prints its six groups of lines to the terminal. Like the original, it does not write them to Conv.out. Everything except the divergence is measured on the level the step started from (its velocity and temperature) together with the pressure after this step's update; the divergence is that of the new velocity, as in the original.
-
-Differences from the original: the first line, ` Div=`, is written with 15 significant digits, because the original's layout there depends on the Fortran compiler; the other lines use the original's own formats (G15.8). Where several cells tie for the largest divergence, the first in the order of i, then j, then k is reported, and if the divergence is zero everywhere the cell is printed as 0 0 0 (the original prints whatever its unset variables hold). If a value in the flow is NaN, the divergence lines and the sums show NaN.
-
-With n, the checks run at the steps whose number is a multiple of n, counting from 1 at the first step of this run and not from the clock of a restart file: 10 checks steps 10, 20, 30 and so on. A larger n prints fewer lines and saves the wait for the GPU that each check makes. The original checks at every step, which is 1.
-
 <a id="section-history_probe_position"></a>
 ### History probe (`history_probe_position`)
 
@@ -1218,6 +1198,20 @@ A file that gives a number here must give the settings of lyapunov_exponents, si
 - Type: true or false
 - Default: `true`
 - Cost: Two reductions and a wait for the GPU, once.
+
+#### `output.print_conservation_checks_to_terminal_every_this_many_time_steps`
+
+**Print the original's conservation checks every this many time steps; false prints none.**
+
+- Type: false, or a whole number that is at least 1; 0 means false
+- Default: `false`
+- Cost: A handful of passes over the grid on the GPU that holds the temperature, and a wait for the GPU, at each check.
+
+The program runs the original's Check routine, after the velocity has been corrected and the pressure updated, and before the step's results become the current flow, and prints its six groups of lines to the terminal. Like the original, it does not write them to Conv.out. Everything except the divergence is measured on the level the step started from (its velocity and temperature) together with the pressure after this step's update; the divergence is that of the new velocity, as in the original.
+
+Differences from the original: the first line, ` Div=`, is written with 15 significant digits, because the original's layout there depends on the Fortran compiler; the other lines use the original's own formats (G15.8). Where several cells tie for the largest divergence, the first in the order of i, then j, then k is reported, and if the divergence is zero everywhere the cell is printed as 0 0 0 (the original prints whatever its unset variables hold). If a value in the flow is NaN, the divergence lines and the sums show NaN.
+
+With n, the checks run at the steps whose number is a multiple of n, counting from 1 at the first step of this run and not from the clock of a restart file: 10 checks steps 10, 20, 30 and so on. A larger n prints fewer lines and saves the wait for the GPU that each check makes. The original checks at every step, which is 1.
 
 #### `output.write_tecplot_field_snapshots_at_end_of_run`
 

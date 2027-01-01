@@ -279,12 +279,19 @@ struct SimulationConfig {
         return copy;
     }
 
-    /// @return A copy of this configuration that is its start-up: the start-up's time step and time are the time step and the time of the run, the run does not stop early, writes no Conv.ddd beside its checkpoint, and no start-up comes before it.
+    /// @return A copy of this configuration that never stops early: it has no residual to stop below, and so compares no estimates, which the settings that compare them are given together with.
+    SimulationConfig withoutEarlyStop() const {
+        SimulationConfig copy = *this;
+        copy.epsConvergence = 0.0;
+        copy.lyapunov.settleEveryIntervals = copy.lyapunov.settleEstimatesCompared = 0;
+        return copy;
+    }
+
+    /// @return A copy of this configuration that is its start-up: the start-up's time step and time are the time step and the time of the run, the run does not stop early and compares no estimates, writes no Conv.ddd beside its checkpoint, and no start-up comes before it.
     SimulationConfig forTheStartUp() const {
-        SimulationConfig copy = withoutStartUp();
+        SimulationConfig copy = withoutStartUp().withoutEarlyStop();
         copy.timeStep = startUpTimeStep;
         copy.runDuration = startUpDuration;
-        copy.epsConvergence = 0.0;
         copy.alsoWriteConvDdd = false;
         return copy;
     }

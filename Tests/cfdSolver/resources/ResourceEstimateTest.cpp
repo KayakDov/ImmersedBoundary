@@ -1387,7 +1387,7 @@ TEST(SpeedReportTest, WhatTheTimedStepsLeaveOutIsSaid) {
     config.runConservationChecks = true;
     config.conservationCheckEvery = 40;
     text = renderSpeed(sampleMeasurement(), resource_estimate::estimate(config), config);
-    EXPECT_TRUE(says(text, "The conservation check, which a run makes every 40 steps (diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps)")) << text;
+    EXPECT_TRUE(says(text, "The conservation check, which a run makes every 40 steps (output.print_conservation_checks_to_terminal_every_this_many_time_steps)")) << text;
     EXPECT_TRUE(says(text, "takes longer than an ordinary step and is not in the timing.")) << text;
 }
 
@@ -1675,6 +1675,37 @@ TEST(StartUpEstimateTest, TheSentenceFollowsAnotherAndNamesWhatDoesNotCountTheSt
     const std::string sentence = resource_estimate::startUpSentence(StartUpUse{20000, 20.0, 0.001}, "a setting of the test");
     EXPECT_EQ(sentence.substr(0, 25), " The start-up takes 20000");
     EXPECT_TRUE(contains(sentence, "a setting of the test does not count them."));
+}
+
+/// The solver that a measurement makes for its start-up is asked which GPUs this computer lacks, although the start-up is no measurement that ends early: its settings do not compare estimates.
+TEST(StartUpGpusTest, TheGpusThatTheStartUpOfAMeasurementThatMayEndEarlyLacksCanBeAskedFor) {
+    const SimulationConfig start = withAStartUpOfTwentySteps(measurementThatMayEndEarly()).forTheStartUp();
+    EXPECT_NO_THROW(lackingGpusMessage(start));
+}
+
+/// The same for a start-up whose time is not a whole number of the measurement's intervals at the start-up's time step, which no measurement could be planned over.
+TEST(StartUpGpusTest, TheGpusThatTheStartUpLacksCanBeAskedForWhateverTimeItTakes) {
+    SimulationConfig config = measurementOfTwoExponents();
+    config.startUpTimeStep = 7e-5;
+    config.startUpDuration = 0.001;
+    EXPECT_NO_THROW(lackingGpusMessage(config.forTheStartUp()));
+}
+
+/// The GPUs that the start-up of a measurement with engines lacks are those that its engines are on, which the solvers of the engines need to be there. No computer has the GPUs 1000 and 1001, so this
+/// holds of every computer, whatever number of GPUs it has.
+TEST(StartUpGpusTest, TheStartUpOfAMeasurementWithEnginesLacksTheGpusOfItsEngines) {
+    const std::string lacking = lackingGpusMessage(withAStartUpOfTwentySteps(measurementSharedBetweenEnginesOn({1000, 1001})).forTheStartUp());
+    EXPECT_TRUE(says(lacking, "The configuration puts engines on GPU 1000 (engine 1) and GPU 1001 (engine 2), and this computer has")) << lacking;
+}
+
+/// A configuration lacks the GPUs that its estimate lacks, whether it puts fields, the engines of a measurement or runs at the same time on them, on a computer with any number of GPUs. The
+/// configurations that name the GPU 1000 lack it on every computer.
+TEST(StartUpGpusTest, TheGpusAConfigurationLacksAreTheGpusItsEstimateLacks) {
+    const std::vector<SimulationConfig> configs = {configOf(XYZ<int>(4, 4, 4)), measurementOfTwoExponents(), measurementThatMayEndEarly(), measurementSharedBetweenEnginesOn({0, 1000}), runsAtTheSameTimeOn(4, {0, 1000})};
+    for (const SimulationConfig& config : configs)
+        EXPECT_EQ(lackingGpusMessage(config), lackingGpusMessage(resource_estimate::estimate(config), countGpus()));
+    EXPECT_TRUE(says(lackingGpusMessage(configs[3]), "GPU 1000 (engine 2)")) << lackingGpusMessage(configs[3]);
+    EXPECT_TRUE(says(lackingGpusMessage(configs[4]), "GPU 1000 (run worker 2)")) << lackingGpusMessage(configs[4]);
 }
 
 /// The start-up is stepped in the precision of the run, so the time of a run that has one is its steps and the start-up's at the mean time of a timed step.

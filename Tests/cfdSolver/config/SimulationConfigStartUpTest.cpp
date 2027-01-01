@@ -52,6 +52,16 @@ std::string problemsOf(const std::string& numericsEnding, const std::string& res
 /// @return The configuration of a run that takes a start-up of 20 time units at the time step 0.001.
 SimulationConfig withTheUsualStartUp() { return load(startUp("0.001", "20")); }
 
+/// @return The configuration of a measurement of 2 exponents that takes the usual start-up and ends early once the latest 10 estimates, kept every 100 intervals, differ by less than 0.001.
+SimulationConfig aMeasurementThatMayEndEarlyWithTheUsualStartUp() {
+    SimulationConfig config = withTheUsualStartUp();
+    config.lyapunov = LyapunovSettings{2, 500, 1.0, 100};
+    config.epsConvergence = 1e-3;
+    config.lyapunov.settleEveryIntervals = 100;
+    config.lyapunov.settleEstimatesCompared = 10;
+    return config;
+}
+
 } // namespace
 
 TEST(StartUpConfigTest, WithoutTheTwoSettingsTheRunHasNoStartUp) {
@@ -137,6 +147,28 @@ TEST(StartUpConfigTest, TheStartUpIsTheRunWithTheStartUpsOwnTimeStepAndTimeThatD
     EXPECT_EQ(start.gridIntervals.x, run.gridIntervals.x);
     EXPECT_EQ(start.grashof, run.grashof);
     EXPECT_EQ(start.precision, run.precision);
+}
+
+TEST(StartUpConfigTest, TheStartUpOfAMeasurementThatMayEndEarlyComparesNoEstimatesAsItHasNoResidualToStopBelow) {
+    const SimulationConfig run = aMeasurementThatMayEndEarlyWithTheUsualStartUp();
+    ASSERT_TRUE(run.comparesEstimates());
+    const SimulationConfig start = run.forTheStartUp();
+    EXPECT_FALSE(start.comparesEstimates());
+    EXPECT_FALSE(start.lyapunov.givesSomeOfHowToCompare()) << "the settings that compare estimates are given with a residual to stop below, or not at all";
+    EXPECT_EQ(start.lyapunov.numExponents, run.lyapunov.numExponents) << "the rest of the measurement is as it was";
+    EXPECT_TRUE(run.comparesEstimates()) << "the original is not changed";
+}
+
+TEST(StartUpConfigTest, AConfigurationWithoutEarlyStopKeepsEverythingElse) {
+    const SimulationConfig early = aMeasurementThatMayEndEarlyWithTheUsualStartUp();
+    const SimulationConfig late = early.withoutEarlyStop();
+    EXPECT_EQ(late.epsConvergence, 0.0);
+    EXPECT_FALSE(late.lyapunov.givesSomeOfHowToCompare());
+    EXPECT_EQ(late.timeStep, early.timeStep);
+    EXPECT_EQ(late.runDuration, early.runDuration);
+    EXPECT_EQ(late.startUpSteps(), early.startUpSteps());
+    EXPECT_EQ(late.lyapunov.stepsPerInterval, early.lyapunov.stepsPerInterval);
+    EXPECT_GT(early.epsConvergence, 0.0) << "the original is not changed";
 }
 
 TEST(StartUpConfigTest, WhatFollowsTheStartUpKeepsTheRunsTimeStepAndTimeAndResumesFromTheCheckpointWithItsClock) {

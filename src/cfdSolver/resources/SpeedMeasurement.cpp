@@ -40,7 +40,7 @@ std::string notIncluded(const SimulationConfig& config) {
                        "and the time averages, where those are on.";
     if (config.runConservationChecks)
         text += " The conservation check, which a run makes every " + std::to_string(config.conservationCheckEvery) +
-                " steps (diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps), takes longer than an ordinary step and is not in the timing.";
+                " steps (output.print_conservation_checks_to_terminal_every_this_many_time_steps), takes longer than an ordinary step and is not in the timing.";
     return text;
 }
 

@@ -1,113 +1,61 @@
-// ================================================================================================
+// =================================================================================================
 // ERGODICITY EXPERIMENT: LYAPUNOV EXPONENTS FROM EIGHT RANDOM STARTS
-// DRAFT: the kind of random start and the three numbers of the stop rule are not decided yet.
-// ================================================================================================
+// =================================================================================================
 //
-// FOR ALEX'S COMPUTER, WHICH HAS TWO GPUs. use_gpus [0, 1] puts a whole solver on each GPU, so two
-// of the eight runs go at once. With one GPU of that speed, give [0]: the eight go one after
-// another, in 2.2 to 6.8 days. The laptop is too slow for this file: a step takes 20 ms there and
-// 2.8 ms on Alex's computer.
+// The flow of Alex's Conv.dat (natural convection of air in a cube, Gr 5e7, no magnetic field) is
+// run from eight random starts. Each run warms up and then measures the 3 largest Lyapunov
+// exponents and the Kaplan-Yorke dimension. The report gives them for each run, then their mean and
+// deviation over the eight.
 //
-// THE FLOW is Alex's insulated cube (Conv.dat): Gr 5e7, Pr 0.71, no magnetic field, 150 intervals
-// each way, time step 0.002.
+// This is a first pass in single precision at 150^3; promising runs are repeated in double
+// precision and at 200^3.
 //
-// EACH RUN (run n draws its random start with the seed n, for n = 1 to 8):
-//   1. Start-up: 20 time units at the time step 0.001. A random start bursts, and at 0.002 it gives
-//      NaN at t = 3.6 to 3.8 (seeds 1 to 3); with the start-up it stayed finite to t = 40. Seeds 4
-//      to 8 are untried (check_start_up.sh). If it fails, give both start_up settings false and the
-//      time step 0.0016, which costs a quarter more.
-//   2. Warm-up: 6,500,000 steps, to t = 13000, where Alex starts his analysis.
-//   3. Measurement: the flow and 3 perturbed copies, in intervals of 500 steps (one time unit).
-//   4. Report: the 3 Lyapunov exponents, their sum and the Kaplan-Yorke dimension, each marked
-//      NOT SETTLED if it has not settled. After all eight: their mean and deviation.
-//
-// WHEN A RUN ENDS: every 100 intervals it compares the latest 10 estimates of each exponent, and
-// ends once, for every exponent, they differ by less than 0.001 per unit of time. total_time,
-// 10,000 time units, which are 10,000 intervals, is the most. Settled is not right: an average
-// changes less and less whether or not it has reached its value, so the error of the last estimate
-// can be about 0.001 at 1000 intervals and 0.003 at 10,000. The three numbers are a first choice.
-//
-// TIME on Alex's computer (2.76 ms a step): the start-up and warm-up take 5.0 hours and every 1000
-// intervals 1.5 hours, so a run takes 6.5 hours (1000 intervals, the earliest end) to 20.3 hours
-// (10,000), and the eight, two at a time, 1.1 to 3.4 days.
-//
-// PRECISION: single first, in which a step takes about a tenth of the time of double. If the eight
-// give nothing helpful, repeat all eight in double precision, or only those that do, with
-//     floating_point_precision "double", perturbation_length 1e-6,
-//     warm_up_time_steps_taken_in_single_precision 6000000
-//
-// WATCH A RUN: tail -n 3 output_*/Lyapunov.dat
-//
-// WHAT IT SHOWS: starts whose exponents and dimension clearly differ are evidence against
-// ergodicity. Agreement proves nothing: the starts may all lie in one basin.
-//
-// DECISIONS
-//   Grid. Gelfgat (2017, doi 10.1007/s00162-017-0429-x) found the first oscillatory threshold at
-//     Gr 4.40e7 on 150^3 and 4.58e7 on 256^3, so 150^3 is right to about 4%. Runs that look
-//     promising are repeated at 200^3 (2.6 to 3.0 days for eight; scaled, not measured).
-//   Two attractors. At Gr 5e7 Gelfgat (2023, doi 10.1103/physrevfluids.8.043902) found a periodic
-//     one (largest exponent 0) and a stochastic one (positive) that coexist. Starts that reach
-//     different ones give different exponents.
-//   NOT DECIDED, the starts. Every cell gets its own random value, which has almost nothing at
-//     large scales once the small ones decay, so all eight may reach the same attractor. Other
-//     amplitudes, or random fields of large scales only, may reach the other (see initial).
-//
-// Lines that begin with // are comments. `cfdSolver --explain <setting>` documents a setting.
-// Giving what_to_do_with_this_file as "check_settings(8)" lists these settings and times a few
-// steps, without running anything.
+// A run takes 6.5 to 20.3 hours on Alex's computer, depending on when it stops, and the eight take
+// 1.1 to 3.4 days, two at a time (one per GPU).
+
 {
-  // ---- What the program does ----
   "program": {
-    // "run(8)" makes eight runs.
     "what_to_do_with_this_file": "run(8)",
 
-    // A whole solver on each GPU listed, so two runs go at once. A GPU that the computer lacks
-    // stops the program before it starts: a computer with one GPU gives [0].
     "use_gpus": [0, 1]
   },
 
-  // ---- Grid: intervals along each axis (Conv.dat) ----
   "grid_length": {
     "x": 150,
     "y": 150,
     "z": 150
   },
 
-  // ---- Physics: Alex's sample case (Conv.dat) ----
   "physics": {
     "aspect_ratio": 1.0,
     "width_ratio": 1.0,
     "grashof": 50000000.0,
     "prandtl": 0.71,
-    // Conv.dat has no Hartmann line: no magnetic field.
     "hartmann": 0.0,
     "divide_gravitational_scale_by_hartmann_number": false
   },
 
-  // ---- Time stepping ----
   "numerics": {
-    // Conv.dat: Htime.
     "time_step_size": 0.002,
-    // The most that a measurement takes: the time of all its intervals together, after the
-    // start-up and the warm-up. 10,000 time units are 10,000 intervals of 500 steps.
+    // The measurement takes at most 10,000 time units, after the warm-up.
     "total_time": 10000.0,
-    // A measurement ends once, for every exponent, its latest estimates differ by less than this
-    // per unit of time. With the last two settings of lyapunov_exponents it is all or none; false
-    // takes every interval.
+    // The measurement ends early when, for every exponent, the latest estimates (see
+    // lyapunov_exponents) differ by less than this per unit of time. An exponent that has not met
+    // this when total_time is reached is marked NOT SETTLED in the report.
     "stop_early_when_largest_residual_is_below": 0.001,
-    // The start-up: 20 time units at a smaller time step, then the time step above.
+    // The start-up: the first 20 time units, at a smaller time step. At 0.002 the random starts of
+    // seeds 1 to 3 gave NaN at t = 3.6 to 3.8.
     "start_up_time_step_size": 0.001,
     "start_up_total_time": 20.0,
     "print_every_n_steps": 1000,
-    // "single" or "double".
     "floating_point_precision": "single"
   },
 
-  // ---- Random start: NOT DECIDED (see DECISIONS) ----
+  // Every cell gets its own random value.
   "initial": {
     "temperature_deviation": "uniform(-0.05, 0.05)",
     "pressure": 1e-06,
-    // The seed of run 1; run n draws with the seed n.
+    // Run n draws with the seed random_seed + n - 1: the seeds 1 to 8.
     "random_seed": 1,
     "velocity": {
       "x": "gaussian(0, 0.05)",
@@ -116,7 +64,6 @@
     }
   },
 
-  // ---- Temperature and electric potential at the walls (Conv.dat) ----
   "temperature": {
     "solve_as_stationary_without_time_derivative": false
   },
@@ -139,7 +86,6 @@
     "z2": "neumann"
   },
 
-  // ---- Mesh: x = x - 0.12 sin(2 pi x) on each axis, no tanh clustering (MeshStretch_old.f90) ----
   "mesh": {
     "tanh_clustering_strength_for_all_axes": 10.0,
     "apply_tanh_clustering_towards_walls": false,
@@ -165,14 +111,9 @@
     "z": 1
   },
 
-  // ---- Off, because a measurement writes and prints nothing but its progress file ----
   "time_averaging": {
     "accumulate_time_averages_and_fourier_modes": false,
     "fourier_angular_frequencies": [1.17114,3.32]
-  },
-
-  "diagnostics": {
-    "print_conservation_checks_to_terminal_every_this_many_time_steps": false
   },
 
   "history_probe_position": {
@@ -199,10 +140,11 @@
   "output": {
     "write_serie_dat_and_history_dat_every_this_many_time_steps": false,
     "write_wall_clock_seconds_to_cpu_dat": false,
-    // The one file a measurement writes: Lyapunov.dat in the folder of each run (output_1 to
-    // output_8), a line every 10 intervals.
+    // A run writes only Lyapunov.dat, in its folder output_<n>: every 10 intervals, a line with the
+    // exponents and the Kaplan-Yorke dimension so far.
     "write_lyapunov_progress_every_this_many_intervals": 10,
     "print_initial_nusselt_and_kinetic_energy": false,
+    "print_conservation_checks_to_terminal_every_this_many_time_steps": false,
     "write_tecplot_field_snapshots_at_end_of_run": false,
     "write_tecplot_field_snapshots_every_this_many_time_steps": false,
     "write_steady_state_ddd_at_end_of_run": false,
@@ -211,8 +153,6 @@
     "print_mesh_tables_to_conv_out": false
   },
 
-  // ---- GPUs: each holds a whole solver (use_gpus), so no field is placed; only the algorithm of
-  // each field is chosen, the Thomas algorithm along y or eigendecomposition ----
   "gpu": {
     "how_gpus_share_fields": "automatic",
     "temperature": {
@@ -237,24 +177,21 @@
     }
   },
 
-  // ---- Lyapunov exponents and the Kaplan-Yorke dimension ----
   "lyapunov_exponents": {
-    // The largest exponents to find.
     "number_of_exponents_to_find": 3,
-    // Time steps in one interval: 500 steps are one time unit.
+    // The flow and one perturbed copy per exponent advance in intervals of 500 steps, one time
+    // unit. After each interval the perturbations are orthonormalized by Gram-Schmidt, and the
+    // exponents are the mean logarithmic growth rates per unit of time.
     "time_steps_per_interval": 500,
-    // The length of each perturbation, in the Euclidean norm over every number of the state. 1e-6,
-    // which suits double precision, would be lost in the rounding of single precision. Tested with
-    // 0.01 to 10: 0.01 is lost, 0.1 and 10 are within 7% of 1 (calibrate_perturbation_length.sh).
+    // The Euclidean norm of each perturbation over the whole state, large because single precision
+    // would lose 1e-6 in rounding. Results for 0.1 and 10 are within 7% of the result for 1.
     "perturbation_length": 1.0,
-    // Steps before the measurement: to t = 13000, where Alex starts his analysis.
+    // The warm-up is 6,500,000 steps of 0.002, which is 13000 time units, the time from which Alex
+    // starts his analysis.
     "warm_up_time_steps_before_measuring": 6500000,
-    // How many of the first warm-up steps are taken in single precision; false takes every step in
-    // the precision of the run. For the repeat in double precision.
     "warm_up_time_steps_taken_in_single_precision": false,
-    // The intervals between the estimates that are kept and compared; false looks at none.
+    // An estimate of each exponent is kept every 100 intervals; the latest 10 are compared.
     "compare_estimates_every_this_many_intervals": 100,
-    // How many of the latest estimates are compared, at least 2; false looks at none.
     "number_of_estimates_compared": 10
   }
 }

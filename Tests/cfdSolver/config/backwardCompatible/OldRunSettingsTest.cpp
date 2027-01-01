@@ -225,26 +225,26 @@ TEST(OldRunSettingsTest, TheFieldPlacementsStayWhereNoListIsCarriedOver) {
 /// A switch that was off is false in the setting that took its place, whatever number it was given.
 TEST(OldRunSettingsTest, ASwitchThatWasOffIsFalseWhateverNumberWentWithIt) {
     EXPECT_EQ(translated(json{{"output", {{kSerieSwitch, false}, {kSerieEvery, 5}}}}), fileGiving("output", kSerieEvery, false));
-    EXPECT_EQ(translated(json{{"diagnostics", {{kCheckSwitch, false}, {kCheckNumber, 7}}}}), fileGiving("diagnostics", kCheckNow, false));
+    EXPECT_EQ(translated(json{{"diagnostics", {{kCheckSwitch, false}, {kCheckNumber, 7}}}}), fileGiving("output", kCheckNow, false));
 }
 
 /// A switch that was on gives its number, or 1 where the file gave none: the number that the original used.
 TEST(OldRunSettingsTest, ASwitchThatWasOnGivesItsNumberOrOne) {
     EXPECT_EQ(translated(json{{"output", {{kSerieSwitch, true}, {kSerieEvery, 5}}}}), fileGiving("output", kSerieEvery, 5));
     EXPECT_EQ(translated(fileGiving("output", kSerieSwitch, true)), fileGiving("output", kSerieEvery, 1));
-    EXPECT_EQ(translated(json{{"diagnostics", {{kCheckSwitch, true}, {kCheckNumber, 10}}}}), fileGiving("diagnostics", kCheckNow, 10));
-    EXPECT_EQ(translated(fileGiving("diagnostics", kCheckSwitch, true)), fileGiving("diagnostics", kCheckNow, 1));
+    EXPECT_EQ(translated(json{{"diagnostics", {{kCheckSwitch, true}, {kCheckNumber, 10}}}}), fileGiving("output", kCheckNow, 10));
+    EXPECT_EQ(translated(fileGiving("diagnostics", kCheckSwitch, true)), fileGiving("output", kCheckNow, 1));
 }
 
 /// A switch that was off and given alone is false, as the setting that took its place.
 TEST(OldRunSettingsTest, ASwitchGivenAloneAndOffIsFalse) {
-    EXPECT_EQ(translated(fileGiving("diagnostics", kCheckSwitch, false)), fileGiving("diagnostics", kCheckNow, false));
+    EXPECT_EQ(translated(fileGiving("diagnostics", kCheckSwitch, false)), fileGiving("output", kCheckNow, false));
 }
 
-/// A number that went with no switch kept its name for the Serie.dat and History.dat files, which were on, so it stays; the conservation checks were off, so it was of no use and goes.
+/// A number that went with no switch kept its name for the Serie.dat and History.dat files, which were on, so it stays; the conservation checks were off, so it was of no use and goes, and the section diagnostics that it leaves empty goes with it.
 TEST(OldRunSettingsTest, ANumberGivenWithNoSwitchStaysWhereItKeptItsNameAndGoesWhereItDidNot) {
     expectLeftAsItIs(fileGiving("output", kSerieEvery, 5));
-    EXPECT_EQ(translated(fileGiving("diagnostics", kCheckNumber, 10)), json({{"diagnostics", json::object()}}));
+    EXPECT_EQ(translated(fileGiving("diagnostics", kCheckNumber, 10)), json::object());
 }
 
 /// A switch that is neither true nor false cannot be carried over, and the sentence names it and the setting that took its place.
@@ -253,7 +253,7 @@ TEST(OldRunSettingsTest, ASwitchThatIsNeitherTrueNorFalseIsAProblem) {
         SCOPED_TRACE(wrong.dump());
         const std::string problem = theOneProblemOf(fileGiving("diagnostics", kCheckSwitch, wrong));
         EXPECT_TRUE(says(problem, "diagnostics." + kCheckSwitch + " must be true or false, but the file gives " + wrong.dump())) << problem;
-        EXPECT_TRUE(says(problem, "It is now part of diagnostics." + kCheckNow + ", which is false or a whole number of at least 1.")) << problem;
+        EXPECT_TRUE(says(problem, "It is now part of output." + kCheckNow + ", which is false or a whole number of at least 1.")) << problem;
     }
 }
 
@@ -272,7 +272,24 @@ TEST(OldRunSettingsTest, ASwitchOnBesideANumberThatIsFalseIsAProblem) {
 /// A switch of an earlier version beside the setting that took its place is refused for it, naming the new setting.
 TEST(OldRunSettingsTest, AnEarlierSwitchBesideTheSettingThatTookItsPlaceIsAProblem) {
     const std::string problem = theOneProblemOf(json{{"diagnostics", {{kCheckSwitch, true}, {kCheckNow, 5}}}});
-    EXPECT_TRUE(says(problem, "diagnostics." + kCheckNow + " and also a setting of earlier versions that it took the place of")) << problem;
+    EXPECT_TRUE(says(problem, "output." + kCheckNow + " and also a setting of earlier versions that it took the place of")) << problem;
+}
+
+/// The setting of the conservation checks, which was the one setting of the section diagnostics, is carried over to output from there, whatever it holds.
+TEST(OldRunSettingsTest, ASettingThatMovedToAnotherSectionIsCarriedOverWhateverItHolds) {
+    for (const json& value : {json(false), json(1), json(5)}) EXPECT_EQ(translated(fileGiving("diagnostics", kCheckNow, value)), fileGiving("output", kCheckNow, value)) << value.dump();
+}
+
+/// A moved setting that the file gives in the section that it left and in the section that it is in is refused, and the sentence names both.
+TEST(OldRunSettingsTest, AMovedSettingGivenInBothSectionsIsAProblemThatNamesBoth) {
+    const std::string problem = theOneProblemOf(json{{"diagnostics", {{kCheckNow, 5}}}, {"output", {{kCheckNow, 7}}}});
+    EXPECT_TRUE(says(problem, "The file gives output." + kCheckNow + " and also diagnostics." + kCheckNow)) << problem;
+}
+
+/// The section diagnostics is dropped where nothing else is left in it, and stays where something is, for the loader to name.
+TEST(OldRunSettingsTest, TheRetiredSectionIsDroppedOnlyWhereItIsEmpty) {
+    const json expected = json{{"diagnostics", {{"another", 1}}}, {"output", {{kCheckNow, 5}}}};
+    EXPECT_EQ(translated(json{{"diagnostics", {{kCheckNow, 5}, {"another", 1}}}}), expected);
 }
 
 /// The values of the settings of today, 0 among them, are left as they are for the loader, which reads 0 as false.
@@ -306,8 +323,7 @@ TEST(OldRunSettingsTest, TheRunSettingsOfTheEarlierExampleFilesBecomeTheSettings
                      {"numerics", {{"stop_early_when_largest_residual_is_below", 1e-6}}},
                      {"lyapunov_exponents", {{"gpu_of_each_engine", nullptr}}}};
     const json expected = json{{"program", {{"what_to_do_with_this_file", "run"}}},
-                               {"output", {{kSerieEvery, 1}, {"write_tecplot_field_snapshots_every_this_many_time_steps", 0}}},
-                               {"diagnostics", {{kCheckNow, false}}},
+                               {"output", {{kSerieEvery, 1}, {"write_tecplot_field_snapshots_every_this_many_time_steps", 0}, {kCheckNow, false}}},
                                {"numerics", {{"stop_early_when_largest_residual_is_below", 1e-6}}},
                                {"lyapunov_exponents", json::object()}};
     EXPECT_EQ(translated(file), expected);
@@ -322,13 +338,14 @@ TEST(OldRunSettingsTest, EachSettingOfEarlierVersionsThatTheFileGivesIsNoted) {
     EXPECT_TRUE(foundEarlierIn(fileGiving("output", kSerieSwitch, false)));
     EXPECT_TRUE(foundEarlierIn(fileGiving("diagnostics", kCheckSwitch, true)));
     EXPECT_TRUE(foundEarlierIn(fileGiving("diagnostics", kCheckNumber, 3)));
+    EXPECT_TRUE(foundEarlierIn(fileGiving("diagnostics", kCheckNow, false)));
 }
 
 /// The settings of today are not noted, among them the number of the Serie.dat files, which kept its name, and a 0, which a file of today may give.
 TEST(OldRunSettingsTest, TheSettingsOfTodayAreNotNotedAsThoseOfEarlierVersions) {
     EXPECT_FALSE(foundEarlierIn(json::object()));
     EXPECT_FALSE(foundEarlierIn(fileGiving("output", kSerieEvery, 3)));
-    EXPECT_FALSE(foundEarlierIn(fileGiving("diagnostics", kCheckNow, false)));
+    EXPECT_FALSE(foundEarlierIn(fileGiving("output", kCheckNow, false)));
     EXPECT_FALSE(foundEarlierIn(fileGiving("output", "write_tecplot_field_snapshots_every_this_many_time_steps", 0)));
     EXPECT_FALSE(foundEarlierIn(fileAskingAs("run(8)")));
     EXPECT_FALSE(foundEarlierIn(fileGiving("program", "use_gpus", json::array({0, 1}))));

@@ -264,7 +264,7 @@ std::vector<Row> theOriginalsBehaviour() {
          {"N_Fourier"},
          [](const ConvDat& conv) { return json(conv.omegaLines()); }},
 
-        {"diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps", Kind::ReadFromConvDat, everyStepWhenZero("Icheck"),
+        {"output.print_conservation_checks_to_terminal_every_this_many_time_steps", Kind::ReadFromConvDat, everyStepWhenZero("Icheck"),
          main + ":57 reads Icheck from Conv.dat; " + step + ":199 `If (Icheck .EQ. 0) Call Check` is in the step, so the check runs at every step", {"Icheck"}, {}},
 
         {"history_probe_position.x", Kind::DecidedBySource, constant(0.05), time + ":37 takes the cell centre nearest x = 0.05", {}, {}},

@@ -153,6 +153,11 @@ json documentWithWhatTheSwitchesNeed() {
 /// @return The configuration that `document` gives.
 SimulationConfig load(const json& document) { return config_schema::loadConfig(document.dump(), "the test").config; }
 
+/// Expects every setting of `a` to hold what the same setting of `b` holds.
+void expectTheSameSettings(const SimulationConfig& a, const SimulationConfig& b) {
+    for (const Setting& setting : config_schema::allSettings()) EXPECT_EQ(setting.valueOf(a), setting.valueOf(b)) << setting.path();
+}
+
 /// @return `document` with the two settings of the start-up given as numbers, in a run whose time step is larger than the start-up's and which resumes from no file, which a start-up refuses.
 json withAStartUp(json document) {
     document["restart"]["resume_from_this_restart_file"] = nullptr;
@@ -841,7 +846,7 @@ TEST(ConfigSchemaTest, SearchSaysSoWhenNothingMatchesAndSuggestsNearbyNames) {
 
 TEST(ConfigSchemaTest, TheResolvedSettingsListEachValueUnderItsSectionWithoutSayingWhereItCameFrom) {
     json minimal = fullDocument();
-    for (const char* section : {"initial", "mesh", "time_averaging", "diagnostics", "history_probe_position", "history_probe_extra_positions", "mesh_tanh_clustering_strength_per_axis", "mesh_sine_distortion_amplitude", "mesh_sine_distortion_number_of_waves", "restart", "output", "gpu"}) minimal.erase(section);
+    for (const char* section : {"initial", "mesh", "time_averaging", "history_probe_position", "history_probe_extra_positions", "mesh_tanh_clustering_strength_per_axis", "mesh_sine_distortion_amplitude", "mesh_sine_distortion_number_of_waves", "restart", "output", "gpu"}) minimal.erase(section);
     const config_schema::LoadedConfig loaded = config_schema::loadConfig(minimal.dump(), "the test");
     const std::string report = config_schema::renderResolvedSettings(loaded);
     EXPECT_TRUE(contains(report, "\n[grid_length]\n  x = 100\n")) << report;
@@ -1625,7 +1630,7 @@ const std::vector<FalseOrANumber>& falseOrANumberSettings() {
     static const std::vector<FalseOrANumber> table = {
         {"output.write_serie_dat_and_history_dat_every_this_many_time_steps", 7, "a whole number", "at least 1",
          [](const SimulationConfig& c) { return c.writeSerieAndHistory ? json(c.serieEvery) : json(false); }},
-        {"diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps", 7, "a whole number", "at least 1",
+        {"output.print_conservation_checks_to_terminal_every_this_many_time_steps", 7, "a whole number", "at least 1",
          [](const SimulationConfig& c) { return c.runConservationChecks ? json(c.conservationCheckEvery) : json(false); }},
         {"output.write_tecplot_field_snapshots_every_this_many_time_steps", 7, "a whole number", "at least 1",
          [](const SimulationConfig& c) { return c.snapshotEvery > 0 ? json(c.snapshotEvery) : json(false); }},
@@ -2009,15 +2014,24 @@ TEST(ConfigSchemaTest, OnlyFalseAndTheNumberZeroReadAsFalse) {
 /// A file that gives the run settings of earlier versions loads as the file of today that says the same: the number of runs, the list of the GPUs of the runs, and a switch with its number.
 TEST(ConfigSchemaTest, AFileOfEarlierRunSettingsLoadsAsTheFileOfTodayThatSaysTheSame) {
     json today = withSettingAt(makingRunsAt(fullDocument(), 3, json::array({0, 0})), "output.write_serie_dat_and_history_dat_every_this_many_time_steps", false);
-    today = withSettingAt(today, "diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps", 5);
+    today = withSettingAt(today, "output.print_conservation_checks_to_terminal_every_this_many_time_steps", 5);
     json earlier = with(makingRunsAt(fullDocument(), 3, nullptr), "program", "what_to_do_with_this_file", "run");
     earlier = with(with(earlier, "program", "number_of_runs", 3), "program", "gpu_of_each_run_at_the_same_time", json::array({0, 0}));
     earlier = with(with(earlier, "output", "write_serie_dat_and_history_dat", false), "output", "write_serie_dat_and_history_dat_every_this_many_time_steps", 4);
     earlier = with(with(earlier, "diagnostics", "print_conservation_checks_to_terminal", true), "diagnostics", "conservation_check_every_this_many_time_steps", 5);
-    earlier = without(earlier, "diagnostics", "print_conservation_checks_to_terminal_every_this_many_time_steps");
+    earlier = without(earlier, "output", "print_conservation_checks_to_terminal_every_this_many_time_steps");
     const SimulationConfig a = load(earlier);
     const SimulationConfig b = load(today);
-    for (const Setting& setting : config_schema::allSettings()) EXPECT_EQ(setting.valueOf(a), setting.valueOf(b)) << setting.path();
+    expectTheSameSettings(a, b);
+}
+
+/// A file that gives the conservation checks in the section diagnostics, which they left for output, loads as the file of today that gives them in output.
+TEST(ConfigSchemaTest, AFileThatGivesTheConservationChecksInTheSectionTheyLeftLoadsAsTheFileOfTodayThatSaysTheSame) {
+    const std::string name = "print_conservation_checks_to_terminal_every_this_many_time_steps";
+    const json today = withSettingAt(fullDocument(), "output." + name, 5);
+    const SimulationConfig earlier = load(with(without(today, "output", name), "diagnostics", name, 5));
+    EXPECT_TRUE(earlier.runConservationChecks);
+    expectTheSameSettings(earlier, load(today));
 }
 
 /// An earlier file that gives a number of runs and says the earlier value for a measurement loads as that many measurements, since the earlier value is read as run before the runs are counted.

@@ -472,11 +472,24 @@ void addWhatTheWorkNeeds(const SimulationConfig& config, uint64_t bytesPerNumber
 
 } // namespace
 
-Estimate estimate(const SimulationConfig& config) {
-    const uint64_t bytesPerNumber = config.precision == Precision::Single ? sizeof(float) : sizeof(double);
+namespace {
+
+/// @return How many bytes a number of the configuration's precision takes.
+uint64_t bytesPerNumberOf(const SimulationConfig& config) { return config.precision == Precision::Single ? sizeof(float) : sizeof(double); }
+
+/// @return What the configuration says outright and the GPUs that it puts its fields, engines or runs on, and nothing of what the work needs. It plans no measurement, so it can be asked of the
+/// configuration of a solver that a measurement makes for a stretch of its own, such as its start-up, which is no whole measurement.
+Estimate placementOf(const SimulationConfig& config) {
     Estimate result = whatTheConfigurationSays(config);
-    addTheGpus(config, bytesPerNumber, result);
-    addWhatTheWorkNeeds(config, bytesPerNumber, result);
+    addTheGpus(config, bytesPerNumberOf(config), result);
+    return result;
+}
+
+} // namespace
+
+Estimate estimate(const SimulationConfig& config) {
+    Estimate result = placementOf(config);
+    addWhatTheWorkNeeds(config, bytesPerNumberOf(config), result);
     return result;
 }
 
@@ -523,7 +536,7 @@ std::string lackingGpusMessage(const Estimate& estimate, int gpuCount) {
     return "The configuration puts " + whatTheConfigurationPuts(estimate) + " on " + plain_text::listedWithAnd(lacking) + ", and this computer has " + has + ". " + whatToChangeForALackingGpu(estimate);
 }
 
-std::string lackingGpusMessage(const SimulationConfig& config) { return lackingGpusMessage(estimate(config), countGpus()); }
+std::string lackingGpusMessage(const SimulationConfig& config) { return lackingGpusMessage(placementOf(config), countGpus()); }
 
 void requireTheGpus(const SimulationConfig& config) {
     const std::string lacking = lackingGpusMessage(config);

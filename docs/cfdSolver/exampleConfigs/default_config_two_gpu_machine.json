@@ -308,14 +308,6 @@
     "fourier_angular_frequencies": [1.17114,3.32]
   },
 
-  // ---- Checks and diagnostics ----
-  // None of them changes the solution.
-  "diagnostics": {
-    // Print the original's conservation checks every this many time steps; false prints none.
-    // Allowed: false, or a whole number that is at least 1; 0 means false.
-    "print_conservation_checks_to_terminal_every_this_many_time_steps": false
-  },
-
   // ---- History probe ----
   // The probe is the grid cell whose centre is nearest the position, not counting the cells at the
   // walls. Positions are in the units of the cavity: 0 to the aspect ratio along x, 0 to the width
@@ -386,6 +378,10 @@
     "write_lyapunov_progress_every_this_many_intervals": false,
 
     "print_initial_nusselt_and_kinetic_energy": true,
+
+    // Print the original's conservation checks every this many time steps; false prints none.
+    // Allowed: false, or a whole number that is at least 1; 0 means false.
+    "print_conservation_checks_to_terminal_every_this_many_time_steps": false,
 
     // Write Tmpr.dat, Vx.dat, Vy.dat, Vz.dat, Pres.dat and Potential.dat when the run ends.
     "write_tecplot_field_snapshots_at_end_of_run": false,

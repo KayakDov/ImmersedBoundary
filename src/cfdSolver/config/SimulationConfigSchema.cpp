@@ -662,7 +662,6 @@ std::vector<SectionInfo> buildSections() {
         {"mesh_sine_distortion_amplitude", "Mesh: sine law amplitude", ""},
         {"mesh_sine_distortion_number_of_waves", "Mesh: sine law waves", ""},
         {"time_averaging", "Time averages and Fourier modes", ""},
-        {"diagnostics", "Checks and diagnostics", "None of them changes the solution."},
         {"history_probe_position", "History probe",
          "The probe is the grid cell whose centre is nearest the position, not counting the cells at the walls. Positions are in the units of the "
          "cavity: 0 to the aspect ratio along x, 0 to the width ratio along y and 0 to 1 along z. A null position is the middle cell, number (N+2)/2 "
@@ -1037,9 +1036,9 @@ Setting fourierAngularFrequencies() {
         .bind([](auto& config) -> auto& { return config.fourierFrequencies; });
 }
 
-/// @return The setting `diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps`.
+/// @return The setting `output.print_conservation_checks_to_terminal_every_this_many_time_steps`.
 Setting printConservationChecksToTerminalEveryThisManyTimeSteps() {
-    return Entry("diagnostics", "print_conservation_checks_to_terminal_every_this_many_time_steps").atLeast(1)
+    return Entry("output", "print_conservation_checks_to_terminal_every_this_many_time_steps").atLeast(1)
         .summary("Print the original's conservation checks every this many time steps; false prints none.")
         .details("The program runs the original's Check routine, after the velocity has been corrected and the pressure updated, and "
                  "before the step's results become the current flow, and prints its six groups of lines to the terminal. Like the original, it "
@@ -1436,11 +1435,6 @@ void addTimeAveragingSettings(std::vector<Setting>& settings) {
     settings.push_back(fourierAngularFrequencies());
 }
 
-/// @brief Adds the settings of the section diagnostics.
-void addDiagnosticsSettings(std::vector<Setting>& settings) {
-    settings.push_back(printConservationChecksToTerminalEveryThisManyTimeSteps());
-}
-
 /// @return The explanation, given with the x list of history_probe_extra_positions, of what the extra probes do and how many there can be.
 std::string extraProbesDetails() {
     const std::string maxExtraProbes = std::to_string(kMaxExtraHistoryProbes);
@@ -1505,6 +1499,7 @@ void addOutputSettings(std::vector<Setting>& settings) {
             .cost("Two reductions and a wait for the GPU, once.")
             .fortran("`Write (*,*) ' Initial: Nu=', Nusselt(), '   Ekin=', Ekinem()` in Solution_time_Q2D.f90")
             .bind([](auto& config) -> auto& { return config.printInitialDiagnostics; }));
+    settings.push_back(printConservationChecksToTerminalEveryThisManyTimeSteps());
     settings.push_back(writeTecplotFieldSnapshotsAtEndOfRun());
     settings.push_back(writeTecplotFieldSnapshotsEveryThisManyTimeSteps());
     settings.push_back(writeSteadyStateDddAtEndOfRun());
@@ -1548,7 +1543,6 @@ std::vector<Setting> buildSettings() {
     addPotentialSettings(settings);
     addMeshSettings(settings);
     addTimeAveragingSettings(settings);
-    addDiagnosticsSettings(settings);
     addHistoryProbeSettings(settings);
     addRestartSettings(settings);
     addOutputSettings(settings);
@@ -1666,7 +1660,7 @@ const std::vector<std::string>& settingsAMeasurementDoesNotUse() {
     static const std::vector<std::string> paths = {"output.write_serie_dat_and_history_dat_every_this_many_time_steps", "output.write_wall_clock_seconds_to_cpu_dat",
         "output.print_initial_nusselt_and_kinetic_energy", "output.write_tecplot_field_snapshots_at_end_of_run", "output.write_tecplot_field_snapshots_every_this_many_time_steps",
         "output.write_steady_state_ddd_at_end_of_run", "output.write_pres_av_dat_pressure_average", "output.print_mesh_tables_to_conv_out",
-        "diagnostics.print_conservation_checks_to_terminal_every_this_many_time_steps", "time_averaging.accumulate_time_averages_and_fourier_modes",
+        "output.print_conservation_checks_to_terminal_every_this_many_time_steps", "time_averaging.accumulate_time_averages_and_fourier_modes",
         "restart.write_checkpoint_every_this_many_time_steps", "restart.also_write_the_original_fortran_conv_ddd_beside_each_checkpoint"};
     return paths;
 }

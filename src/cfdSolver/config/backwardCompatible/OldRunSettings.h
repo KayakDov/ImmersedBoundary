@@ -18,6 +18,9 @@
  * A switch that is on beside a number that is false, or 0, which is false too, contradicts itself and is refused. A file that gives an earlier setting and the setting that took its place is refused,
  * naming both, as is one that gives both lists of GPUs, which were two ways to use several GPUs that do not combine. A file that gave one of the lists put a complete solver on each
  * GPU in it, and the settings that place fields were of no use to it, which earlier versions ignored; program.use_gpus beside them is refused, so they go with the list.
+ * The conservation checks were once the one setting of a section of their own, diagnostics. Their setting is output.print_conservation_checks_to_terminal_every_this_many_time_steps now, and a file
+ * that gives it in diagnostics, by the name that it has now or as a switch with a number, loads as one that gives it in output; a file that gives it in both is refused, naming both. Nothing else was
+ * in diagnostics, so it is dropped from the file when it is left empty; if anything else is in it, it stays, and the loader says that it is no section that the program knows.
  *
  * foundEarlierSettings() says whether the file was one of earlier versions, which the loader needs for one more thing: a file that measures the Lyapunov exponents ignored the
  * settings that write or print then, whatever they held, and the example files of earlier versions had some of them on. Such a file is read with them off; a file of today that
@@ -53,14 +56,28 @@ public:
 private:
     /// @brief The earlier switch and number that one setting, which is false or a number, took the place of.
     struct EarlierSwitch {
-        std::string section;    ///< The section of all three settings.
+        std::string section;    ///< The section of the switch and the number.
         std::string switchName; ///< The switch.
         std::string numberName; ///< The number that went with it, which was of no use while the switch was off.
+        std::string newSection; ///< The section of the setting that took the place of the two.
         std::string newName;    ///< The setting that took the place of the two, which may have the name of the number.
+    };
+
+    /// @brief A setting that an earlier version gave in another section, and that kept its name.
+    struct MovedSetting {
+        std::string section;    ///< The section that it was in.
+        std::string newSection; ///< The section that it is in.
+        std::string name;       ///< Its name.
     };
 
     /// @return The earlier switches that went with a number.
     static const std::vector<EarlierSwitch>& earlierSwitches();
+
+    /// @return The settings that are in another section now.
+    static const std::vector<MovedSetting>& movedSettings();
+
+    /// @return The sections that earlier versions had, and no version has now.
+    static const std::vector<std::string>& retiredSections();
 
     /// @brief Rewrites every earlier setting.
     void carryOverTheEarlierSettings();
@@ -85,6 +102,15 @@ private:
 
     /// @brief Removes the settings that put a field on a GPU, which a file that lists the GPUs to use leaves out, and earlier versions ignored in one that did not.
     void dropTheFieldPlacements();
+
+    /// @brief Moves the settings that are in another section now, rewrites the earlier switches and numbers, and drops the retired sections that they leave empty.
+    void carryOverTheSwitchesAndTheMovedSettings();
+
+    /// @brief Moves the setting `moved`, which the file may give in the section that it left, to the section that it is in; notes a problem if the file gives it in both.
+    void carryOverTheMovedSetting(const MovedSetting& moved);
+
+    /// @brief Removes the retired sections that are empty, which is what is left of them when their settings have been carried over.
+    void dropTheRetiredSectionsThatAreEmpty();
 
     /// @brief Rewrites the earlier switch and number `earlier`, which the file may give, as the one setting that took their place.
     void carryOverTheSwitch(const EarlierSwitch& earlier);

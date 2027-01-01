@@ -55,7 +55,6 @@ constexpr const char* kRealSettingsJson = R"({
     "stop_early_when_largest_residual_is_below": 0.000001,
     "time_step_size": 0.0001, "total_time": 0.1, "print_every_n_steps": 1000
   },
-  "diagnostics": { "print_conservation_checks_to_terminal_every_this_many_time_steps": false },
   "temperature": { "solve_as_stationary_without_time_derivative": false },
   "temperature_boundary": { "x1": "dirichlet", "x2": "dirichlet", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
   "electric_potential_boundary": { "x1": "neumann", "x2": "neumann", "y1": "neumann", "y2": "neumann", "z1": "neumann", "z2": "neumann" },
@@ -72,7 +71,7 @@ constexpr const char* kRealSettingsJson = R"({
   },
   "mesh": { "tanh_clustering_strength_for_all_axes": 10.0 },
   "restart": { "resume_from_this_restart_file": null, "write_checkpoint_every_this_many_time_steps": 1000 },
-  "output": { "write_serie_dat_and_history_dat_every_this_many_time_steps": 1 }
+  "output": { "write_serie_dat_and_history_dat_every_this_many_time_steps": 1, "print_conservation_checks_to_terminal_every_this_many_time_steps": false }
 })";
 
 } // namespace

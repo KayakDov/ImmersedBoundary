@@ -448,6 +448,17 @@ std::string askingToMeasureOnEnginesAt(const std::string& gpus) {
     return text;
 }
 
+/// @return What askingToMeasureTheLyapunovExponents() says, with a start-up of four steps at half the time step, and the settings that end the measurement once its latest 2 estimates, kept every interval,
+/// differ by less than 0.001, as the file of an experiment gives them.
+std::string askingToMeasureAfterAStartUpAndToEndWhenTheEstimatesSettle() {
+    std::string text = askingToMeasureTheLyapunovExponents();
+    const std::string noResidual = "\"stop_early_when_largest_residual_is_below\": 0";
+    text.replace(text.find(noResidual), noResidual.size(), "\"stop_early_when_largest_residual_is_below\": 1e-3, \"start_up_time_step_size\": 5e-5, \"start_up_total_time\": 1.75e-4");
+    const std::string lastSetting = "\"warm_up_time_steps_before_measuring\": 0";
+    text.insert(text.find(lastSetting) + lastSetting.size(), ", \"compare_estimates_every_this_many_intervals\": 1, \"number_of_estimates_compared\": 2");
+    return text;
+}
+
 /// @return What the report of the measurement that askingToMeasureTheLyapunovExponents() asks for must say, for a file at `path`.
 std::vector<std::string> partsOfTheShortReport(const std::string& path) {
     return {"Measuring 1 exponents takes 12 steps of the solver", "Lyapunov exponents of the flow in " + path, "lambda 1 = ", "Kaplan-Yorke dimension"};
@@ -952,6 +963,23 @@ TEST(CfdLyapunovFileTest, AFileThatAsksForTheProgressAndForSeveralRunsWritesAFil
     const CommandResult result = runFile(file.path(), folders.path());
     expectSuccessThatPrints(result, {"Run 1 of 3: no starting value is random", "Run 3 of 3: no starting value is random", "run dimension lambda 1", "mean", "deviation"});
     for (int run = 1; run <= 3; ++run) {
+        const std::filesystem::path progress = folders.inside("output_" + std::to_string(run)) / "Lyapunov.dat";
+        ASSERT_TRUE(std::filesystem::exists(progress)) << progress;
+        EXPECT_EQ(reportsOfTheProgressFile(progress).back()[0], "done") << progress;
+    }
+}
+
+/// A file that takes a start-up and ends each measurement once its estimates have settled, and that asks for two measurements at the same time with their progress written, as the file of the
+/// experiment does, measures each of them after its start-up: the solver of the start-up is made from settings that compare no estimates, as the start-up has no residual to stop below.
+TEST(CfdLyapunovFileTest, AFileThatTakesAStartUpAndEndsWhenTheEstimatesSettleMeasuresEachRunAfterItsStartUp) {
+    if (countGpus() < 1) GTEST_SKIP() << "no CUDA device";
+    const TemporaryFolder folders("cfd_lyapunov_start_up_settle_test_");
+    const std::string text = writingTheProgressEvery(sayingToDo(askingToMeasureAfterAStartUpAndToEndWhenTheEstimatesSettle(), "run"), 1);
+    const TemporaryFile file("cfd_lyapunov_start_up_settle_test.json", runningAtTheSameTimeOn(askingForRuns(text, 2), "[0, 0]"));
+    const CommandResult result = runFile(file.path(), folders.path());
+    expectSuccessThatPrints(result, {"The start-up takes 4 more steps", "Lyapunov exponents of the flow in " + file.path() + ", from 2 runs, per unit of simulated time"});
+    EXPECT_EQ(occurrences(result.out, "lambda 1 = "), 2) << "each run has the report of its own\n" << result.out;
+    for (int run = 1; run <= 2; ++run) {
         const std::filesystem::path progress = folders.inside("output_" + std::to_string(run)) / "Lyapunov.dat";
         ASSERT_TRUE(std::filesystem::exists(progress)) << progress;
         EXPECT_EQ(reportsOfTheProgressFile(progress).back()[0], "done") << progress;
